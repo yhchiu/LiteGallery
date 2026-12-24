@@ -96,12 +96,9 @@ object SmbClient {
                 val listing = share.list(dirPath)
                 for (info in listing) {
                     val name = info.fileName
-                    // Skip . and .. entries
-                    if (name == "." || name == "..") continue
+                    if (!shouldIncludeEntry(name, info.fileAttributes)) continue
 
                     val isDir = info.fileAttributes and FileAttributes.FILE_ATTRIBUTE_DIRECTORY.value != 0L
-                    val isHidden = info.fileAttributes and FileAttributes.FILE_ATTRIBUTE_HIDDEN.value != 0L
-                    if (isHidden) continue
 
                     val ext = name.substringAfterLast('.', "").lowercase()
                     val isVideoFile = videoExtensions.contains(ext)
@@ -128,6 +125,16 @@ object SmbClient {
             android.util.Log.e("SmbClient", "Failed to list files: $dirPath on $shareName", e)
             throw SmbException("Failed to list files: ${e.message}", e)
         }
+    }
+
+    /**
+     * Returns whether a directory entry should appear in SMB folder listings.
+     * Excludes empty names, dot-prefixed entries (`.`, `..`, `.DS_Store`, and macOS `._*`
+     * metadata sidecars on shares that do not set the hidden attribute), and hidden entries.
+     */
+    internal fun shouldIncludeEntry(name: String, fileAttributes: Long): Boolean {
+        if (name.isEmpty() || name.startsWith(".")) return false
+        return (fileAttributes and FileAttributes.FILE_ATTRIBUTE_HIDDEN.value) == 0L
     }
 
     /**
