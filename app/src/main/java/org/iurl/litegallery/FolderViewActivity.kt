@@ -2,7 +2,6 @@ package org.iurl.litegallery
 
 import android.content.Context
 import android.content.Intent
-import android.graphics.drawable.Drawable
 import android.graphics.Color
 import android.os.Bundle
 import android.os.SystemClock
@@ -24,8 +23,6 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.preference.PreferenceManager
 import com.bumptech.glide.Glide
-import com.bumptech.glide.ListPreloader
-import com.bumptech.glide.RequestBuilder
 import com.bumptech.glide.integration.recyclerview.RecyclerViewPreloader
 import org.iurl.litegallery.databinding.ActivityFolderViewBinding
 import org.iurl.litegallery.theme.GradientHelper
@@ -330,31 +327,16 @@ class FolderViewActivity : AppCompatActivity() {
         updateLayoutManager()
     }
 
-    private fun createThumbnailPreloader(): RecyclerViewPreloader<Any> {
-        val requestManager = Glide.with(this)
-        val preloadModelProvider = object : ListPreloader.PreloadModelProvider<Any> {
-            override fun getPreloadItems(position: Int): MutableList<Any> {
-                val skeleton = when (binding.recyclerView.adapter) {
-                    mediaAdapter -> mediaAdapter.currentList.getOrNull(position)
-                    groupedMediaAdapter -> (groupedMediaAdapter.currentList.getOrNull(position) as? FolderDisplayItem.Media)?.skeleton
-                    else -> null
-                }
-                if (skeleton == null || (skeleton.isRemote && skeleton.isVideo)) return mutableListOf()
-                return mutableListOf(skeleton.thumbnailModel())
-            }
-
-            override fun getPreloadRequestBuilder(item: Any): RequestBuilder<Drawable>? {
-                return requestManager.load(item).centerCrop()
+    // Same request and the size the list really shows (read from a laid-out item): a preload
+    // at any other size is decoded, and for network files downloaded, for nothing.
+    private fun createThumbnailPreloader(): RecyclerViewPreloader<MediaItemSkeleton> =
+        MediaThumbnails.preloader(Glide.with(this), binding.recyclerView) { position ->
+            when (binding.recyclerView.adapter) {
+                mediaAdapter -> mediaAdapter.currentList.getOrNull(position)
+                groupedMediaAdapter -> (groupedMediaAdapter.currentList.getOrNull(position) as? FolderDisplayItem.Media)?.skeleton
+                else -> null
             }
         }
-        val preloadSizeProvider = object : ListPreloader.PreloadSizeProvider<Any> {
-            override fun getPreloadSize(item: Any, adapterPosition: Int, perItemPosition: Int): IntArray {
-                val sizePx = (96 * resources.displayMetrics.density).roundToInt().coerceAtLeast(96)
-                return intArrayOf(sizePx, sizePx)
-            }
-        }
-        return RecyclerViewPreloader(requestManager, preloadModelProvider, preloadSizeProvider, 20)
-    }
 
     private val displayedItemCount: Int
         get() {

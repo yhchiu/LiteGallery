@@ -955,9 +955,7 @@ class NetworkBrowseAdapter(
                     val model = item.url
                     val context = itemView.context
                     if (context is android.app.Activity && !context.isDestroyed && !context.isFinishing) {
-                        Glide.with(context)
-                            .load(model)
-                            .centerCrop()
+                        MediaThumbnails.request(Glide.with(context), model, isRemote = true)
                             .placeholder(R.drawable.ic_image_placeholder)
                             .error(R.drawable.ic_image_placeholder)
                             .into(thumbnailView)
