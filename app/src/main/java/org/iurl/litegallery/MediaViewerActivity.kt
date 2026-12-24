@@ -1452,14 +1452,18 @@ class MediaViewerActivity : AppCompatActivity() {
             lifecycleScope.launch {
                 try {
                     val targetPath = mediaPath
-                    val cachedSnapshot = FolderMediaRepository.get(path, targetPath)
-                    mediaItems = cachedSnapshot?.items ?: run {
-                        val skeletonSnapshot = FolderMediaRepository.getCompleteSkeleton(path, targetPath)
-                        if (skeletonSnapshot != null) {
-                            skeletonSnapshot.items.map { it.toMediaItem() }
-                        } else {
-                            scanFolderMediaForViewer(path, targetPath).also { scannedItems ->
-                                FolderMediaRepository.put(folderPath = path, items = scannedItems)
+                    // Off the main thread: finding the target in the snapshot and turning 50k
+                    // skeletons into MediaItems (10-20 MB) would otherwise stall the first frame.
+                    mediaItems = withContext(Dispatchers.Default) {
+                        val cachedSnapshot = FolderMediaRepository.get(path, targetPath)
+                        cachedSnapshot?.items ?: run {
+                            val skeletonSnapshot = FolderMediaRepository.getCompleteSkeleton(path, targetPath)
+                            if (skeletonSnapshot != null) {
+                                skeletonSnapshot.items.map { it.toMediaItem() }
+                            } else {
+                                scanFolderMediaForViewer(path, targetPath).also { scannedItems ->
+                                    FolderMediaRepository.put(folderPath = path, items = scannedItems)
+                                }
                             }
                         }
                     }
