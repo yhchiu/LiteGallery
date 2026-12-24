@@ -95,6 +95,19 @@ Both editions share all local-gallery functionality; only the optional network-s
 
 ### Build from Source
 
+Build requirements:
+
+| Tool | Version |
+| --- | --- |
+| JDK | 17 or newer (Android Studio's bundled JDK works) |
+| Android SDK | Platform 36 (`compileSdk 36`); Android Gradle Plugin downloads the build tools it needs |
+| Gradle | 8.14.3, downloaded by the wrapper (`./gradlew`) |
+| Android Gradle Plugin / Kotlin | 8.13.2 / 2.2.21 (set in `build.gradle`) |
+| Android Studio | A version that supports Android Gradle Plugin 8.13 |
+
+For command-line builds, point Gradle at the SDK with `ANDROID_HOME` or a
+`local.properties` file containing `sdk.dir=/path/to/Android/Sdk`.
+
 1. Clone the repository:
 ```bash
 git clone https://github.com/yhchiu/LiteGallery.git
@@ -219,6 +232,8 @@ The current JVM test suite covers:
 - Trash bin persistence and cleanup behavior
 - File-system media scanning helpers
 - SMB and NFS path parsing, network server config persistence, NFS export-list RPC encoding, and remote Glide image detection (plus flavor)
+- SMB password encryption, per-share logins, and SMB directory listing filters (plus flavor)
+- Thumbnail requests (disk cache strategy, preload sizing), adapter position lookups, viewer snapshot hand-off/updates, and path matching (including 50,000-item lists)
 - Locale, playback diagnostics, and basic media model behavior
 
 ### Remaining test gaps
@@ -234,12 +249,68 @@ Some of these gaps can be covered with more Robolectric tests, but the larger Ac
 
 ### Notes
 
-- Android Gradle Plugin 8.2.2 may warn that it was tested up to `compileSdk = 34` while this project compiles with SDK 36. This warning does not by itself mean the test run failed.
+- Robolectric downloads an Android runtime jar the first time the tests run. If that download fails (for example an HTTP 429 from Maven Central), the affected tests fail with `Failed to fetch maven artifact`; run the tests again once it has been cached.
 - If Gradle wrapper cache locking fails on Windows with a `.zip.lck` access error, stop Gradle daemons and retry:
 ```powershell
 .\gradlew.bat --stop
 .\gradlew.bat testDebugUnitTest
 ```
+
+### Continuous integration
+
+GitHub Actions workflows in `.github/workflows/`:
+
+| Workflow | Runs | Does |
+| --- | --- | --- |
+| `unit-tests.yml` | On every push, or by hand | Runs `testCoreDebugUnitTest` and `testPlusDebugUnitTest`; uploads the HTML reports when a test fails |
+| `build-debug-apk.yml` | By hand (**Actions > Build debug APK > Run workflow**; the button appears once the workflow is on the default branch) | Builds the core and plus debug APKs and uploads them as artifacts for 30 days. The optional `ref` input builds another branch, tag, or commit SHA |
+
+Debug APKs from CI are signed with a key generated for each run, so a newer CI
+build cannot be installed over an older one: uninstall first.
+
+## Performance Benchmark
+
+LiteGallery aims to stay smooth with 50,000 photos in one folder.
+`scripts/perf-bench.sh` measures that on a real device, so two builds (for
+example a baseline commit and a new build) can be compared on the same phone
+with the same data.
+
+Requirements:
+- `adb` (Android SDK platform-tools) and a device with USB debugging enabled
+- ImageMagick (`magick` or `convert`) or Python with Pillow, to make the seed images
+- Free storage on the device: roughly 1–2 GB for 50,000 images at the default size (`push` checks before it starts)
+
+```bash
+scripts/perf-bench.sh seed                  # 200 seed JPEGs (1280x960) on this computer
+scripts/perf-bench.sh push --count 50000    # copy them to Pictures/LiteGalleryBench on the device
+scripts/perf-bench.sh run --label baseline  # measure the installed build
+# install the other build, then:
+scripts/perf-bench.sh run --label fix
+scripts/perf-bench.sh compare perf-results/baseline-*.tsv perf-results/fix-*.tsv
+scripts/perf-bench.sh clean                 # delete the benchmark album from the device
+```
+
+`run` records:
+
+| Metric | Meaning |
+| --- | --- |
+| `cold_start_ms` | Median `am start -W` TotalTime of the home screen after a force-stop |
+| `folder_open_ms` | "Displayed" time of the benchmark folder |
+| `scroll_frames`, `scroll_janky_pct`, `scroll_p50_ms` … `scroll_p99_ms` | `dumpsys gfxinfo` after fast flings down and back up the folder |
+| `pss_kb` | Total PSS after the scroll test |
+| `viewer_open_ms` | Median "Displayed" time of the viewer, opened from the grid |
+
+Notes:
+- The folder screen is not exported. With a root shell (an emulator "Google APIs"
+  image or a userdebug build) the script opens it directly; on a normal phone it
+  asks you to open the `LiteGalleryBench` album and press Enter.
+- If the viewer does not open, pass a point on a thumbnail with `--thumb-tap X,Y`.
+- The seed images are smaller than camera photos. That is fine for comparing two
+  builds; use `--size 4000x3000` for a heavier decode test if storage allows.
+- Results go to `perf-results/`, which git ignores. See `scripts/perf-bench.sh --help`
+  for all options.
+- Build a baseline APK with the **Build debug APK** workflow (using an earlier
+  commit/tag in `ref`, e.g. `1e3cff7`) or locally from a `git worktree`.
 
 ## Roadmap
 
