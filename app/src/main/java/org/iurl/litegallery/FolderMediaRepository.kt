@@ -177,6 +177,79 @@ object FolderMediaRepository {
         }
     }
 
+    /**
+     * Removes the item at [path] from both snapshots of [folderPath]. The viewer calls this for
+     * every deleted photo: the lists are copied (an array copy) but no item is recreated, unlike
+     * [replaceItems], which rebuilds every skeleton. A snapshot that does not hold [path] is out
+     * of step with the viewer and is dropped, so the viewer reloads the folder next time.
+     */
+    @Synchronized
+    fun removeItem(folderPath: String?, path: String) {
+        if (folderPath.isNullOrBlank()) return
+        val nowMs = System.currentTimeMillis()
+        snapshots[folderPath]?.let { snapshot ->
+            val index = snapshot.items.indexOfFirst { it.path == path }
+            when {
+                index < 0 || snapshot.items.size == 1 -> snapshots.remove(folderPath)
+                else -> snapshots[folderPath] = snapshot.copy(
+                    items = ArrayList(snapshot.items).apply { removeAt(index) },
+                    cachedAtMs = nowMs
+                )
+            }
+        }
+        skeletonSnapshots[folderPath]?.let { snapshot ->
+            val index = snapshot.items.indexOfFirst { it.path == path }
+            when {
+                index < 0 || snapshot.items.size == 1 -> skeletonSnapshots.remove(folderPath)
+                else -> skeletonSnapshots[folderPath] = snapshot.copy(
+                    items = ArrayList(snapshot.items).apply { removeAt(index) },
+                    cachedAtMs = nowMs
+                )
+            }
+        }
+    }
+
+    /**
+     * Replaces the item at [oldPath] with [item] (renamed, or with more metadata) in both
+     * snapshots of [folderPath], without recreating the other items. A snapshot that does not
+     * hold [oldPath] is dropped, as in [removeItem].
+     */
+    @Synchronized
+    fun replaceItem(folderPath: String?, oldPath: String, item: MediaItem) {
+        if (folderPath.isNullOrBlank()) return
+        val nowMs = System.currentTimeMillis()
+        snapshots[folderPath]?.let { snapshot ->
+            val index = snapshot.items.indexOfFirst { it.path == oldPath }
+            if (index < 0) {
+                snapshots.remove(folderPath)
+            } else {
+                snapshots[folderPath] = snapshot.copy(
+                    items = ArrayList(snapshot.items).apply { set(index, item) },
+                    cachedAtMs = nowMs
+                )
+            }
+        }
+        skeletonSnapshots[folderPath]?.let { snapshot ->
+            val index = snapshot.items.indexOfFirst { it.path == oldPath }
+            if (index < 0) {
+                skeletonSnapshots.remove(folderPath)
+            } else {
+                val skeleton = MediaItemSkeleton(
+                    id = item.id,
+                    path = item.path,
+                    name = item.name,
+                    dateModified = item.dateModified,
+                    size = item.size,
+                    isVideo = item.isVideo
+                )
+                skeletonSnapshots[folderPath] = snapshot.copy(
+                    items = ArrayList(snapshot.items).apply { set(index, skeleton) },
+                    cachedAtMs = nowMs
+                )
+            }
+        }
+    }
+
     @Synchronized
     fun replaceSkeletonItems(
         folderPath: String?,

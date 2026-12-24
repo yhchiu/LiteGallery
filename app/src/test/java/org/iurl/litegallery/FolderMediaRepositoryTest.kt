@@ -63,6 +63,73 @@ class FolderMediaRepositoryTest {
     }
 
     @Test
+    fun removeItemDropsOnlyThatItemFromBothSnapshotsWithoutRecreatingOthers() {
+        val a = item(id = 1L, name = "a.jpg", path = "/photos/a.jpg")
+        val b = item(id = 2L, name = "b.jpg", path = "/photos/b.jpg")
+        val c = item(id = 3L, name = "c.jpg", path = "/photos/c.jpg")
+        FolderMediaRepository.put("/photos", listOf(a, b, c), sortOrder = "name_asc")
+        val skeletons = listOf(skeleton(1L, "a.jpg", "/photos/a.jpg"), skeleton(2L, "b.jpg", "/photos/b.jpg"), skeleton(3L, "c.jpg", "/photos/c.jpg"))
+        FolderMediaRepository.putSkeleton("/photos", skeletons, isComplete = true, sortOrder = "name_asc")
+
+        FolderMediaRepository.removeItem("/photos", "/photos/b.jpg")
+
+        val full = FolderMediaRepository.get("/photos")!!
+        assertEquals(listOf(a, c), full.items)
+        assertSame(a, full.items[0])
+        assertEquals("name_asc", full.sortOrder)
+        val skeleton = FolderMediaRepository.getCompleteSkeleton("/photos")!!
+        assertEquals(listOf("/photos/a.jpg", "/photos/c.jpg"), skeleton.items.map { it.path })
+        assertSame(skeletons[2], skeleton.items[1])
+        assertEquals("name_asc", skeleton.sortOrder)
+    }
+
+    @Test
+    fun removeItemDropsSnapshotsThatDoNotHoldThePathOrBecomeEmpty() {
+        FolderMediaRepository.put("/photos", listOf(item(path = "/photos/a.jpg")))
+        FolderMediaRepository.putSkeleton("/photos", listOf(skeleton(path = "/photos/other.jpg"), skeleton(id = 2L, path = "/photos/x.jpg")))
+
+        FolderMediaRepository.removeItem("/photos", "/photos/a.jpg")
+
+        // The full snapshot is now empty; the skeleton never held the path (out of step).
+        assertNull(FolderMediaRepository.get("/photos"))
+        assertNull(FolderMediaRepository.getSkeleton("/photos"))
+    }
+
+    @Test
+    fun replaceItemSwapsOneItemInBothSnapshots() {
+        val a = item(id = 1L, name = "a.jpg", path = "/photos/a.jpg")
+        val b = item(id = 2L, name = "b.jpg", path = "/photos/b.jpg")
+        FolderMediaRepository.put("/photos", listOf(a, b))
+        val skeletons = listOf(skeleton(1L, "a.jpg", "/photos/a.jpg"), skeleton(2L, "b.jpg", "/photos/b.jpg"))
+        FolderMediaRepository.putSkeleton("/photos", skeletons, isComplete = true)
+        val renamed = b.copy(name = "renamed.jpg", path = "/photos/renamed.jpg")
+
+        FolderMediaRepository.replaceItem("/photos", "/photos/b.jpg", renamed)
+
+        val full = FolderMediaRepository.get("/photos")!!
+        assertSame(a, full.items[0])
+        assertSame(renamed, full.items[1])
+        val skeleton = FolderMediaRepository.getCompleteSkeleton("/photos")!!
+        assertSame(skeletons[0], skeleton.items[0])
+        assertEquals("/photos/renamed.jpg", skeleton.items[1].path)
+        assertEquals("renamed.jpg", skeleton.items[1].name)
+        assertEquals(2L, skeleton.items[1].id)
+    }
+
+    @Test
+    fun removingFromAFiftyThousandItemSnapshotKeepsEveryOtherItemInstance() {
+        val skeletons = List(50_000) { i -> skeleton(id = i.toLong(), name = "IMG_$i.jpg", path = "/photos/IMG_$i.jpg") }
+        FolderMediaRepository.putSkeleton("/photos", skeletons, isComplete = true)
+
+        repeat(20) { i -> FolderMediaRepository.removeItem("/photos", "/photos/IMG_${i * 1000}.jpg") }
+
+        val items = FolderMediaRepository.getCompleteSkeleton("/photos")!!.items
+        assertEquals(49_980, items.size)
+        assertSame(skeletons[1], items[0])
+        assertSame(skeletons[49_999], items.last())
+    }
+
+    @Test
     fun getReturnsNullWhenTargetIsNotInSnapshot() {
         FolderMediaRepository.put(
             folderPath = "/photos",

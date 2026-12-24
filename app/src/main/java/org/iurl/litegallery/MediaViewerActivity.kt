@@ -1184,9 +1184,11 @@ class MediaViewerActivity : AppCompatActivity() {
     private fun removeDeletedItemFromViewer(deletedPath: String) {
         val newList = mediaItems.toMutableList()
         val deletedIndex = newList.indexOfFirst { it.path == deletedPath }.takeIf { it >= 0 } ?: currentPosition
-        if (deletedIndex in newList.indices) newList.removeAt(deletedIndex)
+        if (deletedIndex in newList.indices) {
+            val removed = newList.removeAt(deletedIndex)
+            removeFromSourceFolderCache(removed.path)
+        }
         mediaItems = newList
-        replaceSourceFolderCache(mediaItems)
 
         if (mediaItems.isEmpty()) {
             finish()
@@ -1309,7 +1311,7 @@ class MediaViewerActivity : AppCompatActivity() {
                 val updated = mediaItems.toMutableList()
                 updated[position] = enrichedItem
                 mediaItems = updated
-                replaceSourceFolderCache(mediaItems)
+                replaceInSourceFolderCache(item.path, enrichedItem)
             }
 
             showPropertiesDialogForItem(enrichedItem)
@@ -1522,13 +1524,16 @@ class MediaViewerActivity : AppCompatActivity() {
         return scannedItems
     }
 
-    private fun replaceSourceFolderCache(items: List<MediaItem>) {
-        val folderPath = sourceFolderPath ?: intent.getStringExtra(EXTRA_FOLDER_PATH)
-        if (items.isEmpty()) {
-            FolderMediaRepository.invalidate(folderPath)
-        } else {
-            FolderMediaRepository.replaceItems(folderPath, items)
-        }
+    // The viewer changes one item at a time (delete, rename, more metadata): update just that
+    // item in the folder's snapshots instead of rebuilding all of them (50k objects per change).
+    private fun sourceFolderCachePath(): String? = sourceFolderPath ?: intent.getStringExtra(EXTRA_FOLDER_PATH)
+
+    private fun removeFromSourceFolderCache(path: String) {
+        FolderMediaRepository.removeItem(sourceFolderCachePath(), path)
+    }
+
+    private fun replaceInSourceFolderCache(oldPath: String, item: MediaItem) {
+        FolderMediaRepository.replaceItem(sourceFolderCachePath(), oldPath, item)
     }
     
     private fun handleExternalIntent() {
@@ -2918,10 +2923,11 @@ class MediaViewerActivity : AppCompatActivity() {
                     
                     // Update the list
                     val updatedList = mediaItems.toMutableList()
+                    val previousPath = updatedList[sourcePosition].path
                     updatedList[sourcePosition] = updatedMediaItem
                     mediaItems = updatedList
                     recordRenameResult(originalFile.absolutePath, updatedMediaItem)
-                    replaceSourceFolderCache(mediaItems)
+                    replaceInSourceFolderCache(previousPath, updatedMediaItem)
                     mediaScanner.updateIndexedMediaItem(originalFile.absolutePath, updatedMediaItem)
 
                     val safeCurrentPosition = sourcePosition.coerceIn(0, (mediaItems.size - 1).coerceAtLeast(0))
@@ -3015,10 +3021,11 @@ class MediaViewerActivity : AppCompatActivity() {
 
                         // Update the list
                         val updatedList = mediaItems.toMutableList()
+                        val previousPath = updatedList[sourcePosition].path
                         updatedList[sourcePosition] = updatedMediaItem
                         mediaItems = updatedList
                         recordRenameResult(originalItem.path, updatedMediaItem)
-                        replaceSourceFolderCache(mediaItems)
+                        replaceInSourceFolderCache(previousPath, updatedMediaItem)
 
                         val safeCurrentPosition = sourcePosition.coerceIn(0, (mediaItems.size - 1).coerceAtLeast(0))
                         val autoNavigateTarget = if (directionForAutoNavigate != 0 && mediaItems.size > 1) {
