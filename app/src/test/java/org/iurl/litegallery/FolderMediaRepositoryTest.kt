@@ -4,6 +4,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Test
 
 class FolderMediaRepositoryTest {
@@ -34,6 +35,31 @@ class FolderMediaRepositoryTest {
         assertEquals(true, snapshot?.includesDeferredMetadata)
         assertEquals("name_desc", snapshot?.sortOrder)
         assertEquals(FolderGroupBy.DATE, snapshot?.groupBy)
+    }
+
+    @Test
+    fun handOffToViewerReplacesAnIncompleteSkeletonAndAnOlderFullSnapshot() {
+        // A full snapshot from an earlier viewer rescan (newest first) and the incomplete
+        // skeleton a folder search leaves behind.
+        FolderMediaRepository.put(
+            folderPath = "/photos",
+            items = listOf(item(id = 2L, name = "b.jpg", path = "/photos/b.jpg"), item())
+        )
+        FolderMediaRepository.putSkeleton(
+            folderPath = "/photos",
+            items = listOf(skeleton()),
+            isComplete = false
+        )
+        val folderInNameOrder = listOf(skeleton(), skeleton(id = 2L, name = "b.jpg", path = "/photos/b.jpg"))
+
+        FolderMediaRepository.handOffToViewer("/photos", folderInNameOrder, "name_asc", FolderGroupBy.NONE)
+
+        // The viewer reads get() first: it must now fall through to the handed-off list.
+        assertNull(FolderMediaRepository.get("/photos", "/photos/b.jpg"))
+        val snapshot = FolderMediaRepository.getCompleteSkeleton("/photos", "/photos/b.jpg")
+        assertSame(folderInNameOrder, snapshot?.items)
+        assertEquals("name_asc", snapshot?.sortOrder)
+        assertEquals(FolderGroupBy.NONE, snapshot?.groupBy)
     }
 
     @Test

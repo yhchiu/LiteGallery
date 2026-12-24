@@ -76,6 +76,7 @@ class FolderViewActivity : AppCompatActivity() {
     private var isLoadingMediaItems = false
     private var lastSwipeRefreshAtMs = 0L
     private var transformJob: Job? = null
+    private var viewerLaunchJob: Job? = null
     private var mediaIndexSyncJob: Job? = null
     private var displayGeneration = 0
     private var fastScrollSections: List<FastScrollSection> = emptyList()
@@ -354,7 +355,43 @@ class FolderViewActivity : AppCompatActivity() {
             putExtra(MediaViewerActivity.EXTRA_FOLDER_PATH, folderPath)
             putExtra(MediaViewerActivity.EXTRA_CURRENT_POSITION, position)
         }
-        mediaViewerLauncher.launch(intent)
+
+        // The viewer pages through the whole folder. It takes the list from FolderMediaRepository
+        // when a complete snapshot is there; otherwise it rescans the folder (all 50k items, and
+        // always newest first). The snapshot expires five minutes after the folder was loaded and
+        // is incomplete while a folder search is active, so hand the viewer the current list now.
+        if (isLoadingMediaItems || unfilteredMediaItems.isEmpty()) {
+            // Not fully loaded yet: there is no complete list to hand over.
+            mediaViewerLauncher.launch(intent)
+            return
+        }
+        if (currentSearchQuery == null) {
+            FolderMediaRepository.handOffToViewer(folderPath, mediaItems, currentSortOrder, currentGroupBy)
+            mediaViewerLauncher.launch(intent)
+            return
+        }
+
+        // A search shows only part of the folder: build the whole folder in the current order,
+        // off the main thread (the same work as clearing the search).
+        if (viewerLaunchJob?.isActive == true) return
+        val sourceItems = unfilteredMediaItems
+        val sortOrderSnapshot = currentSortOrder
+        val groupBySnapshot = currentGroupBy
+        val labels = folderDisplayLabels()
+        viewerLaunchJob = lifecycleScope.launch {
+            val folderItems = withContext(Dispatchers.Default) {
+                FolderDisplayBuilder.build(
+                    items = sourceItems,
+                    sortOrder = sortOrderSnapshot,
+                    groupBy = groupBySnapshot,
+                    labels = labels,
+                    searchQuery = null,
+                    ensureActive = { coroutineContext.ensureActive() }
+                ).sortedMediaItems
+            }
+            FolderMediaRepository.handOffToViewer(folderPath, folderItems, sortOrderSnapshot, groupBySnapshot)
+            mediaViewerLauncher.launch(intent)
+        }
     }
 
     private fun cacheCurrentFolderMedia(

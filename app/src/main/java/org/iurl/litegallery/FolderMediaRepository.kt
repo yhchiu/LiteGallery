@@ -93,6 +93,23 @@ object FolderMediaRepository {
         )
     }
 
+    /**
+     * Hands the viewer the complete list it should page through: stores [items] as a fresh,
+     * complete skeleton snapshot and drops the full [Snapshot] (which the viewer would prefer,
+     * and which may come from an older rescan in another order). Stores a reference: O(1).
+     */
+    @Synchronized
+    fun handOffToViewer(
+        folderPath: String,
+        items: List<MediaItemSkeleton>,
+        sortOrder: String? = null,
+        groupBy: FolderGroupBy? = null
+    ) {
+        if (folderPath.isBlank()) return
+        snapshots.remove(folderPath)
+        putSkeleton(folderPath, items, isComplete = true, sortOrder = sortOrder, groupBy = groupBy)
+    }
+
     @Synchronized
     fun get(folderPath: String, targetPath: String? = null): Snapshot? {
         val nowMs = System.currentTimeMillis()
