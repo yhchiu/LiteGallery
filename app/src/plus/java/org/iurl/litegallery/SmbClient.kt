@@ -32,11 +32,14 @@ object SmbClient {
         SMBClient(config)
     }
 
+    // Sentinel identity for guest logins so they never collide with a real username.
+    private const val GUEST_IDENTITY = "\u0000guest"
+
     // Cache: host -> Connection
     private val connections = ConcurrentHashMap<String, Connection>()
-    // Cache: "host|user" -> Session
+    // Cache: "host|identity" -> Session
     private val sessions = ConcurrentHashMap<String, Session>()
-    // Cache: "host|user|share" -> DiskShare
+    // Cache: "host|identity|share" -> DiskShare
     private val shares = ConcurrentHashMap<String, DiskShare>()
 
     private val imageExtensions = RemoteFileTypes.IMAGE_EXTENSIONS
@@ -318,6 +321,22 @@ object SmbClient {
         return NetworkConfigStore.getServerByHost(context, host, NetworkServerConfig.PROTOCOL_SMB)
     }
 
+    private fun resolveConfigForShare(
+        context: Context,
+        host: String,
+        shareName: String
+    ): NetworkServerConfig? {
+        return NetworkConfigStore.getSmbServerForShare(context, host, shareName)
+    }
+
+    /**
+     * Builds the credential-side cache key component for sessions and shares.
+     * Guest entries get a dedicated sentinel so any leftover username text on a guest
+     * config cannot share a session with an authenticated account.
+     */
+    internal fun sessionIdentityKey(config: NetworkServerConfig): String =
+        if (config.isGuest) GUEST_IDENTITY else config.username
+
     @Synchronized
     private fun getOrCreateConnection(config: NetworkServerConfig): Connection {
         val existing = connections[config.host]
@@ -338,7 +357,7 @@ object SmbClient {
 
     @Synchronized
     private fun getOrCreateSession(config: NetworkServerConfig): Session {
-        val key = "${config.host}|${config.username}"
+        val key = "${config.host}|${sessionIdentityKey(config)}"
         val existing = sessions[key]
         if (existing != null) {
             try {
@@ -369,13 +388,14 @@ object SmbClient {
 
     @Synchronized
     private fun getOrCreateShare(context: Context, host: String, shareName: String): DiskShare {
-        val config = resolveConfig(context, host) ?: throw SmbException("No config for host: $host")
+        val config = resolveConfigForShare(context, host, shareName)
+            ?: throw SmbException("No config for host: $host")
         return getOrCreateShareWithConfig(config, shareName)
     }
 
     @Synchronized
     private fun getOrCreateShareWithConfig(config: NetworkServerConfig, shareName: String): DiskShare {
-        val key = "${config.host}|${config.username}|$shareName"
+        val key = "${config.host}|${sessionIdentityKey(config)}|$shareName"
         val existing = shares[key]
         if (existing != null) {
             try {
