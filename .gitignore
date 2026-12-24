@@ -84,3 +84,6 @@ build/reports/tests/test/index.html
 /screenshots/
 /scripts/screenshot-media/*
 !/scripts/screenshot-media/README.md
+
+### Benchmark tooling (scripts/perf-bench.sh) ###
+/perf-results/
