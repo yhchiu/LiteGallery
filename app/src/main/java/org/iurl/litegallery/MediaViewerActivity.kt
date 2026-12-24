@@ -2163,24 +2163,9 @@ class MediaViewerActivity : AppCompatActivity() {
         }
     }
 
-    private fun findMediaItemIndexByPath(items: List<MediaItem>, targetPath: String): Int {
-        val directMatchIndex = items.indexOfFirst { item -> item.path == targetPath }
-        if (directMatchIndex >= 0) {
-            return directMatchIndex
-        }
-
-        val normalizedTargetPath = normalizeFilePath(targetPath)
-        return items.indexOfFirst { item -> normalizeFilePath(item.path) == normalizedTargetPath }
-    }
-
-    private fun normalizeFilePath(path: String): String {
-        val file = java.io.File(path)
-        return try {
-            file.canonicalPath
-        } catch (_: Exception) {
-            file.absolutePath
-        }
-    }
+    // Runs on the main thread: canonicalizes only the items with the target's file name.
+    private fun findMediaItemIndexByPath(items: List<MediaItem>, targetPath: String): Int =
+        MediaPathMatcher.indexOfPath(items, targetPath)
     
     private fun showLoadingIndicator() {
         binding.loadingContainer.visibility = View.VISIBLE
