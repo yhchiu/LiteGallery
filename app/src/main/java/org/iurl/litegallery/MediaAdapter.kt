@@ -96,6 +96,17 @@ class MediaAdapter(
 
     fun getItem(position: Int): MediaItemSkeleton = items[position]
 
+    /**
+     * Adapter position of the item with [id], looked up by its [path] in O(1). Falls back to a
+     * scan only if the path is not found or belongs to another id, so the result is the same
+     * as searching by id.
+     */
+    fun positionOf(path: String, id: Long): Int {
+        val fast = indexByPath[path]
+        if (fast != null && items.getOrNull(fast)?.id == id) return fast
+        return items.indexOfFirst { it.id == id }
+    }
+
     override fun getItemCount(): Int = items.size
 
     fun putCachedMetadata(item: MediaItem) {

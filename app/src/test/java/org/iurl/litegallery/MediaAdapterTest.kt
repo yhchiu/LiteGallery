@@ -2,6 +2,7 @@ package org.iurl.litegallery
 
 import androidx.recyclerview.widget.RecyclerView
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -34,6 +35,58 @@ class MediaAdapterTest {
         assertEquals(listOf(0, 1), changedPositions)
     }
 
+    @Test
+    fun positionOfFollowsListMutations() {
+        val adapter = MediaAdapter(onMediaClick = { _, _ -> })
+        adapter.submitList(listOf(item("a"), item("b")))
+        adapter.appendSkeletons(listOf(item("c")))
+        adapter.renameSkeleton(path("b"), item("renamed").copy(id = item("b").id))
+        adapter.removeSkeletonPaths(setOf(path("a")))
+
+        assertEquals(0, adapter.positionOf(path("renamed"), item("b").id))
+        assertEquals(1, adapter.positionOf(path("c"), item("c").id))
+        assertEquals(RecyclerView.NO_POSITION, adapter.positionOf(path("a"), item("a").id))
+    }
+
+    @Test
+    fun positionOfFallsBackToIdWhenPathBelongsToAnotherItem() {
+        val adapter = MediaAdapter(onMediaClick = { _, _ -> })
+        adapter.submitList(listOf(item("a"), item("b")))
+
+        // Same id as "b", but a path the list does not know (e.g. content:// vs file path).
+        assertEquals(1, adapter.positionOf("content://media/b", item("b").id))
+        // Known path, but the id at that position is different: still searched by id.
+        assertEquals(1, adapter.positionOf(path("a"), item("b").id))
+    }
+
+    @Test
+    fun positionOfIsConstantTimeOnFiftyThousandItems() {
+        val adapter = MediaAdapter(onMediaClick = { _, _ -> })
+        val items = largeList(LARGE_FOLDER)
+        adapter.submitList(items)
+
+        // A linear scan would compare 50k x 50k = 2.5 billion ids here (several seconds);
+        // the path index answers each lookup directly.
+        val started = System.nanoTime()
+        for (i in items.indices.reversed()) {
+            assertEquals(i, adapter.positionOf(items[i].path, items[i].id))
+        }
+        val elapsedMs = (System.nanoTime() - started) / 1_000_000
+        assertTrue("50k lookups took $elapsedMs ms", elapsedMs < 1_000)
+    }
+
+    private fun largeList(count: Int): List<MediaItemSkeleton> =
+        List(count) { i ->
+            MediaItemSkeleton(
+                id = 1_000_000L + i,
+                path = "/storage/emulated/0/DCIM/Camera/IMG_$i.jpg",
+                name = "IMG_$i.jpg",
+                dateModified = i.toLong(),
+                size = 1L,
+                isVideo = false
+            )
+        }
+
     private fun item(name: String): MediaItemSkeleton =
         MediaItemSkeleton(
             id = name.hashCode().toLong(),
@@ -45,4 +98,8 @@ class MediaAdapterTest {
         )
 
     private fun path(name: String): String = "/media/$name.jpg"
+
+    private companion object {
+        const val LARGE_FOLDER = 50_000
+    }
 }

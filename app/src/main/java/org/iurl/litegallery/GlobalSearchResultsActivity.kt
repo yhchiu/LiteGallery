@@ -1030,15 +1030,14 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
     }
 
     private fun notifyMetadataLoaded(item: MediaItem) {
+        // Called for every item the metadata prefetch loads while scrolling: O(1) lookups.
         if (binding.recyclerView.adapter == groupedMediaAdapter) {
-            val adapterPos = groupedMediaAdapter.currentList.indexOfFirst {
-                it is FolderDisplayItem.Media && it.skeleton.id == item.id
-            }
+            val adapterPos = groupedMediaAdapter.positionOf(item.path, item.id)
             if (adapterPos >= 0) {
                 groupedMediaAdapter.notifyItemChanged(adapterPos, MediaAdapter.PAYLOAD_META_LOADED)
             }
         } else {
-            val adapterPos = mediaAdapter.currentList.indexOfFirst { it.id == item.id }
+            val adapterPos = mediaAdapter.positionOf(item.path, item.id)
             if (adapterPos >= 0) {
                 mediaAdapter.notifyItemChanged(adapterPos, MediaAdapter.PAYLOAD_META_LOADED)
             }

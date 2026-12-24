@@ -64,6 +64,33 @@ class GroupedMediaAdapter(
 
     fun getItem(position: Int): FolderDisplayItem = differ.currentList[position]
 
+    // Path -> adapter position of the list the differ shows. AsyncListDiffer hands out the
+    // same read-only list until a new one is committed, so the index is rebuilt (O(N)) only
+    // once per list change and each lookup is O(1).
+    private var indexedList: List<FolderDisplayItem>? = null
+    private val indexByPath = HashMap<String, Int>()
+
+    /**
+     * Adapter position of the media item with [id], looked up by its [path] in O(1). Falls back
+     * to a scan only if the path is not found or belongs to another id, so the result is the
+     * same as searching by id.
+     */
+    fun positionOf(path: String, id: Long): Int {
+        val list = differ.currentList
+        if (list !== indexedList) {
+            indexByPath.clear()
+            list.forEachIndexed { index, item ->
+                if (item is FolderDisplayItem.Media) indexByPath[item.skeleton.path] = index
+            }
+            indexedList = list
+        }
+        val fast = indexByPath[path]
+        if (fast != null && (list.getOrNull(fast) as? FolderDisplayItem.Media)?.skeleton?.id == id) {
+            return fast
+        }
+        return list.indexOfFirst { it is FolderDisplayItem.Media && it.skeleton.id == id }
+    }
+
     override fun getItemCount(): Int = differ.currentList.size
 
     fun putCachedMetadata(item: MediaItem) {

@@ -1,0 +1,93 @@
+package org.iurl.litegallery
+
+import androidx.recyclerview.widget.RecyclerView
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, sdk = [34])
+class GroupedMediaAdapterTest {
+
+    @Test
+    fun positionOfCountsHeaders() {
+        val adapter = GroupedMediaAdapter(onMediaClick = { _, _ -> })
+        adapter.submitList(
+            listOf(
+                header("Today"),
+                media(1, "a"),
+                media(2, "b"),
+                header("Yesterday"),
+                media(3, "c")
+            ),
+            bypassDiff = true
+        )
+
+        assertEquals(1, adapter.positionOf(path("a"), 1))
+        assertEquals(2, adapter.positionOf(path("b"), 2))
+        assertEquals(4, adapter.positionOf(path("c"), 3))
+        assertEquals(RecyclerView.NO_POSITION, adapter.positionOf(path("missing"), 99))
+    }
+
+    @Test
+    fun positionOfRebuildsIndexForNewList() {
+        val adapter = GroupedMediaAdapter(onMediaClick = { _, _ -> })
+        adapter.submitList(listOf(header("Today"), media(1, "a")), bypassDiff = true)
+        assertEquals(1, adapter.positionOf(path("a"), 1))
+
+        adapter.submitList(listOf(header("Today"), media(2, "b"), media(1, "a")), bypassDiff = true)
+
+        assertEquals(1, adapter.positionOf(path("b"), 2))
+        assertEquals(2, adapter.positionOf(path("a"), 1))
+    }
+
+    @Test
+    fun positionOfFallsBackToIdWhenPathIsUnknown() {
+        val adapter = GroupedMediaAdapter(onMediaClick = { _, _ -> })
+        adapter.submitList(listOf(header("Today"), media(1, "a")), bypassDiff = true)
+
+        assertEquals(1, adapter.positionOf("content://media/a", 1))
+    }
+
+    @Test
+    fun positionOfIsConstantTimeOnFiftyThousandItems() {
+        val adapter = GroupedMediaAdapter(onMediaClick = { _, _ -> })
+        val items = ArrayList<FolderDisplayItem>(LARGE_FOLDER + LARGE_FOLDER / 100)
+        for (i in 0 until LARGE_FOLDER) {
+            if (i % 100 == 0) items.add(header("Day ${i / 100}"))
+            items.add(media(1_000_000L + i, "IMG_$i"))
+        }
+        adapter.submitList(items, bypassDiff = true)
+
+        val started = System.nanoTime()
+        for (position in items.indices.reversed()) {
+            val item = items[position] as? FolderDisplayItem.Media ?: continue
+            assertEquals(position, adapter.positionOf(item.skeleton.path, item.skeleton.id))
+        }
+        val elapsedMs = (System.nanoTime() - started) / 1_000_000
+        assertTrue("50k lookups took $elapsedMs ms", elapsedMs < 1_000)
+    }
+
+    private fun header(title: String) = FolderDisplayItem.Header(key = title, title = title, count = 0)
+
+    private fun media(id: Long, name: String) = FolderDisplayItem.Media(
+        skeleton = MediaItemSkeleton(
+            id = id,
+            path = path(name),
+            name = "$name.jpg",
+            dateModified = id,
+            size = 1L,
+            isVideo = false
+        ),
+        mediaIndex = 0
+    )
+
+    private fun path(name: String): String = "/media/$name.jpg"
+
+    private companion object {
+        const val LARGE_FOLDER = 50_000
+    }
+}
