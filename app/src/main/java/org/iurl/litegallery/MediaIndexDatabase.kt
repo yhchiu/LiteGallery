@@ -13,7 +13,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         FolderIndexEntity::class,
         MediaSyncStateEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class MediaIndexDatabase : RoomDatabase() {
@@ -33,13 +33,13 @@ abstract class MediaIndexDatabase : RoomDatabase() {
                     MediaIndexDatabase::class.java,
                     DATABASE_NAME
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }
         }
 
-        private val MIGRATION_1_2 = object : Migration(1, 2) {
+        internal val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_media_items_name` ON `media_items` (`name`)")
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_media_items_sizeBytes` ON `media_items` (`sizeBytes`)")
@@ -54,6 +54,15 @@ abstract class MediaIndexDatabase : RoomDatabase() {
                 db.execSQL(
                     "CREATE INDEX IF NOT EXISTS `index_media_items_mediaType_sizeBytes` " +
                         "ON `media_items` (`mediaType`, `sizeBytes`)"
+                )
+            }
+        }
+
+        internal val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_media_items_folderPath_dateModifiedMs` " +
+                        "ON `media_items` (`folderPath`, `dateModifiedMs`)"
                 )
             }
         }

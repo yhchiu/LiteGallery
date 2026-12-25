@@ -34,17 +34,29 @@ interface MediaIndexDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertMedia(items: List<MediaIndexEntity>)
 
-    @Query("UPDATE media_items SET lastSeenScanId = :scanId WHERE mediaType = :mediaType AND mediaStoreId IN (:ids)")
-    suspend fun markMediaSeen(mediaType: String, ids: List<Long>, scanId: Long)
+    @Query("SELECT mediaStoreId FROM media_items WHERE mediaType = :mediaType")
+    suspend fun getMediaIdsByType(mediaType: String): List<Long>
 
-    @Query("DELETE FROM media_items WHERE mediaType = :mediaType AND lastSeenScanId != :scanId")
-    suspend fun deleteMediaNotSeen(mediaType: String, scanId: Long)
+    @Query("SELECT DISTINCT folderPath FROM media_items WHERE mediaType = :mediaType AND mediaStoreId IN (:ids)")
+    suspend fun getFolderPathsByIds(mediaType: String, ids: List<Long>): List<String>
+
+    @Query("DELETE FROM media_items WHERE mediaType = :mediaType AND mediaStoreId IN (:ids)")
+    suspend fun deleteMediaByIds(mediaType: String, ids: List<Long>): Int
+
+    @Query("SELECT folderPath FROM media_items WHERE path = :path LIMIT 1")
+    suspend fun getFolderPathByPath(path: String): String?
+
+    @Query("SELECT DISTINCT folderPath FROM media_items WHERE path IN (:paths)")
+    suspend fun getFolderPathsByPaths(paths: List<String>): List<String>
 
     @Query("DELETE FROM media_items")
     suspend fun clearMedia()
 
     @Query("DELETE FROM folder_index")
     suspend fun clearFolderIndex()
+
+    @Query("DELETE FROM folder_index WHERE path = :folderPath")
+    suspend fun deleteFolderIndexByPath(folderPath: String)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertFolders(folders: List<FolderIndexEntity>)
@@ -70,6 +82,29 @@ interface MediaIndexDao {
         """
     )
     suspend fun getFolderAggregates(): List<FolderAggregateRow>
+
+    @Query(
+        """
+        SELECT
+            m.folderPath AS path,
+            COUNT(*) AS itemCount,
+            SUM(CASE WHEN m.mediaType = 'image' THEN 1 ELSE 0 END) AS imageCount,
+            SUM(CASE WHEN m.mediaType = 'video' THEN 1 ELSE 0 END) AS videoCount,
+            SUM(CASE WHEN m.sizeBytes > 0 THEN m.sizeBytes ELSE 0 END) AS totalSizeBytes,
+            MAX(m.dateModifiedMs) AS latestDateModifiedMs,
+            (
+                SELECT latest.path
+                FROM media_items AS latest
+                WHERE latest.folderPath = m.folderPath
+                ORDER BY latest.dateModifiedMs DESC, latest.name COLLATE NOCASE ASC
+                LIMIT 1
+            ) AS thumbnail
+        FROM media_items AS m
+        WHERE m.folderPath = :folderPath
+        GROUP BY m.folderPath
+        """
+    )
+    suspend fun getFolderAggregateForFolder(folderPath: String): FolderAggregateRow?
 
     @Query("DELETE FROM media_items WHERE path = :path")
     suspend fun deleteMediaByPath(path: String): Int

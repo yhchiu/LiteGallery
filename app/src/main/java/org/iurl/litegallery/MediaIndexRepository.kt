@@ -19,10 +19,17 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 
-class MediaIndexRepository(context: Context) {
+class MediaIndexRepository internal constructor(
+    context: Context,
+    private val database: MediaIndexDatabase
+) {
+
+    constructor(context: Context) : this(
+        context = context,
+        database = MediaIndexDatabase.getInstance(context.applicationContext)
+    )
 
     private val appContext = context.applicationContext
-    private val database = MediaIndexDatabase.getInstance(appContext)
     private val dao = database.mediaIndexDao()
     private val primaryExternalRootPath: String? =
         Environment.getExternalStorageDirectory()?.absolutePath
@@ -143,9 +150,15 @@ class MediaIndexRepository(context: Context) {
 
     suspend fun removePath(path: String) = withContext(Dispatchers.IO) {
         if (path.isBlank()) return@withContext
+        val nowMs = System.currentTimeMillis()
         database.withTransaction {
+            val affectedFolder = dao.getFolderPathByPath(path)
             if (dao.deleteMediaByPath(path) > 0) {
-                rebuildFolderIndexLocked(System.currentTimeMillis())
+                if (affectedFolder != null) {
+                    refreshFoldersLocked(listOf(affectedFolder), nowMs)
+                } else {
+                    rebuildFolderIndexLocked(nowMs)
+                }
             }
         }
     }
@@ -155,6 +168,7 @@ class MediaIndexRepository(context: Context) {
         val folderPath = folderPathForMediaItem(item) ?: return@withContext
         val nowMs = System.currentTimeMillis()
         database.withTransaction {
+            val previousFolder = dao.getFolderPathByPath(oldPath)
             if (dao.updateMediaByPath(
                     oldPath = oldPath,
                     newPath = item.path,
@@ -169,7 +183,7 @@ class MediaIndexRepository(context: Context) {
                     updatedAtMs = nowMs
                 ) > 0
             ) {
-                rebuildFolderIndexLocked(nowMs)
+                refreshFoldersLocked(listOfNotNull(previousFolder, folderPath), nowMs)
             }
         }
     }
@@ -180,17 +194,24 @@ class MediaIndexRepository(context: Context) {
 
         val nowMs = System.currentTimeMillis()
         database.withTransaction {
+            val updatedPaths = ArrayList<String>(localItems.size)
             localItems.forEach { item ->
-                dao.updateMetadataByPath(
-                    path = item.path,
-                    sizeBytes = item.size.coerceAtLeast(0L),
-                    width = item.width.coerceAtLeast(0),
-                    height = item.height.coerceAtLeast(0),
-                    durationMs = item.duration.coerceAtLeast(0L),
-                    updatedAtMs = nowMs
-                )
+                if (dao.updateMetadataByPath(
+                        path = item.path,
+                        sizeBytes = item.size.coerceAtLeast(0L),
+                        width = item.width.coerceAtLeast(0),
+                        height = item.height.coerceAtLeast(0),
+                        durationMs = item.duration.coerceAtLeast(0L),
+                        updatedAtMs = nowMs
+                    ) > 0
+                ) {
+                    updatedPaths.add(item.path)
+                }
             }
-            rebuildFolderIndexLocked(nowMs)
+            if (updatedPaths.isNotEmpty()) {
+                val affectedFolders = collectFolderPathsForPaths(updatedPaths)
+                refreshFoldersLocked(affectedFolders, nowMs)
+            }
         }
     }
 
@@ -254,19 +275,19 @@ class MediaIndexRepository(context: Context) {
         database.withTransaction {
             if (changedSinceGeneration == null) {
                 dao.clearMedia()
+                if (imageEntities.isNotEmpty()) dao.upsertMedia(imageEntities)
+                if (videoEntities.isNotEmpty()) dao.upsertMedia(videoEntities)
+                rebuildFolderIndexLocked(scanId)
+            } else {
+                applyIncrementalSyncLocked(
+                    imageEntities = imageEntities,
+                    videoEntities = videoEntities,
+                    currentImageIds = imageIds.orEmpty(),
+                    currentVideoIds = videoIds.orEmpty(),
+                    scanId = scanId
+                )
             }
 
-            dao.upsertMedia(imageEntities)
-            dao.upsertMedia(videoEntities)
-
-            if (changedSinceGeneration != null) {
-                markCurrentIds(MEDIA_INDEX_TYPE_IMAGE, imageIds.orEmpty(), scanId)
-                markCurrentIds(MEDIA_INDEX_TYPE_VIDEO, videoIds.orEmpty(), scanId)
-                dao.deleteMediaNotSeen(MEDIA_INDEX_TYPE_IMAGE, scanId)
-                dao.deleteMediaNotSeen(MEDIA_INDEX_TYPE_VIDEO, scanId)
-            }
-
-            rebuildFolderIndexLocked(scanId)
             dao.upsertSyncState(
                 MediaSyncStateEntity(
                     volumeName = checkpoint.volumeName,
@@ -278,10 +299,102 @@ class MediaIndexRepository(context: Context) {
         }
     }
 
-    private suspend fun markCurrentIds(mediaType: String, ids: List<Long>, scanId: Long) {
+    /**
+     * Applies an incremental MediaStore delta by diffing indexed IDs against current IDs in memory
+     * rather than rewriting `lastSeenScanId` on every surviving row, and refreshes aggregates only
+     * for folders touched by added, updated, moved, or deleted items.
+     */
+    internal suspend fun applyIncrementalSyncLocked(
+        imageEntities: List<MediaIndexEntity>,
+        videoEntities: List<MediaIndexEntity>,
+        currentImageIds: List<Long>,
+        currentVideoIds: List<Long>,
+        scanId: Long
+    ) {
+        val removedImageIds = computeRemovedIds(
+            indexedIds = dao.getMediaIdsByType(MEDIA_INDEX_TYPE_IMAGE),
+            currentIds = currentImageIds
+        )
+        val removedVideoIds = computeRemovedIds(
+            indexedIds = dao.getMediaIdsByType(MEDIA_INDEX_TYPE_VIDEO),
+            currentIds = currentVideoIds
+        )
+
+        val affectedFolders = LinkedHashSet<String>()
+        if (imageEntities.isNotEmpty()) {
+            affectedFolders.addAll(
+                collectFolderPathsForIds(MEDIA_INDEX_TYPE_IMAGE, imageEntities.map { it.mediaStoreId })
+            )
+            imageEntities.forEach { affectedFolders.add(it.folderPath) }
+        }
+        if (videoEntities.isNotEmpty()) {
+            affectedFolders.addAll(
+                collectFolderPathsForIds(MEDIA_INDEX_TYPE_VIDEO, videoEntities.map { it.mediaStoreId })
+            )
+            videoEntities.forEach { affectedFolders.add(it.folderPath) }
+        }
+        if (removedImageIds.isNotEmpty()) {
+            affectedFolders.addAll(collectFolderPathsForIds(MEDIA_INDEX_TYPE_IMAGE, removedImageIds))
+        }
+        if (removedVideoIds.isNotEmpty()) {
+            affectedFolders.addAll(collectFolderPathsForIds(MEDIA_INDEX_TYPE_VIDEO, removedVideoIds))
+        }
+
+        if (imageEntities.isNotEmpty()) dao.upsertMedia(imageEntities)
+        if (videoEntities.isNotEmpty()) dao.upsertMedia(videoEntities)
+        deleteMediaByIdsChunked(MEDIA_INDEX_TYPE_IMAGE, removedImageIds)
+        deleteMediaByIdsChunked(MEDIA_INDEX_TYPE_VIDEO, removedVideoIds)
+        refreshFoldersLocked(affectedFolders, scanId)
+    }
+
+    internal suspend fun refreshFoldersLocked(folderPaths: Collection<String>, nowMs: Long) {
+        val distinctPaths = folderPaths.asSequence()
+            .filter { it.isNotBlank() }
+            .distinct()
+            .toList()
+        if (distinctPaths.isEmpty()) return
+
+        val updatedFolders = ArrayList<FolderIndexEntity>(distinctPaths.size)
+        for (folderPath in distinctPaths) {
+            val aggregate = dao.getFolderAggregateForFolder(folderPath)
+            if (aggregate != null) {
+                updatedFolders.add(aggregate.toFolderIndexEntity(nowMs))
+            } else {
+                dao.deleteFolderIndexByPath(folderPath)
+            }
+        }
+        if (updatedFolders.isNotEmpty()) {
+            dao.upsertFolders(updatedFolders)
+        }
+    }
+
+    private suspend fun collectFolderPathsForIds(mediaType: String, ids: List<Long>): List<String> {
+        if (ids.isEmpty()) return emptyList()
+        val result = ArrayList<String>()
         ids.chunked(SQLITE_BIND_PARAMETER_LIMIT).forEach { chunk ->
             if (chunk.isNotEmpty()) {
-                dao.markMediaSeen(mediaType, chunk, scanId)
+                result.addAll(dao.getFolderPathsByIds(mediaType, chunk))
+            }
+        }
+        return result
+    }
+
+    private suspend fun collectFolderPathsForPaths(paths: List<String>): List<String> {
+        if (paths.isEmpty()) return emptyList()
+        val result = ArrayList<String>()
+        paths.chunked(SQLITE_BIND_PARAMETER_LIMIT).forEach { chunk ->
+            if (chunk.isNotEmpty()) {
+                result.addAll(dao.getFolderPathsByPaths(chunk))
+            }
+        }
+        return result
+    }
+
+    private suspend fun deleteMediaByIdsChunked(mediaType: String, ids: List<Long>) {
+        if (ids.isEmpty()) return
+        ids.chunked(SQLITE_BIND_PARAMETER_LIMIT).forEach { chunk ->
+            if (chunk.isNotEmpty()) {
+                dao.deleteMediaByIds(mediaType, chunk)
             }
         }
     }
@@ -538,6 +651,8 @@ class MediaIndexRepository(context: Context) {
 
     private fun folderPathForMediaItem(item: MediaItem): String? {
         if (item.path.startsWith("content://")) return null
+        val sep = maxOf(item.path.lastIndexOf('/'), item.path.lastIndexOf(File.separatorChar))
+        if (sep > 0) return item.path.substring(0, sep)
         return File(item.path).parent
     }
 
@@ -622,5 +737,13 @@ class MediaIndexRepository(context: Context) {
         private const val SQLITE_BIND_PARAMETER_LIMIT = 900
         private const val SEARCH_CANDIDATE_WINDOW_SIZE = 5_000
         private val syncMutex = Mutex()
+
+        internal fun computeRemovedIds(indexedIds: List<Long>, currentIds: List<Long>): List<Long> {
+            if (indexedIds.isEmpty()) return emptyList()
+            if (currentIds.isEmpty()) return indexedIds
+            val currentSet = HashSet<Long>((currentIds.size * 4) / 3 + 1)
+            currentSet.addAll(currentIds)
+            return indexedIds.filter { it !in currentSet }
+        }
     }
 }

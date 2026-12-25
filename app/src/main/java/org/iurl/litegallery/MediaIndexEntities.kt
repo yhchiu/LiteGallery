@@ -13,6 +13,7 @@ internal const val MEDIA_INDEX_TYPE_VIDEO = "video"
     indices = [
         Index(value = ["path"], unique = true),
         Index(value = ["folderPath"]),
+        Index(value = ["folderPath", "dateModifiedMs"]),
         Index(value = ["dateModifiedMs"]),
         Index(value = ["name"]),
         Index(value = ["sizeBytes"]),
