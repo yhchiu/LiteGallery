@@ -23,6 +23,31 @@ class FolderDisplayBuilderTest {
     }
 
     @Test
+    fun sortMediaItemsMatchesUnfilteredBuildOrderAcrossSortAndGroupModes() {
+        val items = listOf(
+            item("c.jpg", dateModified = 200L, size = 300L),
+            item("a.mp4", dateModified = 300L, size = 100L, mimeType = "video/mp4"),
+            item("b.jpg", dateModified = 100L, size = 200L),
+            item("d.jpg", dateModified = 250L, size = 0L)
+        )
+        val sortOrders = listOf("date_desc", "date_asc", "name_asc", "name_desc", "size_desc", "size_asc")
+
+        for (sortOrder in sortOrders) {
+            val sortOnly = FolderDisplayBuilder.sortMediaItems(items, sortOrder)
+            for (groupBy in FolderGroupBy.values()) {
+                val built = FolderDisplayBuilder.build(
+                    items = items,
+                    sortOrder = sortOrder,
+                    groupBy = groupBy,
+                    labels = labels,
+                    searchQuery = null
+                )
+                assertEquals("Mismatch for $sortOrder / $groupBy", built.sortedMediaItems, sortOnly)
+            }
+        }
+    }
+
+    @Test
     fun resultIncludesFolderStats() {
         val result = FolderDisplayBuilder.build(
             items = listOf(

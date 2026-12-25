@@ -176,6 +176,7 @@ class FolderViewActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         transformJob?.cancel()
+        viewerLaunchJob?.cancel()
         mediaIndexSyncJob?.cancel()
         resetDetailedMetadataRequests()
         super.onDestroy()
@@ -371,24 +372,22 @@ class FolderViewActivity : AppCompatActivity() {
             return
         }
 
-        // A search shows only part of the folder: build the whole folder in the current order,
-        // off the main thread (the same work as clearing the search).
+        // A search shows only part of the folder: sort the whole folder in the current order
+        // off the main thread without building unused group headers or fast-scroll sections.
         if (viewerLaunchJob?.isActive == true) return
         val sourceItems = unfilteredMediaItems
         val sortOrderSnapshot = currentSortOrder
         val groupBySnapshot = currentGroupBy
-        val labels = folderDisplayLabels()
         viewerLaunchJob = lifecycleScope.launch {
-            val folderItems = withContext(Dispatchers.Default) {
-                FolderDisplayBuilder.build(
-                    items = sourceItems,
-                    sortOrder = sortOrderSnapshot,
-                    groupBy = groupBySnapshot,
-                    labels = labels,
-                    searchQuery = null,
-                    ensureActive = { coroutineContext.ensureActive() }
-                ).sortedMediaItems
+            val (folderItems, fullPosition) = withContext(Dispatchers.Default) {
+                coroutineContext.ensureActive()
+                val sorted = FolderDisplayBuilder.sortMediaItems(sourceItems, sortOrderSnapshot)
+                coroutineContext.ensureActive()
+                val resolved = sorted.indexOfFirst { it.path == skeleton.path }
+                    .takeIf { it >= 0 } ?: position
+                sorted to resolved
             }
+            intent.putExtra(MediaViewerActivity.EXTRA_CURRENT_POSITION, fullPosition)
             FolderMediaRepository.handOffToViewer(folderPath, folderItems, sortOrderSnapshot, groupBySnapshot)
             mediaViewerLauncher.launch(intent)
         }
@@ -1089,6 +1088,7 @@ class FolderViewActivity : AppCompatActivity() {
 
     private fun applyDisplayTransform(scrollToTop: Boolean, bypassDiff: Boolean = false) {
         transformJob?.cancel()
+        viewerLaunchJob?.cancel()
         if (isLoadingMediaItems) return
         if (unfilteredMediaItems.isEmpty()) {
             mediaItems = emptyList()
@@ -1275,6 +1275,7 @@ class FolderViewActivity : AppCompatActivity() {
             val loadedSkeletons = ArrayList<MediaItemSkeleton>()
             try {
                 transformJob?.cancel()
+                viewerLaunchJob?.cancel()
                 resetDetailedMetadataRequests()
 
                 if (fromSwipeRefresh && !MediaSourceRegistry.isManaged(folderPath)) {
