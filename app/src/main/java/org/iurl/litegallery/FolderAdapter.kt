@@ -40,8 +40,7 @@ class FolderAdapter(private val onFolderClick: (MediaFolder) -> Unit) :
             // Load thumbnail
             val thumb = folder.thumbnail
             val thumbSource = thumb?.let { MediaSourceRegistry.forPath(it) }
-            val canLoadThumb = thumb != null && (thumbSource?.canLoadThumbnail(thumb) ?: true)
-            if (canLoadThumb && thumb != null) {
+            if (thumb != null && (thumbSource?.canLoadThumbnail(thumb) ?: true)) {
                 MediaThumbnails.request(Glide.with(context), thumb, isRemote = thumbSource != null)
                     .placeholder(R.drawable.ic_folder)
                     .error(R.drawable.ic_folder)

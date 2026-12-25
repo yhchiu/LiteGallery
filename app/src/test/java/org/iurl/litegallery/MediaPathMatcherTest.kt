@@ -67,7 +67,7 @@ class MediaPathMatcherTest {
         val photo = File(realFolder, "a.jpg").apply { writeText("x") }
         val link = File(temp.root, "sdcard").toPath()
         try {
-            Files.createSymbolicLink(link, realFolder.parentFile.toPath())
+            Files.createSymbolicLink(link, realFolder.parentFile!!.toPath())
         } catch (e: FileSystemException) {
             assumeNoException("OS environment does not permit creating symlinks", e)
         } catch (e: UnsupportedOperationException) {
