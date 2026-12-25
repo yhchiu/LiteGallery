@@ -72,6 +72,7 @@ class MediaViewerActivity : AppCompatActivity() {
     private val resultRenamedNewNames = mutableListOf<String>()
     private val resultRenamedIds = mutableListOf<Long>()
     private var sourceFolderPath: String? = null
+    private var hasReportedFullyDrawn = false
     
     // Video control variables
     private var progressUpdateHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -403,6 +404,8 @@ class MediaViewerActivity : AppCompatActivity() {
         mediaViewerAdapter.setValueDisplayListener { type, value ->
             showValueDisplay(type, value)
         }
+
+        mediaViewerAdapter.setOnFirstContentReadyListener(::markViewerFullyDrawn)
         
         binding.viewPager.adapter = mediaViewerAdapter
         
@@ -1484,10 +1487,11 @@ class MediaViewerActivity : AppCompatActivity() {
                     }
 
                     mediaViewerAdapter.submitList(mediaItems) {
-                        // Set current position after adapter is updated
+                        // Set active position before jumping so the initial bind knows it is active
+                        // and can call reportFullyDrawn() once its image finishes loading.
                         if (currentPosition < mediaItems.size) {
-                            binding.viewPager.setCurrentItem(currentPosition, false)
                             mediaViewerAdapter.setActivePosition(currentPosition)
+                            binding.viewPager.setCurrentItem(currentPosition, false)
                             updateFileName(currentPosition)
                             applyRememberedBrightnessIfEnabledForVideo(currentPosition)
                         } else {
@@ -2183,6 +2187,12 @@ class MediaViewerActivity : AppCompatActivity() {
     // Runs on the main thread: canonicalizes only the items with the target's file name.
     private fun findMediaItemIndexByPath(items: List<MediaItem>, targetPath: String): Int =
         MediaPathMatcher.indexOfPath(items, targetPath)
+
+    private fun markViewerFullyDrawn() {
+        if (hasReportedFullyDrawn || isFinishing || isDestroyed) return
+        hasReportedFullyDrawn = true
+        runCatching { reportFullyDrawn() }
+    }
     
     private fun showLoadingIndicator() {
         binding.loadingContainer.visibility = View.VISIBLE

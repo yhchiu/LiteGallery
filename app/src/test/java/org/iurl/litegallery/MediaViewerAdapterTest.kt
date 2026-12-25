@@ -57,6 +57,18 @@ class MediaViewerAdapterTest {
         assertEquals("renamed.jpg", adapter.getItem(1).name)
     }
 
+    @Test
+    fun firstContentReadyListenerFiresAtMostOnce() {
+        val adapter = MediaViewerAdapter(onMediaClick = {})
+        var count = 0
+        adapter.setOnFirstContentReadyListener { count++ }
+
+        adapter.notifyFirstContentReady()
+        adapter.notifyFirstContentReady()
+
+        assertEquals(1, count)
+    }
+
     private fun item(name: String) = MediaItem(
         id = name.hashCode().toLong(),
         name = "$name.jpg",

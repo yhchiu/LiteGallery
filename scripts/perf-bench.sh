@@ -40,6 +40,7 @@
 #   folder_open_ms       ActivityTaskManager "Displayed" time of the folder screen
 #   scroll_*             dumpsys gfxinfo after COUNT-image folder fling test
 #   viewer_open_ms       "Displayed" time of the viewer, tapped from the grid
+#   viewer_fully_drawn_ms "Fully drawn" time of the viewer (first photo decoded)
 #   pss_kb               dumpsys meminfo TOTAL PSS after the scroll test
 #
 # The folder screen is not exported. With a root shell (userdebug/emulator
@@ -334,13 +335,16 @@ cmd_run() {
   if [[ -n "$THUMB_TAP" ]]; then tx=${THUMB_TAP%,*}; ty=${THUMB_TAP#*,}; fi
   log "Viewer open x$RUNS (tap at $tx,$ty)"
   samples=()
-  local line
+  local fully_drawn_samples=()
+  local log_dump line drawn_line
   for ((i = 0; i < RUNS; i++)); do
     adb logcat -c
     dsh input tap "$tx" "$ty"; sleep 3
-    line=$(adb logcat -d -s ActivityTaskManager:I ActivityManager:I | tr -d '\r' \
-      | grep "Displayed $PKG/.MediaViewerActivity" | tail -1 || true)
+    log_dump=$(adb logcat -d -s ActivityTaskManager:I ActivityManager:I | tr -d '\r')
+    line=$(grep "Displayed $PKG/.MediaViewerActivity" <<< "$log_dump" | tail -1 || true)
     [[ -n "$line" ]] && samples+=("$(displayed_ms <<< "$line")")
+    drawn_line=$(grep "Fully drawn $PKG/.MediaViewerActivity" <<< "$log_dump" | tail -1 || true)
+    [[ -n "$drawn_line" ]] && fully_drawn_samples+=("$(displayed_ms <<< "$drawn_line")")
     dsh input keyevent BACK; sleep 2
   done
   if (( ${#samples[@]} > 0 )); then
@@ -348,6 +352,11 @@ cmd_run() {
   else
     warn "The tap did not open the viewer; pass --thumb-tap X,Y on a thumbnail."
     printf 'viewer_open_ms\tNA\n' >> "$out"
+  fi
+  if (( ${#fully_drawn_samples[@]} > 0 )); then
+    printf 'viewer_fully_drawn_ms\t%s\n' "$(printf '%s\n' "${fully_drawn_samples[@]}" | median)" >> "$out"
+  else
+    printf 'viewer_fully_drawn_ms\tNA\n' >> "$out"
   fi
 
   log "Results: $out"

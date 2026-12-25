@@ -1,10 +1,15 @@
 package org.iurl.litegallery
 
+import android.graphics.drawable.Drawable
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
+import com.bumptech.glide.load.DataSource
+import com.bumptech.glide.load.engine.GlideException
+import com.bumptech.glide.request.RequestListener
+import com.bumptech.glide.request.target.Target
 import com.bumptech.glide.signature.ObjectKey
 import org.iurl.litegallery.databinding.ItemMediaViewerBinding
 
@@ -18,6 +23,7 @@ class MediaViewerAdapter(
     private var onBrightnessChange: ((Float) -> Unit)? = null
     private var onVolumeChange: ((Float) -> Unit)? = null
     private var onValueDisplay: ((String, Float) -> Unit)? = null
+    private var onFirstContentReady: (() -> Unit)? = null
     private var activePosition: Int = RecyclerView.NO_POSITION
 
     val currentList: List<MediaItem>
@@ -107,6 +113,44 @@ class MediaViewerAdapter(
         onValueDisplay = listener
     }
 
+    /**
+     * One-shot callback invoked after the initially active page finishes loading its media
+     * (photo or video thumbnail), used to call Activity.reportFullyDrawn() for launch timing.
+     */
+    fun setOnFirstContentReadyListener(listener: () -> Unit) {
+        onFirstContentReady = listener
+    }
+
+    internal fun notifyFirstContentReady() {
+        val listener = onFirstContentReady ?: return
+        onFirstContentReady = null
+        listener.invoke()
+    }
+
+    private fun firstContentReadyListener(targetView: View): RequestListener<Drawable> =
+        object : RequestListener<Drawable> {
+            override fun onLoadFailed(
+                e: GlideException?,
+                model: Any?,
+                target: Target<Drawable>?,
+                isFirstResource: Boolean
+            ): Boolean {
+                targetView.post { notifyFirstContentReady() }
+                return false
+            }
+
+            override fun onResourceReady(
+                resource: Drawable?,
+                model: Any?,
+                target: Target<Drawable>?,
+                dataSource: DataSource?,
+                isFirstResource: Boolean
+            ): Boolean {
+                targetView.post { notifyFirstContentReady() }
+                return false
+            }
+        }
+
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): MediaViewHolder {
         val binding = ItemMediaViewerBinding.inflate(LayoutInflater.from(parent.context), parent, false)
         return MediaViewHolder(binding)
@@ -176,15 +220,21 @@ class MediaViewerAdapter(
                     val context = binding.root.context
                     if (context is android.app.Activity && !context.isDestroyed && !context.isFinishing) {
                         binding.videoThumbnail?.clearColorFilter()
-                        Glide.with(context)
+                        val request = Glide.with(context)
                             .load(mediaItem.path)
                             .signature(ObjectKey("${mediaItem.path}_${mediaItem.dateModified}_${mediaItem.size}"))
                             .fitCenter()
-                            .into(binding.videoThumbnail)
+                        if (shouldActivateVideo && onFirstContentReady != null) {
+                            request.listener(firstContentReadyListener(binding.root))
+                        }
+                        request.into(binding.videoThumbnail)
                     }
                 } else {
                     binding.videoThumbnail?.setImageResource(R.drawable.ic_play_circle)
                     binding.videoThumbnail?.setColorFilter(android.graphics.Color.WHITE, android.graphics.PorterDuff.Mode.SRC_IN)
+                    if (shouldActivateVideo && onFirstContentReady != null) {
+                        binding.root.post { notifyFirstContentReady() }
+                    }
                 }
                 
                 // Set up video player
@@ -213,11 +263,14 @@ class MediaViewerAdapter(
                 // Load image with Glide
                 val context = binding.root.context
                 if (context is android.app.Activity && !context.isDestroyed && !context.isFinishing) {
-                    Glide.with(context)
+                    val request = Glide.with(context)
                         .load(mediaItem.path)
                         .signature(ObjectKey("${mediaItem.path}_${mediaItem.dateModified}_${mediaItem.size}"))
                         .fitCenter()
-                        .into(binding.photoImageView)
+                    if (shouldActivateVideo && onFirstContentReady != null) {
+                        request.listener(firstContentReadyListener(binding.photoImageView))
+                    }
+                    request.into(binding.photoImageView)
                 }
 
                 // Set click listener for photos using ZoomImageView's method

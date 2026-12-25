@@ -299,6 +299,7 @@ scripts/perf-bench.sh clean                 # delete the benchmark album from th
 | `scroll_frames`, `scroll_janky_pct`, `scroll_p50_ms` … `scroll_p99_ms` | `dumpsys gfxinfo` after fast flings down and back up the folder |
 | `pss_kb` | Total PSS after the scroll test |
 | `viewer_open_ms` | Median "Displayed" time of the viewer, opened from the grid |
+| `viewer_fully_drawn_ms` | Median "Fully drawn" time of the viewer after the first photo or video thumbnail renders |
 
 Notes:
 - The folder screen is not exported. With a root shell (an emulator "Google APIs"
