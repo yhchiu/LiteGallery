@@ -261,6 +261,7 @@ class NetworkBrowseActivity : AppCompatActivity() {
                 }
                 if (saved != null) {
                     NetworkConfigStore.deleteServer(this, saved.id)
+                    RemoteClients.forProtocol(saved.protocol)?.disconnect(saved.host)
                     Toast.makeText(
                         this,
                         getString(R.string.smb_server_removed),
@@ -291,6 +292,7 @@ class NetworkBrowseActivity : AppCompatActivity() {
             if (exactConfig != null) {
                 // Already saved -> Delete it
                 NetworkConfigStore.deleteServer(this, exactConfig.id)
+                RemoteClients.forProtocol(exactConfig.protocol)?.disconnect(exactConfig.host)
                 Toast.makeText(this, getString(R.string.smb_server_removed), Toast.LENGTH_SHORT).show()
                 updateStarButtonState()
                 refreshSavedServers()
@@ -728,6 +730,7 @@ class NetworkBrowseActivity : AppCompatActivity() {
     private fun testAndSaveServer(
         config: NetworkServerConfig,
         isNew: Boolean,
+        previousHost: String? = null,
         onSuccess: () -> Unit
     ) {
         val client = RemoteClients.forProtocol(config.protocol)
@@ -744,6 +747,14 @@ class NetworkBrowseActivity : AppCompatActivity() {
                         NetworkConfigStore.addServer(this@NetworkBrowseActivity, config)
                     } else {
                         NetworkConfigStore.updateServer(this@NetworkBrowseActivity, config)
+                    }
+                    // Drop cached sessions/mounts for the host (and any previous host on edit)
+                    // so updated credentials or share bindings take effect immediately.
+                    client.disconnect(config.host)
+                    if (!previousHost.isNullOrBlank() &&
+                        !previousHost.equals(config.host, ignoreCase = true)
+                    ) {
+                        client.disconnect(previousHost)
                     }
                     refreshSavedServers()
                     Toast.makeText(
@@ -872,7 +883,7 @@ class NetworkBrowseActivity : AppCompatActivity() {
             .setPositiveButton(R.string.smb_save) { _, _ ->
                 val config = readConfigFromDialog(dialogView, existingId = server.id)
                     ?: return@setPositiveButton
-                testAndSaveServer(config, isNew = false) {}
+                testAndSaveServer(config, isNew = false, previousHost = server.host) {}
             }
             .setNegativeButton(R.string.cancel, null)
             .show()

@@ -15,6 +15,7 @@ import com.hierynomus.smbj.session.Session
 import com.hierynomus.smbj.share.DiskShare
 import java.io.InputStream
 import java.util.EnumSet
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
@@ -258,12 +259,15 @@ object SmbClient {
     }
 
     /**
-     * Test connection to an SMB server.
-     * Returns true if connection is successful.
+     * Test connection to an SMB server, including share access when a share name is configured.
+     * Returns true if authentication (and share connect, if configured) succeeds.
      */
     fun testConnection(config: NetworkServerConfig): Boolean {
+        var connection: Connection? = null
+        var session: Session? = null
+        var share: com.hierynomus.smbj.share.Share? = null
         return try {
-            val connection = client.connect(config.host, config.port)
+            connection = client.connect(config.host, config.port)
             val authContext = if (config.isGuest) {
                 AuthenticationContext.guest()
             } else {
@@ -273,13 +277,18 @@ object SmbClient {
                     ""
                 )
             }
-            val session = connection.authenticate(authContext)
-            session.close()
-            connection.close()
+            session = connection.authenticate(authContext)
+            if (config.share.isNotBlank()) {
+                share = session.connectShare(config.share)
+            }
             true
         } catch (e: Exception) {
             android.util.Log.e("SmbClient", "Connection test failed for ${config.host}", e)
             false
+        } finally {
+            try { share?.close() } catch (_: Exception) {}
+            try { session?.close() } catch (_: Exception) {}
+            try { connection?.close() } catch (_: Exception) {}
         }
     }
 
@@ -304,16 +313,16 @@ object SmbClient {
     }
 
     /**
-     * Disconnect a specific host.
+     * Disconnect a specific host (case-insensitive).
      */
     fun disconnect(host: String) {
-        val keysToRemove = shares.keys.filter { it.startsWith("$host|") }
+        val keysToRemove = shares.keys.filter { belongsToHost(it, host) }
         val sharesToClose = keysToRemove.mapNotNull { shares.remove(it) }
 
-        val sessionKeysToRemove = sessions.keys.filter { it.startsWith("$host|") }
+        val sessionKeysToRemove = sessions.keys.filter { belongsToHost(it, host) }
         val sessionsToClose = sessionKeysToRemove.mapNotNull { sessions.remove(it) }
 
-        val connToClose = connections.remove(host)
+        val connToClose = connections.remove(connectionKey(host))
 
         Thread {
             sharesToClose.forEach { try { it.close() } catch (_: Exception) {} }
@@ -344,27 +353,41 @@ object SmbClient {
     internal fun sessionIdentityKey(config: NetworkServerConfig): String =
         if (config.isGuest) GUEST_IDENTITY else config.username
 
+    internal fun normalizeHost(host: String): String = host.trim().lowercase(Locale.ROOT)
+
+    internal fun connectionKey(host: String): String = normalizeHost(host)
+
+    internal fun sessionKey(config: NetworkServerConfig): String =
+        "${normalizeHost(config.host)}|${sessionIdentityKey(config)}"
+
+    internal fun shareKey(config: NetworkServerConfig, shareName: String): String =
+        "${normalizeHost(config.host)}|${sessionIdentityKey(config)}|${shareName.trim().lowercase(Locale.ROOT)}"
+
+    internal fun belongsToHost(cacheKey: String, host: String): Boolean =
+        cacheKey.startsWith("${normalizeHost(host)}|")
+
     @Synchronized
     private fun getOrCreateConnection(config: NetworkServerConfig): Connection {
-        val existing = connections[config.host]
+        val key = connectionKey(config.host)
+        val existing = connections[key]
         if (existing != null && existing.isConnected) {
             return existing
         }
 
         // Remove stale connection
         existing?.let {
-            connections.remove(config.host)
+            connections.remove(key)
             Thread { try { it.close() } catch (_: Exception) {} }.start()
         }
 
         val connection = client.connect(config.host, config.port)
-        connections[config.host] = connection
+        connections[key] = connection
         return connection
     }
 
     @Synchronized
     private fun getOrCreateSession(config: NetworkServerConfig): Session {
-        val key = "${config.host}|${sessionIdentityKey(config)}"
+        val key = sessionKey(config)
         val existing = sessions[key]
         if (existing != null) {
             try {
@@ -402,7 +425,7 @@ object SmbClient {
 
     @Synchronized
     private fun getOrCreateShareWithConfig(config: NetworkServerConfig, shareName: String): DiskShare {
-        val key = "${config.host}|${sessionIdentityKey(config)}|$shareName"
+        val key = shareKey(config, shareName)
         val existing = shares[key]
         if (existing != null) {
             try {

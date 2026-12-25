@@ -4,7 +4,9 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -80,6 +82,24 @@ class NfsFileClientTest {
         assertThrows(NfsFileClient.NfsException::class.java) {
             NfsFileClient.resolveTarget(context, "smb://nas.local/share/a.jpg")
         }
+    }
+
+    @Test
+    fun mountKeyAndDisconnectMatchHostCaseInsensitively() {
+        val upper = NetworkServerConfig(
+            id = "u",
+            displayName = "NAS",
+            host = "NAS.EXAMPLE",
+            protocol = NetworkServerConfig.PROTOCOL_NFS,
+            export = "/export/photos",
+            uid = 1000,
+            gid = 100
+        )
+        val lower = upper.copy(host = "nas.example")
+
+        assertEquals(NfsFileClient.mountKey(upper), NfsFileClient.mountKey(lower))
+        assertTrue(NfsFileClient.belongsToHost(NfsFileClient.mountKey(upper), "nas.example"))
+        assertFalse(NfsFileClient.belongsToHost(NfsFileClient.mountKey(upper), "nas"))
     }
 
     private fun clearStore() {

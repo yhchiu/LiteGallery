@@ -7,6 +7,7 @@ import com.emc.ecs.nfsclient.nfs.nfs3.Nfs3
 import com.emc.ecs.nfsclient.rpc.CredentialUnix
 import java.io.IOException
 import java.io.InputStream
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -53,8 +54,13 @@ object NfsFileClient : RemoteFileClient {
         return Target(config, export, innerPath)
     }
 
-    private fun mountKey(config: NetworkServerConfig): String =
-        "${config.host}|${config.export}|${config.uid}|${config.gid}"
+    internal fun normalizeHost(host: String): String = host.trim().lowercase(Locale.ROOT)
+
+    internal fun mountKey(config: NetworkServerConfig): String =
+        "${normalizeHost(config.host)}|${config.export}|${config.uid}|${config.gid}"
+
+    internal fun belongsToHost(cacheKey: String, host: String): Boolean =
+        cacheKey.startsWith("${normalizeHost(host)}|")
 
     @Synchronized
     private fun getOrCreateMount(config: NetworkServerConfig): Nfs3 {
@@ -198,7 +204,7 @@ object NfsFileClient : RemoteFileClient {
     // The EMC client routes every RPC through a process-wide NetMgr singleton that owns
     // the actual connections, so there is nothing on the Nfs3 object to close here.
     override fun disconnect(host: String) {
-        mounts.keys.filter { it.startsWith("$host|") }.forEach { mounts.remove(it) }
+        mounts.keys.filter { belongsToHost(it, host) }.forEach { mounts.remove(it) }
     }
 
     override fun disconnectAll() {
