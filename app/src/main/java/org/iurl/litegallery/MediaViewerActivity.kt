@@ -63,7 +63,7 @@ class MediaViewerActivity : AppCompatActivity() {
     private lateinit var mediaViewerAdapter: MediaViewerAdapter
     private lateinit var mediaScanner: MediaScanner
     private var isUIVisible = false
-    private var mediaItems: List<MediaItem> = emptyList()
+    private var mediaItems: ViewerMediaList = ViewerMediaList.empty()
     private var currentPosition = 0
     private var hasMediaCollectionChanged = false
     private val resultDeletedPaths = linkedSetOf<String>()
@@ -1182,13 +1182,16 @@ class MediaViewerActivity : AppCompatActivity() {
     }
 
     private fun removeDeletedItemFromViewer(deletedPath: String) {
-        val newList = mediaItems.toMutableList()
-        val deletedIndex = newList.indexOfFirst { it.path == deletedPath }.takeIf { it >= 0 } ?: currentPosition
-        if (deletedIndex in newList.indices) {
-            val removed = newList.removeAt(deletedIndex)
-            removeFromSourceFolderCache(removed.path)
+        val deletedIndex = when {
+            currentPosition in mediaItems.indices && mediaItems.pathAt(currentPosition) == deletedPath ->
+                currentPosition
+            else -> mediaItems.indexOfPathDirect(deletedPath).takeIf { it >= 0 } ?: currentPosition
         }
-        mediaItems = newList
+        if (deletedIndex in mediaItems.indices) {
+            val removed = mediaItems.removeAt(deletedIndex)
+            removeFromSourceFolderCache(removed.path)
+            mediaViewerAdapter.removeItemAt(deletedIndex)
+        }
 
         if (mediaItems.isEmpty()) {
             finish()
@@ -1209,11 +1212,9 @@ class MediaViewerActivity : AppCompatActivity() {
         previousPosition = currentPosition
         lastSwipeDirection = 0
 
-        mediaViewerAdapter.submitList(mediaItems) {
-            binding.viewPager.setCurrentItem(currentPosition, false)
-            mediaViewerAdapter.setActivePosition(currentPosition)
-            updateFileName(currentPosition)
-        }
+        binding.viewPager.setCurrentItem(currentPosition, false)
+        mediaViewerAdapter.setActivePosition(currentPosition)
+        updateFileName(currentPosition)
     }
 
     private fun recordRenameResult(oldPath: String, updatedItem: MediaItem) {
@@ -1305,12 +1306,10 @@ class MediaViewerActivity : AppCompatActivity() {
             }
 
             if (position in mediaItems.indices &&
-                mediaItems[position].path == item.path &&
+                mediaItems.pathAt(position) == item.path &&
                 mediaItems[position] != enrichedItem
             ) {
-                val updated = mediaItems.toMutableList()
-                updated[position] = enrichedItem
-                mediaItems = updated
+                mediaItems.setAt(position, enrichedItem)
                 replaceInSourceFolderCache(item.path, enrichedItem)
             }
 
@@ -1449,33 +1448,42 @@ class MediaViewerActivity : AppCompatActivity() {
         previousPosition = currentPosition // Initialize previousPosition
         
         folderPath?.let { path ->
+            val hintPosition = currentPosition
             lifecycleScope.launch {
                 try {
                     val targetPath = mediaPath
-                    // Off the main thread: finding the target in the snapshot and turning 50k
-                    // skeletons into MediaItems (10-20 MB) would otherwise stall the first frame.
-                    mediaItems = withContext(Dispatchers.Default) {
+                    // Off the main thread: keep skeleton snapshots lazy (avoiding 50k MediaItem
+                    // allocations) and resolve the target index before returning to the UI thread.
+                    val (loadedItems, resolvedIndex) = withContext(Dispatchers.Default) {
                         val cachedSnapshot = FolderMediaRepository.get(path, targetPath)
-                        cachedSnapshot?.items ?: run {
+                        val items = if (cachedSnapshot != null) {
+                            ViewerMediaList.fromItems(cachedSnapshot.items)
+                        } else {
                             val skeletonSnapshot = FolderMediaRepository.getCompleteSkeleton(path, targetPath)
                             if (skeletonSnapshot != null) {
-                                skeletonSnapshot.items.map { it.toMediaItem() }
+                                ViewerMediaList.fromSkeletons(skeletonSnapshot.items)
                             } else {
-                                scanFolderMediaForViewer(path, targetPath).also { scannedItems ->
-                                    FolderMediaRepository.put(folderPath = path, items = scannedItems)
+                                val scannedItems = scanFolderMediaForViewer(path, targetPath).also { scanned ->
+                                    FolderMediaRepository.put(folderPath = path, items = scanned)
                                 }
+                                ViewerMediaList.fromItems(scannedItems)
                             }
                         }
+                        val index = if (!targetPath.isNullOrBlank()) {
+                            MediaPathMatcher.indexOfPath(items, targetPath, hintIndex = hintPosition)
+                        } else {
+                            hintPosition
+                        }
+                        items to index
+                    }
+
+                    mediaItems = loadedItems
+                    if (resolvedIndex >= 0) {
+                        currentPosition = resolvedIndex
+                        previousPosition = resolvedIndex
                     }
 
                     mediaViewerAdapter.submitList(mediaItems) {
-                        if (!targetPath.isNullOrBlank()) {
-                            val resolvedIndex = findMediaItemIndexByPath(mediaItems, targetPath)
-                            if (resolvedIndex >= 0) {
-                                currentPosition = resolvedIndex
-                            }
-                        }
-
                         // Set current position after adapter is updated
                         if (currentPosition < mediaItems.size) {
                             binding.viewPager.setCurrentItem(currentPosition, false)
@@ -1580,7 +1588,7 @@ class MediaViewerActivity : AppCompatActivity() {
                 width = dimensions.first,
                 height = dimensions.second
             )
-            mediaItems = listOf(mediaItem)
+            mediaItems = ViewerMediaList.fromItems(listOf(mediaItem))
             mediaViewerAdapter.submitList(mediaItems) {
                 currentPosition = 0
                 mediaViewerAdapter.setActivePosition(currentPosition)
@@ -1623,7 +1631,7 @@ class MediaViewerActivity : AppCompatActivity() {
                     width = dimensions.first,
                     height = dimensions.second
                 )
-                mediaItems = listOf(mediaItem)
+                mediaItems = ViewerMediaList.fromItems(listOf(mediaItem))
                 mediaViewerAdapter.submitList(mediaItems)
                 currentPosition = 0
                 mediaViewerAdapter.setActivePosition(currentPosition)
@@ -2003,7 +2011,7 @@ class MediaViewerActivity : AppCompatActivity() {
                 return@launch
             }
 
-            mediaItems = result.items
+            mediaItems = ViewerMediaList.fromItems(result.items)
             mediaViewerAdapter.submitList(mediaItems) {
                 binding.viewPager.setCurrentItem(result.targetIndex, false)
                 currentPosition = result.targetIndex
@@ -2144,7 +2152,7 @@ class MediaViewerActivity : AppCompatActivity() {
                     }
 
                     if (allItems.isNotEmpty() && currentIndex >= 0) {
-                        mediaItems = allItems
+                        mediaItems = ViewerMediaList.fromItems(allItems)
                         mediaViewerAdapter.submitList(mediaItems) {
                             binding.viewPager.setCurrentItem(currentIndex, false)
                             currentPosition = currentIndex
@@ -2925,11 +2933,9 @@ class MediaViewerActivity : AppCompatActivity() {
                         path = newFile.absolutePath
                     )
                     
-                    // Update the list
-                    val updatedList = mediaItems.toMutableList()
-                    val previousPath = updatedList[sourcePosition].path
-                    updatedList[sourcePosition] = updatedMediaItem
-                    mediaItems = updatedList
+                    // Update the list in place without copying 50k entries or running DiffUtil
+                    val previousPath = mediaItems.pathAt(sourcePosition)
+                    mediaItems.setAt(sourcePosition, updatedMediaItem)
                     recordRenameResult(originalFile.absolutePath, updatedMediaItem)
                     replaceInSourceFolderCache(previousPath, updatedMediaItem)
                     mediaScanner.updateIndexedMediaItem(originalFile.absolutePath, updatedMediaItem)
@@ -2944,19 +2950,16 @@ class MediaViewerActivity : AppCompatActivity() {
                     } else {
                         null
                     }
-                    
-                    // Update adapter and run follow-up navigation using the captured source index
-                    // to avoid double-advance when currentPosition changes during list diff dispatch.
-                    mediaViewerAdapter.submitList(mediaItems) {
-                        currentPosition = safeCurrentPosition
-                        previousPosition = safeCurrentPosition
-                        mediaViewerAdapter.setActivePosition(currentPosition)
-                        updateFileName(currentPosition)
 
-                        autoNavigateTarget?.let { target ->
-                            if (target != currentPosition) {
-                                binding.viewPager.setCurrentItem(target, true)
-                            }
+                    mediaViewerAdapter.updateItemAt(sourcePosition, updatedMediaItem)
+                    currentPosition = safeCurrentPosition
+                    previousPosition = safeCurrentPosition
+                    mediaViewerAdapter.setActivePosition(currentPosition)
+                    updateFileName(currentPosition)
+
+                    autoNavigateTarget?.let { target ->
+                        if (target != currentPosition) {
+                            binding.viewPager.setCurrentItem(target, true)
                         }
                     }
 
@@ -3023,11 +3026,9 @@ class MediaViewerActivity : AppCompatActivity() {
                             path = outcome.newPath
                         )
 
-                        // Update the list
-                        val updatedList = mediaItems.toMutableList()
-                        val previousPath = updatedList[sourcePosition].path
-                        updatedList[sourcePosition] = updatedMediaItem
-                        mediaItems = updatedList
+                        // Update the list in place without copying 50k entries or running DiffUtil
+                        val previousPath = mediaItems.pathAt(sourcePosition)
+                        mediaItems.setAt(sourcePosition, updatedMediaItem)
                         recordRenameResult(originalItem.path, updatedMediaItem)
                         replaceInSourceFolderCache(previousPath, updatedMediaItem)
 
@@ -3042,16 +3043,15 @@ class MediaViewerActivity : AppCompatActivity() {
                             null
                         }
 
-                        mediaViewerAdapter.submitList(mediaItems) {
-                            currentPosition = safeCurrentPosition
-                            previousPosition = safeCurrentPosition
-                            mediaViewerAdapter.setActivePosition(currentPosition)
-                            updateFileName(currentPosition)
+                        mediaViewerAdapter.updateItemAt(sourcePosition, updatedMediaItem)
+                        currentPosition = safeCurrentPosition
+                        previousPosition = safeCurrentPosition
+                        mediaViewerAdapter.setActivePosition(currentPosition)
+                        updateFileName(currentPosition)
 
-                            autoNavigateTarget?.let { target ->
-                                if (target != currentPosition) {
-                                    binding.viewPager.setCurrentItem(target, true)
-                                }
+                        autoNavigateTarget?.let { target ->
+                            if (target != currentPosition) {
+                                binding.viewPager.setCurrentItem(target, true)
                             }
                         }
 

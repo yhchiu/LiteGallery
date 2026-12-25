@@ -3,8 +3,6 @@ package org.iurl.litegallery
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import androidx.recyclerview.widget.DiffUtil
-import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
 import com.bumptech.glide.signature.ObjectKey
@@ -12,14 +10,58 @@ import org.iurl.litegallery.databinding.ItemMediaViewerBinding
 
 class MediaViewerAdapter(
     private val onMediaClick: () -> Unit
-) : ListAdapter<MediaItem, MediaViewerAdapter.MediaViewHolder>(MediaItemDiffCallback()) {
-    
+) : RecyclerView.Adapter<MediaViewerAdapter.MediaViewHolder>() {
+
+    private var items: ViewerMediaList = ViewerMediaList.empty()
     private var onVideoDoubleClick: (() -> Unit)? = null
     private var onZoomChange: ((Float) -> Unit)? = null
     private var onBrightnessChange: ((Float) -> Unit)? = null
     private var onVolumeChange: ((Float) -> Unit)? = null
     private var onValueDisplay: ((String, Float) -> Unit)? = null
     private var activePosition: Int = RecyclerView.NO_POSITION
+
+    val currentList: List<MediaItem>
+        get() = items
+
+    override fun getItemCount(): Int = items.size
+
+    fun getItem(position: Int): MediaItem = items[position]
+
+    /**
+     * Replaces the displayed list immediately without running DiffUtil over 50k+ items.
+     * Single-item mutations use [removeItemAt] and [updateItemAt] for targeted notifications.
+     */
+    fun submitList(newItems: List<MediaItem>?, commitCallback: (() -> Unit)? = null) {
+        items = when (newItems) {
+            null -> ViewerMediaList.empty()
+            is ViewerMediaList -> newItems.shallowCopy()
+            else -> ViewerMediaList.fromItems(newItems)
+        }
+        if (activePosition !in 0 until items.size) {
+            activePosition = RecyclerView.NO_POSITION
+        }
+        notifyDataSetChanged()
+        commitCallback?.invoke()
+    }
+
+    fun removeItemAt(position: Int) {
+        if (position !in 0 until items.size) return
+        items.removeAt(position)
+        activePosition = when {
+            activePosition == position -> RecyclerView.NO_POSITION
+            activePosition > position -> activePosition - 1
+            else -> activePosition
+        }
+        notifyItemRemoved(position)
+    }
+
+    fun updateItemAt(position: Int, updatedItem: MediaItem) {
+        if (position !in 0 until items.size) return
+        items.setAt(position, updatedItem)
+        notifyItemChanged(position)
+    }
+
+    internal fun getActivePositionForTest(): Int = activePosition
 
     fun setActivePosition(position: Int) {
         val normalizedPosition = if (position in 0 until itemCount) {
@@ -422,16 +464,6 @@ class MediaViewerAdapter(
             binding.videoThumbnail?.setImageDrawable(null)
             
             android.util.Log.d("MediaViewerAdapter", "All ViewHolder references cleared")
-        }
-    }
-
-    private class MediaItemDiffCallback : DiffUtil.ItemCallback<MediaItem>() {
-        override fun areItemsTheSame(oldItem: MediaItem, newItem: MediaItem): Boolean {
-            return oldItem.path == newItem.path
-        }
-
-        override fun areContentsTheSame(oldItem: MediaItem, newItem: MediaItem): Boolean {
-            return oldItem == newItem
         }
     }
 

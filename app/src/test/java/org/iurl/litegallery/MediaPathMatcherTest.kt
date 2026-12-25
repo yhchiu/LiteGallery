@@ -88,6 +88,38 @@ class MediaPathMatcherTest {
         assertFalse(MediaPathMatcher.hasFileName("/a/b.jpg.bak", "b.jpg"))
     }
 
+    @Test
+    fun hintIndexResolvesInConstantTimeWithoutMaterializingSkeletons() {
+        val skeletons = List(50_000) { i ->
+            MediaItemSkeleton(
+                id = i.toLong(),
+                path = "/storage/emulated/0/DCIM/IMG_$i.jpg",
+                name = "IMG_$i.jpg",
+                dateModified = i.toLong(),
+                size = 1L,
+                isVideo = false
+            )
+        }
+        val viewerList = ViewerMediaList.fromSkeletons(skeletons)
+        var canonicalCalls = 0
+
+        val hit = MediaPathMatcher.indexOfPath(
+            viewerList,
+            "/storage/emulated/0/DCIM/IMG_49999.jpg",
+            hintIndex = 49_999
+        ) { canonicalCalls++; it }
+        val wrongHint = MediaPathMatcher.indexOfPath(
+            viewerList,
+            "/storage/emulated/0/DCIM/IMG_12345.jpg",
+            hintIndex = 0
+        ) { canonicalCalls++; it }
+
+        assertEquals(49_999, hit)
+        assertEquals(12_345, wrongHint)
+        assertEquals(0, canonicalCalls)
+        assertEquals(0, viewerList.materializedCacheSize())
+    }
+
     private fun item(path: String) = MediaItem(
         id = path.hashCode().toLong(),
         name = path.substringAfterLast('/'),

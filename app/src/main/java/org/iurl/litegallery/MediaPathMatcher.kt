@@ -9,7 +9,8 @@ import java.io.File
 internal object MediaPathMatcher {
 
     /**
-     * Index of the item whose path is [targetPath], or -1. Paths that differ only in how they are
+     * Index of the item whose path is [targetPath], or -1. When [hintIndex] already points to
+     * [targetPath], it returns in O(1) without scanning. Paths that differ only in how they are
      * written (e.g. "/sdcard/..." and "/storage/emulated/0/..." through a symlink) still match:
      * they are compared by canonical path. Only items with the target's file name are
      * canonicalized, so a 50k-item folder costs a string scan plus a few file system calls
@@ -18,18 +19,31 @@ internal object MediaPathMatcher {
     fun indexOfPath(
         items: List<MediaItem>,
         targetPath: String,
+        hintIndex: Int = -1,
         canonicalPath: (String) -> String = ::canonicalOrAbsolute
     ): Int {
-        val direct = items.indexOfFirst { it.path == targetPath }
-        if (direct >= 0) return direct
+        if (hintIndex in items.indices && pathAt(items, hintIndex) == targetPath) {
+            return hintIndex
+        }
+
+        for (i in items.indices) {
+            if (pathAt(items, i) == targetPath) return i
+        }
 
         val fileName = lastPathSegment(targetPath)
         if (fileName.isEmpty()) return -1
         val canonicalTarget = canonicalPath(targetPath)
-        return items.indexOfFirst { item ->
-            hasFileName(item.path, fileName) && canonicalPath(item.path) == canonicalTarget
+        for (i in items.indices) {
+            val candidatePath = pathAt(items, i)
+            if (hasFileName(candidatePath, fileName) && canonicalPath(candidatePath) == canonicalTarget) {
+                return i
+            }
         }
+        return -1
     }
+
+    private fun pathAt(items: List<MediaItem>, index: Int): String =
+        if (items is ViewerMediaList) items.pathAt(index) else items[index].path
 
     /** Whether the last segment of [path] is exactly [fileName]. */
     internal fun hasFileName(path: String, fileName: String): Boolean {
