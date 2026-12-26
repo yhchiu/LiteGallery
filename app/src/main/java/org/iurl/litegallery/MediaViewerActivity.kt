@@ -80,6 +80,7 @@ class MediaViewerActivity : AppCompatActivity() {
     private var progressUpdateHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var progressUpdateRunnable: Runnable? = null
     private var isUserSeeking = false
+    private var resumeAfterSeek = false
     private var isZoomed = false
     private var currentPackKey: String? = null
     private var isFrameForwardModeEnabled = false
@@ -232,6 +233,8 @@ class MediaViewerActivity : AppCompatActivity() {
     
     override fun onPause() {
         super.onPause()
+        resumeAfterSeek = false
+        isUserSeeking = false
         // Pause visible videos.
         pauseAllVisibleVideos()
         stopProgressUpdate()
@@ -424,6 +427,10 @@ class MediaViewerActivity : AppCompatActivity() {
                     lastSwipeDirection = -1 // Moving to previous item
                 }
 
+                if (position != oldPosition) {
+                    resumeAfterSeek = false
+                    isUserSeeking = false
+                }
                 previousPosition = oldPosition
                 currentPosition = position
                 mediaViewerAdapter.setActivePosition(position)
@@ -2512,6 +2519,23 @@ class MediaViewerActivity : AppCompatActivity() {
         binding.zoomLevelText.text = displayText
     }
     
+    private fun beginSeek() {
+        isUserSeeking = true
+        // Stop rendering the old position during a remote drag. Commit one
+        // network seek on release and preserve the user's previous pause state.
+        val player = getCurrentSeekablePlayer()
+        resumeAfterSeek = player?.playWhenReady == true && getCurrentMediaItem()?.isRemote == true
+        if (resumeAfterSeek) player?.pause()
+    }
+
+    private fun finishSeek(progress: Int?) {
+        if (!isUserSeeking) return
+        isUserSeeking = false
+        if (progress != null) seekToProgress(progress) else updateVideoProgress()
+        if (resumeAfterSeek) getCurrentSeekablePlayer()?.play()
+        resumeAfterSeek = false
+    }
+
     private fun setupVideoControls() {
         // Play/Pause button
         binding.playPauseButton.setOnClickListener {
@@ -2529,14 +2553,19 @@ class MediaViewerActivity : AppCompatActivity() {
             }
             
             override fun onStartTrackingTouch(seekBar: android.widget.SeekBar?) {
-                isUserSeeking = true
+                beginSeek()
             }
-            
+
             override fun onStopTrackingTouch(seekBar: android.widget.SeekBar?) {
-                isUserSeeking = false
-                seekToProgress(seekBar?.progress ?: binding.progressSeekBar.progress)
+                finishSeek(seekBar?.progress ?: binding.progressSeekBar.progress)
             }
         })
+
+        // Android also calls onStopTrackingTouch after ACTION_CANCEL.
+        binding.progressSeekBar.setOnTouchListener { _, event ->
+            if (event.actionMasked == android.view.MotionEvent.ACTION_CANCEL) finishSeek(null)
+            false
+        }
 
         binding.brightnessSeekBar.max = BRIGHTNESS_SEEK_BAR_MAX
         binding.brightnessSeekBar.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
@@ -2559,7 +2588,7 @@ class MediaViewerActivity : AppCompatActivity() {
             // Pause video before frame navigation
             val currentVideoHolder = getCurrentVideoHolder()
             currentVideoHolder?.exoPlayer?.let { player ->
-                if (player.isPlaying) {
+                if (player.playWhenReady) {
                     player.pause()
                     binding.playPauseButton.setImageResource(R.drawable.ic_play)
                 }
@@ -2571,7 +2600,7 @@ class MediaViewerActivity : AppCompatActivity() {
             // Pause video before frame navigation
             val currentVideoHolder = getCurrentVideoHolder()
             currentVideoHolder?.exoPlayer?.let { player ->
-                if (player.isPlaying) {
+                if (player.playWhenReady) {
                     player.pause()
                     binding.playPauseButton.setImageResource(R.drawable.ic_play)
                 }
@@ -2587,7 +2616,7 @@ class MediaViewerActivity : AppCompatActivity() {
             if (isChecked) {
                 val currentVideoHolder = getCurrentVideoHolder()
                 currentVideoHolder?.exoPlayer?.let { player ->
-                    if (player.isPlaying) {
+                    if (player.playWhenReady) {
                         player.pause()
                         binding.playPauseButton.setImageResource(R.drawable.ic_play)
                     }
@@ -2604,7 +2633,7 @@ class MediaViewerActivity : AppCompatActivity() {
         binding.videoProgressBar.setOnTouchListener { _, event ->
             when (event.actionMasked) {
                 android.view.MotionEvent.ACTION_DOWN -> {
-                    isUserSeeking = true
+                    beginSeek()
                     val progress = progressFromProgressRowTouchX(event.x)
                     binding.progressSeekBar.progress = progress
                     updateSeekPreview(progress)
@@ -2619,16 +2648,14 @@ class MediaViewerActivity : AppCompatActivity() {
                 }
 
                 android.view.MotionEvent.ACTION_UP -> {
-                    isUserSeeking = false
                     val progress = progressFromProgressRowTouchX(event.x)
                     binding.progressSeekBar.progress = progress
-                    seekToProgress(progress)
+                    finishSeek(progress)
                     true
                 }
 
                 android.view.MotionEvent.ACTION_CANCEL -> {
-                    isUserSeeking = false
-                    updateVideoProgress()
+                    finishSeek(null)
                     true
                 }
 
@@ -2653,32 +2680,16 @@ class MediaViewerActivity : AppCompatActivity() {
     }
     
     private fun toggleVideoPlayback() {
-        android.util.Log.d("MediaViewerActivity", "toggleVideoPlayback called")
-        val currentVideoHolder = getCurrentVideoHolder()
-        android.util.Log.d("MediaViewerActivity", "Current video holder: ${currentVideoHolder != null}")
-        
-        currentVideoHolder?.let { holder ->
-            android.util.Log.d("MediaViewerActivity", "Video holder found, checking player: ${holder.exoPlayer != null}")
-            holder.ensurePreparedIfNeeded()
-            holder.exoPlayer?.let { player ->
-                android.util.Log.d("MediaViewerActivity", "Player found, isPlaying: ${player.isPlaying}")
-                if (player.isPlaying) {
-                    player.pause()
-                    binding.playPauseButton.setImageResource(R.drawable.ic_play)
-                    android.util.Log.d("MediaViewerActivity", "Video paused")
-                } else {
-                    player.play()
-                    binding.playPauseButton.setImageResource(R.drawable.ic_pause)
-                    android.util.Log.d("MediaViewerActivity", "Video playing")
-                }
-            } ?: run {
-                android.util.Log.w("MediaViewerActivity", "No ExoPlayer found in video holder")
-            }
-        } ?: run {
-            android.util.Log.w("MediaViewerActivity", "No current video holder found")
-        }
+        val holder = getCurrentVideoHolder() ?: return
+        holder.ensurePreparedIfNeeded()
+        val player = holder.exoPlayer ?: return
+        // During a network seek isPlaying is false even if playback is about to resume.
+        player.playWhenReady = !player.playWhenReady
+        binding.playPauseButton.setImageResource(
+            if (player.playWhenReady) R.drawable.ic_pause else R.drawable.ic_play
+        )
     }
-    
+
     private fun seekFrameBackward() {
         val currentVideoHolder = getCurrentVideoHolder()
         currentVideoHolder?.ensurePreparedIfNeeded()
@@ -2746,7 +2757,7 @@ class MediaViewerActivity : AppCompatActivity() {
                 
                 // Update play/pause button icon
                 binding.playPauseButton.setImageResource(
-                    if (player.isPlaying) R.drawable.ic_pause else R.drawable.ic_play
+                    if (player.playWhenReady) R.drawable.ic_pause else R.drawable.ic_play
                 )
             } else {
                 // Video is invalid or corrupted - reset to 0:00
@@ -2768,7 +2779,8 @@ class MediaViewerActivity : AppCompatActivity() {
     private fun updateSeekPreview(progress: Int) {
         val duration = getCurrentSeekablePlayer()?.duration ?: return
         val seekPosition = progressToVideoPosition(progress, duration)
-        updateVideoProgressUi(seekPosition, duration)
+        // The thumb already tracks the gesture. Only the preview time changes.
+        binding.currentTimeText.text = formatTime(seekPosition)
     }
 
     private fun seekToProgress(progress: Int): Boolean {

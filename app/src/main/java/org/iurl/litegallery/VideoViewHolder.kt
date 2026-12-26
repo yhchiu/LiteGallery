@@ -9,6 +9,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.recyclerview.widget.RecyclerView
 import org.iurl.litegallery.databinding.ItemMediaViewerBinding
@@ -113,7 +114,7 @@ class VideoViewHolder(
 
     private fun activateSharedPlayer() {
         val mediaItem = boundMediaItem ?: return
-        val player = ensureSharedPlayer(binding.root.context)
+        val player = ensureSharedPlayer(binding.root.context, mediaItem.isRemote)
 
         if (activeOwner !== this) {
             cancelLoadingTimeout()
@@ -205,14 +206,9 @@ class VideoViewHolder(
     }
 
     private fun showLoadingUi() {
-        if (hasRenderedFrame) {
-            hideLoadingIndicator()
-            binding.videoThumbnail?.visibility = View.GONE
-        } else {
-            scheduleLoadingIndicator()
-            binding.videoThumbnail?.visibility = View.GONE
-        }
-        binding.playButton?.visibility = if (hasRenderedFrame && !hasBeenPlayed) View.VISIBLE else View.GONE
+        scheduleLoadingIndicator()
+        binding.videoThumbnail?.visibility = View.GONE
+        binding.playButton?.visibility = View.GONE
     }
 
     private fun showReadyUi() {
@@ -230,12 +226,11 @@ class VideoViewHolder(
     }
 
     private fun scheduleLoadingIndicator() {
-        if (hasRenderedFrame) return
-        hideLoadingIndicator()
+        if (showLoadingIndicatorRunnable != null) return
         val loadingIndicator = binding.videoLoadingIndicator ?: return
         val runnable = Runnable {
             showLoadingIndicatorRunnable = null
-            if (!isActive || activeOwner !== this || hasRenderedFrame) return@Runnable
+            if (!isActive || activeOwner !== this) return@Runnable
             loadingIndicator.visibility = View.VISIBLE
         }
         showLoadingIndicatorRunnable = runnable
@@ -271,10 +266,12 @@ class VideoViewHolder(
             }
 
             Player.STATE_BUFFERING -> {
+                isPlayerReady = false
                 showLoadingUi()
             }
 
             Player.STATE_ENDED -> {
+                hideLoadingIndicator()
                 exoPlayer?.seekTo(0)
                 exoPlayer?.pause()
             }
@@ -389,11 +386,28 @@ class VideoViewHolder(
         private var loadingTimeoutRunnable: Runnable? = null
 
         @Synchronized
-        private fun ensureSharedPlayer(context: Context): ExoPlayer {
-            val existing = sharedPlayer
-            if (existing != null) return existing
+        private fun ensureSharedPlayer(context: Context, remote: Boolean): ExoPlayer {
+            sharedPlayer?.let { existing ->
+                if (activePath?.let(MediaSourceRegistry::isManaged) == remote) return existing
+                releaseSharedPlayer()
+            }
 
-            val player = ExoPlayer.Builder(context.applicationContext).build()
+            val builder = ExoPlayer.Builder(context.applicationContext)
+            if (remote) {
+                // Aim for a quick start after opening or seeking. Keep Media3's
+                // larger recovery buffer if playback actually runs out of data.
+                builder.setLoadControl(
+                    DefaultLoadControl.Builder()
+                        .setBufferDurationsMs(
+                            DefaultLoadControl.DEFAULT_MIN_BUFFER_MS,
+                            DefaultLoadControl.DEFAULT_MAX_BUFFER_MS,
+                            750,
+                            DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS
+                        )
+                        .build()
+                )
+            }
+            val player = builder.build()
             val listener = object : Player.Listener {
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     activeOwner?.onSharedPlaybackStateChanged(playbackState)

@@ -105,9 +105,8 @@ class ZoomablePlayerView @JvmOverloads constructor(
     init {
         scaleGestureDetector = ScaleGestureDetector(context, ScaleGestureListener())
         gestureDetector = GestureDetector(context, GestureListener())
-        
-        // Enable hardware acceleration for smooth scaling
-        setLayerType(LAYER_TYPE_HARDWARE, null)
+        // The window already uses hardware acceleration. A separate layer here
+        // would copy the changing video texture into another full-screen buffer.
     }
     
     fun setOnVideoClickListener(listener: () -> Unit) {
