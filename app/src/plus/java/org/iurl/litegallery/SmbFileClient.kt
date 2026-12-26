@@ -1,8 +1,14 @@
 package org.iurl.litegallery
 
 import android.content.Context
+import com.hierynomus.smbj.share.File as SmbFile
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asExecutor
 import java.io.IOException
 import java.io.InputStream
+import java.io.InterruptedIOException
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
 
 /**
  * [RemoteFileClient] adapter for SMB. Parses smb:// URLs and delegates to [SmbClient],
@@ -32,8 +38,28 @@ object SmbFileClient : RemoteFileClient {
 
     override fun openRandomAccess(context: Context, fileUrl: String): RemoteRandomAccessFile {
         val smbPath = SmbPath.parse(fileUrl) ?: throw IOException("Invalid SMB URL: $fileUrl")
-        val file = SmbClient.openFile(context, smbPath.host, smbPath.share, smbPath.path)
-        val fileSize = file.fileInformation.standardInformation.endOfFile
+        // A seek can interrupt the loader while SMB CREATE is in flight. If we
+        // interrupt smbj itself the server may open the file without us ever
+        // receiving its handle. Let CREATE finish and close any late result.
+        val appContext = context.applicationContext
+        val pending = CompletableFuture.supplyAsync({
+            SmbClient.openFile(appContext, smbPath.host, smbPath.share, smbPath.path)
+        }, Dispatchers.IO.asExecutor())
+        val file = try {
+            pending.get()
+        } catch (e: InterruptedException) {
+            pending.thenAccept { it.closeSilently() }
+            throw InterruptedIOException("SMB open interrupted").apply { initCause(e) }
+        } catch (e: ExecutionException) {
+            throw IOException("Failed to open SMB file", e.cause)
+        }
+
+        val fileSize = try {
+            file.fileInformation.standardInformation.endOfFile
+        } catch (e: Exception) {
+            runCatching { closeReadHandle(file) }.onFailure { e.addSuppressed(it) }
+            throw e
+        }
         return object : RemoteRandomAccessFile {
             override val size: Long = fileSize
 
@@ -44,7 +70,20 @@ object SmbFileClient : RemoteFileClient {
                 length: Int
             ): Int = file.read(buffer, fileOffset, bufferOffset, length)
 
-            override fun close() = file.close()
+            override fun close() = closeReadHandle(file)
+        }
+    }
+
+    private fun closeReadHandle(file: SmbFile) {
+        // Media3 interrupts its loader on seek. An outstanding interrupt can
+        // prevent smbj from acquiring a credit to send CLOSE at all.
+        val interrupted = Thread.interrupted()
+        try {
+            // A read-only handle has nothing to flush. Let the next seek start
+            // without waiting for the server to acknowledge this close.
+            file.closeNoWait()
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt()
         }
     }
 

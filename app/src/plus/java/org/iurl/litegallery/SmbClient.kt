@@ -13,6 +13,7 @@ import com.hierynomus.smbj.auth.AuthenticationContext
 import com.hierynomus.smbj.connection.Connection
 import com.hierynomus.smbj.session.Session
 import com.hierynomus.smbj.share.DiskShare
+import java.io.FilterInputStream
 import java.io.InputStream
 import java.util.EnumSet
 import java.util.Locale
@@ -143,23 +144,18 @@ object SmbClient {
      * Caller is responsible for closing the returned InputStream.
      */
     fun openInputStream(context: Context, host: String, shareName: String, filePath: String): InputStream {
-        val smbPath = filePath.replace('/', '\\')
+        val file = openFile(context, host, shareName, filePath)
+        // smbj's InputStream.close() only discards its buffers. The SMB handle
+        // must also be closed, even when Glide stops decoding before EOF.
+        return object : FilterInputStream(file.inputStream) {
+            private var closed = false
 
-        try {
-            return executeWithRetry(context, host, shareName) { share ->
-                val file = share.openFile(
-                    smbPath,
-                    EnumSet.of(AccessMask.GENERIC_READ),
-                    null,
-                    EnumSet.of(SMB2ShareAccess.FILE_SHARE_READ, SMB2ShareAccess.FILE_SHARE_WRITE, SMB2ShareAccess.FILE_SHARE_DELETE),
-                    SMB2CreateDisposition.FILE_OPEN,
-                    null
-                )
-                file.inputStream
+            @Synchronized
+            override fun close() {
+                if (closed) return
+                closed = true
+                file.use { super.close() }
             }
-        } catch (e: Exception) {
-            android.util.Log.e("SmbClient", "Failed to open file: $smbPath", e)
-            throw SmbException("Failed to open file: ${e.message}", e)
         }
     }
 

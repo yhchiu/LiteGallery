@@ -1,10 +1,13 @@
 package org.iurl.litegallery
 
 import android.content.Context
+import com.emc.ecs.nfsclient.nfs.NfsGetAttributes
+import com.emc.ecs.nfsclient.nfs.NfsType
 import com.emc.ecs.nfsclient.nfs.io.Nfs3File
-import com.emc.ecs.nfsclient.nfs.io.NfsFileInputStream
 import com.emc.ecs.nfsclient.nfs.nfs3.Nfs3
 import com.emc.ecs.nfsclient.rpc.CredentialUnix
+import java.io.BufferedInputStream
+import java.io.EOFException
 import java.io.IOException
 import java.io.InputStream
 import java.util.Locale
@@ -97,20 +100,7 @@ object NfsFileClient : RemoteFileClient {
         val target = resolveTarget(context, folderUrl)
         try {
             return withFile(context, folderUrl) { dir ->
-                dir.listFiles().mapNotNull { child ->
-                    val name = child.name
-                    if (name.startsWith(".")) return@mapNotNull null
-                    val isDirectory = child.isDirectory
-                    RemoteFileInfo(
-                        name = name,
-                        url = NfsPath.toUrl(target.config.host, target.export + child.path),
-                        isDirectory = isDirectory,
-                        size = if (isDirectory) 0L else child.length(),
-                        lastModified = child.lastModified(),
-                        isMedia = !isDirectory && RemoteFileTypes.isMedia(name),
-                        isVideo = !isDirectory && RemoteFileTypes.isVideo(name)
-                    )
-                }
+                listDirectory(dir, target)
             }
         } catch (e: Exception) {
             android.util.Log.e("NfsFileClient", "Failed to list files: $folderUrl", e)
@@ -122,8 +112,74 @@ object NfsFileClient : RemoteFileClient {
         }
     }
 
+    private fun listDirectory(dir: Nfs3File, target: Target): List<RemoteFileInfo> {
+        fun info(child: Nfs3File, attributes: NfsGetAttributes): RemoteFileInfo {
+            val name = child.name
+            val isDirectory = attributes.type == NfsType.NFS_DIR
+            return RemoteFileInfo(
+                name = name,
+                url = NfsPath.toUrl(target.config.host, target.export + child.path),
+                isDirectory = isDirectory,
+                size = if (isDirectory) 0L else attributes.size,
+                lastModified = attributes.mtime.timeInMillis,
+                isMedia = !isDirectory && RemoteFileTypes.isMedia(name),
+                isVideo = !isDirectory && RemoteFileTypes.isVideo(name)
+            )
+        }
+
+        // READDIRPLUS usually provides type, size and mtime for a whole page.
+        // Each individual Nfs3File property would otherwise issue another RPC.
+        val files = mutableListOf<RemoteFileInfo>()
+        var cookie = 0L
+        var verifier = 0L
+        while (true) {
+            val page = try {
+                dir.readdirplus(cookie, verifier, 8192, 64 * 1024)
+            } catch (e: IOException) {
+                // Some servers support only READDIR. Restart from the beginning.
+                return dir.listFiles().filterNot { it.name.startsWith(".") }
+                    .map { info(it, it.attributes) }
+            }
+            for (entry in page.entries) {
+                if (entry.fileName.startsWith(".")) continue
+                val child = dir.getChildFile(entry.fileName)
+                files.add(info(child, entry.attributes ?: child.attributes))
+            }
+            if (page.isEof) return files
+            if (page.entries.isEmpty() || page.cookie == cookie) {
+                throw NfsException("NFS directory listing made no progress")
+            }
+            cookie = page.cookie
+            verifier = page.cookieverf
+        }
+    }
+
     override fun openInputStream(context: Context, fileUrl: String): InputStream =
-        withFile(context, fileUrl) { file -> NfsFileInputStream(file) }
+        withFile(context, fileUrl) { file ->
+            // NfsFileInputStream checks file.length() over RPC on every Glide read,
+            // even when it still has buffered data. Read in blocks until the server's EOF.
+            val blockSize = file.fsinfo().fsInfo.rtmax.coerceIn(1, 1024 * 1024L).toInt()
+            BufferedInputStream(object : InputStream() {
+                private var offset = 0L
+                private var eof = false
+
+                override fun read(): Int {
+                    val byte = ByteArray(1)
+                    return if (read(byte, 0, 1) < 0) -1 else byte[0].toInt() and 0xff
+                }
+
+                override fun read(buffer: ByteArray, off: Int, len: Int): Int {
+                    if (len == 0) return 0
+                    if (eof) return -1
+                    val response = file.read(offset, minOf(len, blockSize), buffer, off)
+                    eof = response.isEof
+                    val count = response.bytesRead
+                    if (count == 0 && !eof) throw EOFException("Empty NFS read at $offset")
+                    offset += count
+                    return if (count == 0) -1 else count
+                }
+            }, blockSize)
+        }
 
     override fun openRandomAccess(
         context: Context,
