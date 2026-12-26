@@ -917,17 +917,8 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
     private fun updateLayoutManager() {
         binding.recyclerView.layoutManager = when (currentViewMode) {
             MediaAdapter.ViewMode.GRID -> GridLayoutManager(this, 3).apply {
-                spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
-                    override fun getSpanSize(position: Int): Int {
-                        return if (
-                            binding.recyclerView.adapter == groupedMediaAdapter &&
-                            groupedMediaAdapter.isHeaderPosition(position)
-                        ) {
-                            spanCount
-                        } else {
-                            1
-                        }
-                    }
+                spanSizeLookup = MediaGridSpanLookup(spanCount) {
+                    (binding.recyclerView.adapter as? GroupedMediaAdapter)?.currentList
                 }
             }
             MediaAdapter.ViewMode.LIST, MediaAdapter.ViewMode.DETAILED -> LinearLayoutManager(this)
@@ -1045,6 +1036,7 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
             }
             if (
                 skeleton != null &&
+                MediaMetadataPolicy.needsPrefetch(skeleton, currentViewMode) &&
                 skeleton.id > MediaItem.NO_MEDIASTORE_ID &&
                 !skeleton.isRemote &&
                 MediaMetadataCache.get(skeleton) == null &&

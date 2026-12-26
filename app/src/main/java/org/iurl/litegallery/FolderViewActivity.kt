@@ -74,7 +74,9 @@ class FolderViewActivity : AppCompatActivity() {
     private var searchMenuItem: MenuItem? = null
     private var searchView: SearchView? = null
     private var isLoadingMediaItems = false
+    private var hasCompleteFolder = false
     private var lastSwipeRefreshAtMs = 0L
+    private var folderLoadJob: Job? = null
     private var transformJob: Job? = null
     private var viewerLaunchJob: Job? = null
     private var mediaIndexSyncJob: Job? = null
@@ -113,7 +115,10 @@ class FolderViewActivity : AppCompatActivity() {
 
         val changedFolderPath = data?.getStringExtra(MediaViewerActivity.RESULT_FOLDER_PATH)
         if (changedFolderPath.isNullOrEmpty() || changedFolderPath == folderPath) {
-            if (!applyViewerResultDeltas(data)) {
+            if (isLoadingMediaItems || !applyViewerResultDeltas(data)) {
+                // A scan opened before an edit can still contain the old rows.
+                folderLoadJob?.cancel()
+                isLoadingMediaItems = false
                 FolderMediaRepository.invalidate(folderPath)
                 loadMediaItems(showBlockingLoading = displayedItemCount == 0)
             }
@@ -361,7 +366,7 @@ class FolderViewActivity : AppCompatActivity() {
         // when a complete snapshot is there; otherwise it rescans the folder (all 50k items, and
         // always newest first). The snapshot expires five minutes after the folder was loaded and
         // is incomplete while a folder search is active, so hand the viewer the current list now.
-        if (isLoadingMediaItems || unfilteredMediaItems.isEmpty()) {
+        if (!hasCompleteFolder || unfilteredMediaItems.isEmpty()) {
             // Not fully loaded yet: there is no complete list to hand over.
             mediaViewerLauncher.launch(intent)
             return
@@ -531,6 +536,7 @@ class FolderViewActivity : AppCompatActivity() {
             }
             if (
                 skeleton != null &&
+                MediaMetadataPolicy.needsPrefetch(skeleton, currentViewMode) &&
                 skeleton.id > MediaItem.NO_MEDIASTORE_ID &&
                 !skeleton.isRemote &&
                 MediaMetadataCache.get(skeleton) == null &&
@@ -857,17 +863,8 @@ class FolderViewActivity : AppCompatActivity() {
     private fun updateLayoutManager() {
         binding.recyclerView.layoutManager = when (currentViewMode) {
             MediaAdapter.ViewMode.GRID -> GridLayoutManager(this, 3).apply {
-                spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
-                    override fun getSpanSize(position: Int): Int {
-                        return if (
-                            binding.recyclerView.adapter == groupedMediaAdapter &&
-                            groupedMediaAdapter.isHeaderPosition(position)
-                        ) {
-                            spanCount
-                        } else {
-                            1
-                        }
-                    }
+                spanSizeLookup = MediaGridSpanLookup(spanCount) {
+                    (binding.recyclerView.adapter as? GroupedMediaAdapter)?.currentList
                 }
             }
             MediaAdapter.ViewMode.LIST, MediaAdapter.ViewMode.DETAILED -> LinearLayoutManager(this)
@@ -1135,6 +1132,8 @@ class FolderViewActivity : AppCompatActivity() {
         if (result.isGrouped) {
             if (binding.recyclerView.adapter != groupedMediaAdapter) {
                 binding.recyclerView.adapter = groupedMediaAdapter
+                // The temporary flat grid would otherwise keep every loaded item and path index.
+                mediaAdapter.submitList(emptyList())
             }
             groupedMediaAdapter.viewMode = currentViewMode
             groupedMediaAdapter.submitList(result.displayItems, bypassDiff = bypassDiff) {
@@ -1153,21 +1152,13 @@ class FolderViewActivity : AppCompatActivity() {
         }
     }
 
-    private fun submitLoadingSkeletons(
-        items: List<MediaItemSkeleton>,
-        deltaItems: List<MediaItemSkeleton> = emptyList(),
-        replace: Boolean
-    ) {
+    private fun submitFirstScreen(items: List<MediaItemSkeleton>) {
         if (binding.recyclerView.adapter != mediaAdapter) {
             binding.recyclerView.adapter = mediaAdapter
         }
         mediaAdapter.viewMode = currentViewMode
-        if (replace) {
-            disableFastScrollerForListMutation()
-            mediaAdapter.submitList(items, bypassDiff = true)
-        } else {
-            mediaAdapter.appendSkeletons(deltaItems)
-        }
+        disableFastScrollerForListMutation()
+        mediaAdapter.submitList(items, bypassDiff = true)
     }
 
     private fun clearDisplayedItems() {
@@ -1268,11 +1259,17 @@ class FolderViewActivity : AppCompatActivity() {
             binding.swipeRefresh.isRefreshing = true
         }
 
+        // A pull-to-refresh can overlap a tap. Keep the grid and its complete
+        // viewer snapshot together until the replacement list is ready.
+        val keepGrid = fromSwipeRefresh && hasCompleteFolder && mediaItems.isNotEmpty()
+        hasCompleteFolder = keepGrid
         isLoadingMediaItems = true
         deferFastScrollerUntilFinalLoad = true
         
-        lifecycleScope.launch {
+        folderLoadJob = lifecycleScope.launch {
             val loadedSkeletons = ArrayList<MediaItemSkeleton>()
+            val started = SystemClock.elapsedRealtime()
+            var firstBatchMs = -1L
             try {
                 transformJob?.cancel()
                 viewerLaunchJob?.cancel()
@@ -1289,10 +1286,15 @@ class FolderViewActivity : AppCompatActivity() {
                                 ++displayGeneration
                                 loadedSkeletons.clear()
                                 loadedSkeletons.addAll(event.items)
+                                if (keepGrid) {
+                                    firstBatchMs = SystemClock.elapsedRealtime() - started
+                                    return@collect
+                                }
                                 unfilteredMediaItems = loadedSkeletons.toList()
                                 mediaItems = unfilteredMediaItems
                                 cacheCurrentFolderMedia(mediaItems, isComplete = false)
-                                submitLoadingSkeletons(mediaItems, replace = true)
+                                submitFirstScreen(mediaItems)
+                                firstBatchMs = SystemClock.elapsedRealtime() - started
                                 
                                 binding.progressBar.visibility = View.GONE
                                 if (mediaItems.isEmpty()) {
@@ -1306,28 +1308,32 @@ class FolderViewActivity : AppCompatActivity() {
                             is LoadEvent.Progress -> {
                                 if (event.deltaItems.isNotEmpty()) {
                                     loadedSkeletons.addAll(event.deltaItems)
-                                    unfilteredMediaItems = loadedSkeletons.toList()
-                                    mediaItems = unfilteredMediaItems
-                                    cacheCurrentFolderMedia(mediaItems, isComplete = false)
-                                    submitLoadingSkeletons(
-                                        items = mediaItems,
-                                        deltaItems = event.deltaItems,
-                                        replace = false
-                                    )
+                                    // Keep the initial incomplete snapshot until the last batch.
+                                    // Copying every prefix on the UI thread is quadratic.
+                                    if (!keepGrid) mediaAdapter.appendSkeletons(event.deltaItems)
                                     binding.emptyView.visibility = View.GONE
                                     binding.recyclerView.visibility = View.VISIBLE
                                 }
 
                                 if (event.isFinal) {
+                                    val scanMs = SystemClock.elapsedRealtime() - started
                                     val generation = ++displayGeneration
-                                    unfilteredMediaItems = loadedSkeletons.toList()
-                                    val displayResult = buildDisplayResultForCurrentState(unfilteredMediaItems)
+                                    val displayResult = buildDisplayResultForCurrentState(loadedSkeletons)
                                     if (generation != displayGeneration) return@collect
 
+                                    unfilteredMediaItems = loadedSkeletons
+                                    hasCompleteFolder = true
                                     deferFastScrollerUntilFinalLoad = false
                                     mediaItems = displayResult.sortedMediaItems
                                     cacheCurrentFolderMedia(mediaItems, isComplete = currentSearchQuery == null)
                                     submitDisplayResult(displayResult, bypassDiff = true)
+                                    if (BuildConfig.DEBUG) {
+                                        android.util.Log.i(
+                                            "FolderPerf",
+                                            "items=${mediaItems.size} firstMs=$firstBatchMs scanMs=$scanMs " +
+                                                "readyMs=${SystemClock.elapsedRealtime() - started}"
+                                        )
+                                    }
 
                                     binding.progressBar.visibility = View.GONE
                                     bindFolderContentVisibility()

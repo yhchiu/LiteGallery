@@ -172,6 +172,12 @@ class MediaScanner(private val context: Context) {
             if (exactFolderPath.isNullOrBlank()) return true
             if (path.startsWith("content://")) return true
 
+            if ('\\' !in path && '\\' !in exactFolderPath) {
+                val folder = exactFolderPath.trimEnd('/')
+                val lastSlash = path.lastIndexOf('/')
+                if (lastSlash < 0) return folder.isEmpty()
+                if (lastSlash == folder.length) return path.startsWith(folder)
+            }
             val normalizedFolder = exactFolderPath.replace('\\', '/').trimEnd('/')
             val parent = path.replace('\\', '/')
                 .substringBeforeLast('/', missingDelimiterValue = "")
@@ -209,7 +215,8 @@ class MediaScanner(private val context: Context) {
 
         private fun isTrashedMediaPath(path: String): Boolean {
             if (path.startsWith("content://")) return false
-            return File(path).name.startsWith(TrashBinStore.TRASH_FILE_PREFIX)
+            val nameStart = path.trimEnd('/').lastIndexOf('/') + 1
+            return path.startsWith(TrashBinStore.TRASH_FILE_PREFIX, nameStart)
         }
     }
     
@@ -368,8 +375,7 @@ class MediaScanner(private val context: Context) {
             MediaStore.Files.FileColumns.RELATIVE_PATH,
             MediaStore.Files.FileColumns.DATE_MODIFIED,
             MediaStore.Files.FileColumns.SIZE,
-            MediaStore.Files.FileColumns.MEDIA_TYPE,
-            MediaStore.Files.FileColumns.MIME_TYPE
+            MediaStore.Files.FileColumns.MEDIA_TYPE
         )
 
         val folderQuery = buildFolderQuery(

@@ -24,7 +24,14 @@ class MediaAdapter(
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
     private val items = mutableListOf<MediaItemSkeleton>()
-    private val indexByPath = mutableMapOf<String, Int>()
+    // Materialize only for selections, edits and metadata updates. The temporary
+    // grid shown during a photo scan usually never needs a path lookup.
+    private var pathIndex: MutableMap<String, Int>? = null
+    private val indexByPath: MutableMap<String, Int>
+        get() = pathIndex ?: HashMap<String, Int>(items.size).also { index ->
+            items.forEachIndexed { position, item -> index[item.path] = position }
+            pathIndex = index
+        }
 
     var viewMode: ViewMode = ViewMode.GRID
         set(value) {
@@ -51,7 +58,7 @@ class MediaAdapter(
     fun submitList(newItems: List<MediaItemSkeleton>, bypassDiff: Boolean = false, commitCallback: (() -> Unit)? = null) {
         items.clear()
         items.addAll(newItems)
-        rebuildIndexByPath()
+        pathIndex = null
         notifyDataSetChanged()
         commitCallback?.invoke()
     }
@@ -60,8 +67,10 @@ class MediaAdapter(
         if (deltaItems.isEmpty()) return
         val start = items.size
         items.addAll(deltaItems)
-        deltaItems.forEachIndexed { offset, skeleton ->
-            indexByPath[skeleton.path] = start + offset
+        pathIndex?.let { index ->
+            deltaItems.forEachIndexed { offset, skeleton ->
+                index[skeleton.path] = start + offset
+            }
         }
         notifyItemRangeInserted(start, deltaItems.size)
     }
@@ -85,9 +94,7 @@ class MediaAdapter(
                 changed = true
             }
         }
-        if (changed) {
-            rebuildIndexByPath()
-        }
+        if (changed) pathIndex = null
         return changed
     }
 
@@ -173,13 +180,6 @@ class MediaAdapter(
         changedPaths.forEach { path ->
             val index = indexByPath[path] ?: return@forEach
             notifyItemChanged(index, PAYLOAD_SELECTION_STATE)
-        }
-    }
-
-    private fun rebuildIndexByPath() {
-        indexByPath.clear()
-        items.forEachIndexed { index, skeleton ->
-            indexByPath[skeleton.path] = index
         }
     }
 

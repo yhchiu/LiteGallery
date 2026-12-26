@@ -8,6 +8,21 @@ import org.junit.Test
 class FolderDisplayBuilderTest {
 
     @Test
+    fun cachedMonthsRespectMidnightLeapDaysAndYearChanges() {
+        val february = millis(2024, 2, 1)
+        val march = millis(2024, 3, 1)
+        val january = millis(2025, 1, 1)
+        val items = listOf(
+            february - 1, february, february + 1, march - 1, march, march + 1,
+            january - 1, january, january + 1, january + 2
+        ).mapIndexed { index, time -> item("$index.jpg", dateModified = time) }
+        val result = FolderDisplayBuilder.build(items, "date_asc", FolderGroupBy.DATE, labels)
+        assertEquals(listOf(1, 3, 2, 1, 3), result.headers().map { it.count })
+        val reversed = FolderDisplayBuilder.build(items.reversed(), "date_desc", FolderGroupBy.DATE, labels)
+        assertEquals(result.headers().reversed(), reversed.headers())
+    }
+
+    @Test
     fun noneReturnsSortedMediaWithoutDisplayItems() {
         val result = FolderDisplayBuilder.build(
             items = listOf(item("old.jpg", dateModified = 1L), item("new.jpg", dateModified = 3L)),

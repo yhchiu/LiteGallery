@@ -7,6 +7,19 @@ import org.junit.Test
 class MediaMetadataPolicyTest {
 
     @Test
+    fun photoDimensionsAreOnlyNeededInDetailedModeButVideoDurationsAreAlwaysShown() {
+        val photo = MediaItemSkeleton(1, "/a.jpg", "a.jpg", 1, 1, false)
+        for (mode in MediaAdapter.ViewMode.entries) {
+            assertTrue(MediaMetadataPolicy.needsPrefetch(photo.copy(isVideo = true), mode))
+            if (mode == MediaAdapter.ViewMode.DETAILED) {
+                assertTrue(MediaMetadataPolicy.needsPrefetch(photo, mode))
+            } else {
+                assertFalse(MediaMetadataPolicy.needsPrefetch(photo, mode))
+            }
+        }
+    }
+
+    @Test
     fun completeImageDoesNotNeedDetailedMetadata() {
         val item = mediaItem(
             mimeType = "image/jpeg",

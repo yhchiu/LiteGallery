@@ -132,7 +132,16 @@ object FolderDisplayBuilder {
 
     fun sortMediaItems(items: List<MediaItemSkeleton>, sortOrder: String): List<MediaItemSkeleton> {
         return when (sortOrder) {
-            "date_desc" -> items.sortedByDescending { it.dateModified }
+            "date_desc" -> {
+                // MediaStore already returns newest first. Keep that immutable snapshot
+                // when possible instead of allocating and sorting another reference array.
+                var previous = Long.MAX_VALUE
+                for (item in items) {
+                    if (item.dateModified > previous) return items.sortedByDescending { it.dateModified }
+                    previous = item.dateModified
+                }
+                items
+            }
             "date_asc" -> items.sortedBy { it.dateModified }
             "name_asc" -> items.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
             "name_desc" -> items.sortedWith(compareByDescending(String.CASE_INSENSITIVE_ORDER) { it.name })
@@ -201,21 +210,41 @@ object FolderDisplayBuilder {
         val calendar = Calendar.getInstance()
         val groupCache = HashMap<Int, GroupInfo>()
         val unknownGroup = GroupInfo("date:unknown", labels.unknownDate)
+        var lastGroup = unknownGroup
+        var monthStart = 0L
+        var nextMonth = 0L
         return { item ->
             if (item.dateModified <= 0L) {
                 unknownGroup
+            } else if (item.dateModified >= monthStart && item.dateModified < nextMonth) {
+                lastGroup
             } else {
                 calendar.timeInMillis = item.dateModified
                 val year = calendar.get(Calendar.YEAR)
                 val month = calendar.get(Calendar.MONTH) + 1
                 val cacheKey = (year * 100) + month
-                groupCache.getOrPut(cacheKey) {
+                val group = groupCache.getOrPut(cacheKey) {
                     val monthText = twoDigitMonth(month)
                     GroupInfo(
                         key = "date:$year$monthText",
                         title = "$year/$monthText"
                     )
                 }
+                // Date-ordered photos often share a month. Cache its local boundaries
+                // after two matches so name/size sorts don't calculate them for every item.
+                if (group === lastGroup) {
+                    calendar.clear()
+                    calendar.set(year, month - 1, 1)
+                    monthStart = calendar.timeInMillis
+                    calendar.clear()
+                    calendar.set(year, month, 1)
+                    nextMonth = calendar.timeInMillis
+                } else {
+                    monthStart = 0L
+                    nextMonth = 0L
+                }
+                lastGroup = group
+                group
             }
         }
     }
