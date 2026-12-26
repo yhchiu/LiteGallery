@@ -526,4 +526,17 @@
     <string name="search_global_media_error">無法搜尋已索引媒體</string>
     <string name="search_result_folder_content_description">資料夾：%1$s</string>
     <string name="search_wait_until_loaded">請等搜尋結果載入完成後再開啟媒體。</string>
+    <!-- QR Code Scanner -->
+    <string name="scan_qr_code">辨識 QR Code</string>
+    <string name="qr_code_action">QR Code</string>
+    <string name="qr_code_dialog_title">QR Code</string>
+    <string name="qr_codes_found_title">辨識到 %1$d 個 QR Code</string>
+    <string name="qr_code_item_label">QR Code #%1$d</string>
+    <string name="qr_code_not_found">此圖片未偵測到 QR Code</string>
+    <string name="qr_code_scan_failed">無法辨識此圖片的 QR Code</string>
+    <string name="qr_code_copied">已複製 QR Code 內容</string>
+    <string name="qr_codes_copied_all">已複製全部 QR Code 內容</string>
+    <string name="qr_code_copy_all">全部複製</string>
+    <string name="qr_code_open_link">開啟連結</string>
+    <string name="qr_code_open_link_failed">找不到可開啟此連結的應用程式</string>
 </resources>

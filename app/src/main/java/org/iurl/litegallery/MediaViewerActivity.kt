@@ -17,6 +17,7 @@ import org.iurl.litegallery.theme.ThemeColorResolver
 import org.iurl.litegallery.theme.ThemeVariant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -73,6 +74,7 @@ class MediaViewerActivity : AppCompatActivity() {
     private val resultRenamedIds = mutableListOf<Long>()
     private var sourceFolderPath: String? = null
     private var hasReportedFullyDrawn = false
+    private var qrScanJob: Job? = null
     
     // Video control variables
     private var progressUpdateHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -265,6 +267,7 @@ class MediaViewerActivity : AppCompatActivity() {
 
     
     override fun onDestroy() {
+        qrScanJob?.cancel()
         stopProgressUpdate()
         releaseAllVisibleVideos()
         VideoViewHolder.releaseSharedPlayer()
@@ -503,6 +506,10 @@ class MediaViewerActivity : AppCompatActivity() {
             showPropertiesDialog()
         }
 
+        binding.scanQrButton?.setOnClickListener {
+            scanQrCodeForCurrentPhoto()
+        }
+
         binding.rotatePhotoButton?.setOnClickListener {
             rotatePhotoPreview()
         }
@@ -550,7 +557,10 @@ class MediaViewerActivity : AppCompatActivity() {
     private fun applyActionBarCustomization() {
         val prefs = getSharedPreferences(ActionBarPreferences.PREFS_NAME, MODE_PRIVATE)
         val defaultOrder = ActionBarPreferences.DEFAULT_ACTION_ORDER
-        val order = (prefs.getString(ActionBarPreferences.KEY_ORDER, null)?.split(',')?.filter { it.isNotBlank() } ?: defaultOrder)
+        val order = ActionBarPreferences.resolveOrder(
+            prefs.getString(ActionBarPreferences.KEY_ORDER, null),
+            defaultOrder + listOf("share", "edit", "rotate_photo", "copy", "move")
+        )
         val visible = (prefs.getString(ActionBarPreferences.KEY_VISIBLE, null)?.split(',')?.filter { it.isNotBlank() }?.toSet() ?: defaultOrder.toSet())
 
         val container = binding.actionButtonsContainer
@@ -563,6 +573,7 @@ class MediaViewerActivity : AppCompatActivity() {
         map["rename"] = binding.renameButton
         map["rotate_screen"] = binding.rotateButton
         map["properties"] = binding.propertiesButton
+        map[ActionBarPreferences.ACTION_SCAN_QR] = binding.scanQrButton
         map["rotate_photo"] = binding.rotatePhotoButton
         map["copy"] = binding.copyButton
         map["move"] = binding.moveButton
@@ -689,6 +700,11 @@ class MediaViewerActivity : AppCompatActivity() {
             }
         }
         binding.rotatePhotoButton?.let { button ->
+            if (button.parent != null) {
+                button.visibility = if (isVideo) android.view.View.GONE else android.view.View.VISIBLE
+            }
+        }
+        binding.scanQrButton?.let { button ->
             if (button.parent != null) {
                 button.visibility = if (isVideo) android.view.View.GONE else android.view.View.VISIBLE
             }
@@ -3841,8 +3857,10 @@ class MediaViewerActivity : AppCompatActivity() {
         val popup = androidx.appcompat.widget.PopupMenu(this, anchorView)
         popup.menuInflater.inflate(R.menu.media_viewer_menu, popup.menu)
 
-        // Show reload option only for videos
+        // Show reload option only for videos, QR code scan only for images
         val currentItem = if (currentPosition < mediaItems.size) mediaItems[currentPosition] else null
+        val scanQrItem = popup.menu.findItem(R.id.action_scan_qr)
+        scanQrItem?.isVisible = currentItem != null && !currentItem.isVideo
         val reloadItem = popup.menu.findItem(R.id.action_reload_video)
         reloadItem?.isVisible = currentItem?.isVideo == true
         val diagnosticsItem = popup.menu.findItem(R.id.action_copy_playback_diagnostics)
@@ -3850,6 +3868,10 @@ class MediaViewerActivity : AppCompatActivity() {
 
         popup.setOnMenuItemClickListener { menuItem ->
             when (menuItem.itemId) {
+                R.id.action_scan_qr -> {
+                    scanQrCodeForCurrentPhoto()
+                    true
+                }
                 R.id.action_reload_video -> {
                     reloadCurrentVideo()
                     true
@@ -3886,6 +3908,143 @@ class MediaViewerActivity : AppCompatActivity() {
         } else {
             android.util.Log.w("MediaViewerActivity", "No video holder found for reload")
             android.widget.Toast.makeText(this, "Cannot reload: video not loaded", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun scanQrCodeForCurrentPhoto() {
+        val item = getCurrentMediaItem() ?: return
+        if (item.isVideo) return
+        if (qrScanJob?.isActive == true) return
+
+        qrScanJob = lifecycleScope.launch {
+            val results = try {
+                QrCodeScanner.scanMediaItem(this@MediaViewerActivity, item)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("MediaViewerActivity", "QR code scan failed", e)
+                if (!isFinishing && !isDestroyed) {
+                    android.widget.Toast.makeText(
+                        this@MediaViewerActivity,
+                        R.string.qr_code_scan_failed,
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }
+                return@launch
+            }
+
+            if (isFinishing || isDestroyed) return@launch
+
+            if (results.isEmpty()) {
+                android.widget.Toast.makeText(
+                    this@MediaViewerActivity,
+                    R.string.qr_code_not_found,
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+                return@launch
+            }
+
+            showQrCodeResultDialog(results)
+        }
+    }
+
+    private fun showQrCodeResultDialog(results: List<String>) {
+        val dialogView = layoutInflater.inflate(R.layout.dialog_qr_code_result, null)
+        val container = dialogView.findViewById<android.widget.LinearLayout>(R.id.qrResultsContainer)
+        val isMultiple = results.size > 1
+
+        results.forEachIndexed { index, payload ->
+            val itemView = layoutInflater.inflate(R.layout.item_qr_code_result, container, false)
+            val labelView = itemView.findViewById<android.widget.TextView>(R.id.qrItemLabel)
+            val contentView = itemView.findViewById<android.widget.TextView>(R.id.qrItemContent)
+            val actionsRow = itemView.findViewById<android.view.View>(R.id.qrItemActionsRow)
+            val copyButton = itemView.findViewById<android.widget.Button>(R.id.qrItemCopyButton)
+            val openLinkButton = itemView.findViewById<android.widget.Button>(R.id.qrItemOpenLinkButton)
+            val divider = itemView.findViewById<android.view.View>(R.id.qrItemDivider)
+
+            contentView.text = payload
+
+            if (isMultiple) {
+                labelView.text = getString(R.string.qr_code_item_label, index + 1)
+                labelView.visibility = View.VISIBLE
+                actionsRow.visibility = View.VISIBLE
+                copyButton.setOnClickListener {
+                    if (copyTextToClipboard(getString(R.string.qr_code_dialog_title), payload)) {
+                        android.widget.Toast.makeText(
+                            this,
+                            R.string.qr_code_copied,
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+                val url = QrCodeScanner.extractOpenableHttpUrl(payload)
+                if (url != null) {
+                    openLinkButton.visibility = View.VISIBLE
+                    openLinkButton.setOnClickListener { openQrUrl(url) }
+                }
+                if (index < results.lastIndex) {
+                    divider.visibility = View.VISIBLE
+                }
+            }
+
+            container.addView(itemView)
+        }
+
+        val builder = android.app.AlertDialog.Builder(this)
+            .setView(dialogView)
+
+        if (!isMultiple) {
+            val singlePayload = results.first()
+            val singleUrl = QrCodeScanner.extractOpenableHttpUrl(singlePayload)
+            builder
+                .setTitle(R.string.qr_code_dialog_title)
+                .setPositiveButton(R.string.copy) { _, _ ->
+                    if (copyTextToClipboard(getString(R.string.qr_code_dialog_title), singlePayload)) {
+                        android.widget.Toast.makeText(
+                            this,
+                            R.string.qr_code_copied,
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+                .setNegativeButton(R.string.close, null)
+            if (singleUrl != null) {
+                builder.setNeutralButton(R.string.qr_code_open_link) { _, _ ->
+                    openQrUrl(singleUrl)
+                }
+            }
+        } else {
+            builder
+                .setTitle(getString(R.string.qr_codes_found_title, results.size))
+                .setNeutralButton(R.string.qr_code_copy_all) { _, _ ->
+                    val combined = results.joinToString("\n\n")
+                    if (copyTextToClipboard(getString(R.string.qr_code_dialog_title), combined)) {
+                        android.widget.Toast.makeText(
+                            this,
+                            R.string.qr_codes_copied_all,
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+                .setPositiveButton(R.string.ok, null)
+        }
+
+        builder.showThemed()
+    }
+
+    private fun openQrUrl(url: String) {
+        try {
+            val intent = android.content.Intent(
+                android.content.Intent.ACTION_VIEW,
+                android.net.Uri.parse(url)
+            )
+            startActivity(intent)
+        } catch (_: Exception) {
+            android.widget.Toast.makeText(
+                this,
+                R.string.qr_code_open_link_failed,
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
         }
     }
 }

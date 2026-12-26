@@ -526,4 +526,17 @@
     <string name="search_global_media_error">无法搜索已索引媒体</string>
     <string name="search_result_folder_content_description">文件夹：%1$s</string>
     <string name="search_wait_until_loaded">请等待搜索结果加载完成后再打开媒体。</string>
+    <!-- QR Code Scanner -->
+    <string name="scan_qr_code">识别二维码</string>
+    <string name="qr_code_action">二维码</string>
+    <string name="qr_code_dialog_title">二维码</string>
+    <string name="qr_codes_found_title">识别到 %1$d 个二维码</string>
+    <string name="qr_code_item_label">二维码 #%1$d</string>
+    <string name="qr_code_not_found">此图片未检测到二维码</string>
+    <string name="qr_code_scan_failed">无法识别此图片的二维码</string>
+    <string name="qr_code_copied">已复制二维码内容</string>
+    <string name="qr_codes_copied_all">已复制全部二维码内容</string>
+    <string name="qr_code_copy_all">全部复制</string>
+    <string name="qr_code_open_link">打开链接</string>
+    <string name="qr_code_open_link_failed">找不到可打开此链接的应用</string>
 </resources>

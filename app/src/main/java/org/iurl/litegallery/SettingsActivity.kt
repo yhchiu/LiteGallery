@@ -925,6 +925,7 @@ class SettingsActivity : AppCompatActivity(), PreferenceFragmentCompat.OnPrefere
                 "rename" to getString(R.string.rename),
                 "rotate_screen" to getString(R.string.rotate_screen),
                 "properties" to getString(R.string.properties),
+                ActionBarPreferences.ACTION_SCAN_QR to getString(R.string.scan_qr_code),
                 //"rotate_photo" to getString(R.string.rotate),
                 //"copy" to getString(R.string.copy),
                 //"move" to getString(R.string.move),
@@ -938,6 +939,7 @@ class SettingsActivity : AppCompatActivity(), PreferenceFragmentCompat.OnPrefere
                 "rename" to R.drawable.ic_rename,
                 "rotate_screen" to R.drawable.ic_rotate_right,
                 "properties" to R.drawable.ic_info,
+                ActionBarPreferences.ACTION_SCAN_QR to R.drawable.ic_qr_code,
                 //"rotate_photo" to R.drawable.ic_rotate_right,
                 //"copy" to R.drawable.ic_copy,
                 //"move" to R.drawable.ic_move,
@@ -945,8 +947,11 @@ class SettingsActivity : AppCompatActivity(), PreferenceFragmentCompat.OnPrefere
             )
 
             // Load stored preferences and filter out items not in labelMap
-            val storedOrder = prefs.getString(ActionBarPreferences.KEY_ORDER, null)?.split(',')?.filter { it.isNotBlank() }
-            val order = (storedOrder ?: defaultOrder).filter { labelMap.containsKey(it) }.toMutableList()
+            val order = ActionBarPreferences.resolveOrder(
+                prefs.getString(ActionBarPreferences.KEY_ORDER, null),
+                labelMap.keys
+            ).toMutableList()
+            // Existing visible set stays filtered to supported keys.
             val visibleSet = prefs.getString(ActionBarPreferences.KEY_VISIBLE, null)
                 ?.split(',')
                 ?.filter { it.isNotBlank() && labelMap.containsKey(it) }

@@ -526,4 +526,17 @@
     <string name="search_date_end_label">End date</string>
     <string name="search_date_format_hint">YYYY/MM/DD</string>
     <string name="search_date_invalid">Invalid date range</string>
+    <!-- QR Code Scanner -->
+    <string name="scan_qr_code">Scan QR Code</string>
+    <string name="qr_code_action">QR Code</string>
+    <string name="qr_code_dialog_title">QR Code</string>
+    <string name="qr_codes_found_title">QR Codes (%1$d)</string>
+    <string name="qr_code_item_label">QR Code #%1$d</string>
+    <string name="qr_code_not_found">No QR code found in this image</string>
+    <string name="qr_code_scan_failed">Unable to scan image for QR codes</string>
+    <string name="qr_code_copied">QR code copied</string>
+    <string name="qr_codes_copied_all">All QR codes copied</string>
+    <string name="qr_code_copy_all">Copy All</string>
+    <string name="qr_code_open_link">Open Link</string>
+    <string name="qr_code_open_link_failed">No app available to open this link</string>
 </resources>
