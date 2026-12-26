@@ -18,7 +18,8 @@
 #   scripts/perf-bench.sh seed    [--seeds N] [--size WxH]
 #   scripts/perf-bench.sh push    [--count N]
 #   scripts/perf-bench.sh run     --label NAME [--runs N] [--flings N]
-#                                 [--thumb-tap X,Y] [--no-prompt]
+#                                 [--thumb-tap X,Y] [--swipe-y LOW,HIGH]
+#                                 [--no-prompt] [--verify-folder]
 #   scripts/perf-bench.sh compare RESULTS_A RESULTS_B
 #   scripts/perf-bench.sh clean
 #
@@ -29,15 +30,18 @@
 #                    Use 4000x3000 for a heavier decode test if storage allows.
 #   --count N        Images in the benchmark album (default: 50000)
 #   --label NAME     Name of this measurement, e.g. baseline or fix-3
-#   --runs N         Repetitions for start-up and viewer timings (default: 5)
+#   --runs N         Repetitions for startup, verified folders and viewer (default: 5)
 #   --flings N       Fast swipes per direction in the scroll test (default: 30)
 #   --thumb-tap X,Y  Screen point tapped to open the viewer (default: centre)
+#   --swipe-y LOW,HIGH  Bottom and top Y coordinates inside the scrolling grid
 #   --no-prompt      Never wait for Enter; needs a root shell to open the folder
+#   --verify-folder  Require a matching Debug FolderPerf item count before scrolling
 #   -h, --help       Show this help
 #
 # What "run" measures
 #   cold_start_ms        am start -W TotalTime of MainActivity after force-stop
 #   folder_open_ms       ActivityTaskManager "Displayed" time of the folder screen
+#   folder_first_ms, folder_scan_ms, folder_ready_ms    Debug list timings
 #   scroll_*             dumpsys gfxinfo after COUNT-image folder fling test
 #   viewer_open_ms       "Displayed" time of the viewer, tapped from the grid
 #   viewer_fully_drawn_ms "Fully drawn" time of the viewer (first photo decoded)
@@ -71,7 +75,9 @@ LABEL=""
 RUNS=5
 FLINGS=30
 THUMB_TAP=""
+SWIPE_Y=""
 PROMPT=1
+VERIFY_FOLDER=0
 
 usage() { sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 log()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
@@ -93,7 +99,9 @@ while [[ $# -gt 0 ]]; do
     --runs) RUNS="$2"; shift ;;
     --flings) FLINGS="$2"; shift ;;
     --thumb-tap) THUMB_TAP="$2"; shift ;;
+    --swipe-y) SWIPE_Y="$2"; shift ;;
     --no-prompt) PROMPT=0 ;;
+    --verify-folder) VERIFY_FOLDER=1 ;;
     -h|--help) usage 0 ;;
     -*) echo "Unknown option: $1" >&2; usage 1 ;;
     *) POSITIONAL+=("$1") ;;
@@ -106,10 +114,24 @@ need_device() {
   adb get-state >/dev/null 2>&1 || die "No device connected (see 'adb devices'; set ANDROID_SERIAL if several)."
 }
 
-median() { sort -n | awk '{a[NR]=$1} END {if (NR==0) print "NA"; else if (NR%2) print a[(NR+1)/2]; else print int((a[NR/2]+a[NR/2+1])/2)}'; }
+median() { sort -n | awk '/^[0-9]+$/ {a[++n]=$1} END {if (!n) print "NA"; else if (n%2) print a[(n+1)/2]; else print int((a[n/2]+a[n/2+1])/2)}'; }
 
 # "+1s234ms" / "+567ms" -> milliseconds
-displayed_ms() { sed -E 's/.*\+(([0-9]+)s)?([0-9]+)ms.*/\2 \3/' | awk '{print ($1==""?0:$1)*1000 + $2}'; }
+displayed_ms() {
+  # Keep the empty seconds field for sub-second durations. Ignore trailing
+  # "total +..." and unrelated log messages.
+  awk 'match($0, /\+([0-9]+s)?[0-9]+ms/) {
+    duration = substr($0, RSTART+1, RLENGTH-3)
+    n = split(duration, fields, "s")
+    print (n == 2 ? fields[1] * 1000 : 0) + fields[n]
+  }'
+}
+
+indexed_count() {
+  # adb shell joins the arguments, so quote the entire SQL expression for
+  # the device shell. Only send the count back over adb.
+  dsh "content query --uri content://media/external/images/media --projection _id --where \"_data LIKE '$DEVICE_PATH/%'\" | grep -c '^Row:'" || true
+}
 
 # --------------------------------------------------------------- seed ----
 
@@ -208,8 +230,7 @@ EOF
   log "Waiting for MediaStore to index the album"
   local indexed=0 tries=0
   while (( tries < 30 )); do
-    indexed=$(dsh content query --uri content://media/external/images/media --projection _id \
-      --where "_data LIKE '$DEVICE_PATH/%'" | grep -c '^Row:' || true)
+    indexed=$(indexed_count)
     (( indexed >= COUNT )) && break
     sleep 10; tries=$((tries + 1))
     echo "  indexed $indexed / $COUNT"
@@ -258,10 +279,23 @@ open_folder() {
   else
     read -r -p "    Open the '$ALBUM' album on the phone, wait for thumbnails, then press Enter " </dev/tty
   fi
-  sleep 3
+  if (( VERIFY_FOLDER )); then sleep 0.3; else sleep 3; fi
   line=$(adb logcat -d -s ActivityTaskManager:I ActivityManager:I | tr -d '\r' \
     | grep "Displayed $PKG/.FolderViewActivity" | tail -1 || true)
   if [[ -n "$line" ]]; then displayed_ms <<< "$line"; else echo NA; fi
+}
+
+read_folder_perf() {
+  local images=$1 deadline perf
+  deadline=$((SECONDS + 120))
+  while :; do
+    perf=$(adb logcat -d -s FolderPerf:I | tr -d '\r' | grep -F 'items=' | tail -1 || true)
+    [[ -n "$perf" ]] && break
+    (( SECONDS < deadline )) || die "No FolderPerf log from the Debug build."
+    sleep 1
+  done
+  [[ "$perf" == *"items=$images "* ]] || die "Incomplete folder ($images expected): $perf"
+  echo "$perf"
 }
 
 cmd_run() {
@@ -277,7 +311,13 @@ cmd_run() {
   has_root && root=1
   (( root == 1 || PROMPT == 1 )) || die "No root shell: drop --no-prompt and open the album by hand."
   local version
-  version=$(dsh dumpsys package "$PKG" | awk -F= '/versionName/ {print $2; exit}')
+  version=$(dsh dumpsys package "$PKG" | awk -F= '/versionName/ && !found++ {print $2}')
+  local images
+  images=$(dsh "ls -1 '$DEVICE_DIR' | grep -c '\.jpg$'" || true)
+  [[ "$images" =~ ^[1-9][0-9]*$ ]] || die "Empty benchmark album. Run push first."
+  if (( VERIFY_FOLDER )); then
+    [[ "$(indexed_count)" == "$images" ]] || die "MediaStore does not match the album ($images images)."
+  fi
   local out
   out="$RESULTS_DIR/$LABEL-$(date +%Y%m%d-%H%M%S).tsv"
   log "Measuring $PKG $version on $(dsh getprop ro.product.model) (API $sdk, ${w}x${h}, root=$root)"
@@ -287,30 +327,52 @@ cmd_run() {
     printf 'app_version\t%s\n' "$version"
     printf 'device\t%s\n' "$(dsh getprop ro.product.model)"
     printf 'api\t%s\n' "$sdk"
-    printf 'album_images\t%s\n' "$(dsh ls "$DEVICE_DIR" | grep -c '\.jpg$' || true)"
+    printf 'album_images\t%s\n' "$images"
   } > "$out"
 
-  # 1. Cold start
+  # 1-2. A fresh process for every cold start and verified folder sample.
+  # Without verification, keep the interactive folder prompt to a single visit.
   log "Cold start x$RUNS"
-  local i t samples=()
+  local i t opened perf samples=() openings=() first=() scans=() ready=()
   for ((i = 0; i < RUNS; i++)); do
     dsh am force-stop "$PKG"; sleep 1
     t=$(dsh am start -W -n "$PKG/.MainActivity" | awk -F': ' '/TotalTime/ {print $2}')
     [[ -n "$t" ]] && samples+=("$t")
     sleep 2
+    if (( VERIFY_FOLDER )); then
+      opened=$(open_folder "$root")
+      perf=$(read_folder_perf "$images")
+      [[ "$perf" =~ firstMs=([0-9]+)\ scanMs=([0-9]+)\ readyMs=([0-9]+) ]] || die "Invalid FolderPerf line: $perf"
+      first+=("${BASH_REMATCH[1]}")
+      scans+=("${BASH_REMATCH[2]}")
+      ready+=("${BASH_REMATCH[3]}")
+      openings+=("$opened")
+      log "start=$t displayed=$opened $perf"
+    fi
   done
   printf 'cold_start_ms\t%s\n' "$(printf '%s\n' "${samples[@]}" | median)" >> "$out"
-
-  # 2. Folder open (first one after a fresh start: index already warm, folder not)
-  log "Opening the $ALBUM folder"
-  dsh am force-stop "$PKG"; sleep 1
-  dsh am start -W -n "$PKG/.MainActivity" >/dev/null; sleep 3
-  printf 'folder_open_ms\t%s\n' "$(open_folder "$root")" >> "$out"
+  if (( VERIFY_FOLDER )); then
+    printf 'folder_first_ms\t%s\n' "$(printf '%s\n' "${first[@]}" | median)" >> "$out"
+    printf 'folder_scan_ms\t%s\n' "$(printf '%s\n' "${scans[@]}" | median)" >> "$out"
+    printf 'folder_ready_ms\t%s\n' "$(printf '%s\n' "${ready[@]}" | median)" >> "$out"
+  else
+    log "Opening the $ALBUM folder"
+    dsh am force-stop "$PKG"; sleep 1
+    dsh am start -W -n "$PKG/.MainActivity" >/dev/null; sleep 3
+    opened=$(open_folder "$root")
+    openings+=("$opened")
+  fi
+  printf 'folder_open_ms\t%s\n' "$(printf '%s\n' "${openings[@]}" | median)" >> "$out"
   sleep 2
 
   # 3. Scroll test: fast flings down, then back up
   log "Scroll test: $FLINGS flings down and $FLINGS up"
   local x=$((w / 2)) y1=$((h * 3 / 4)) y2=$((h / 4))
+  if [[ -n "$SWIPE_Y" ]]; then
+    [[ "$SWIPE_Y" =~ ^[0-9]+,[0-9]+$ ]] || die "--swipe-y requires two coordinates"
+    y1=${SWIPE_Y%,*}; y2=${SWIPE_Y#*,}
+    (( y2 < y1 && y1 < h )) || die "Set --swipe-y to the lower and upper grid positions"
+  fi
   dsh dumpsys gfxinfo "$PKG" reset >/dev/null
   for ((i = 0; i < FLINGS; i++)); do dsh input swipe "$x" "$y1" "$x" "$y2" 60; sleep 0.3; done
   for ((i = 0; i < FLINGS; i++)); do dsh input swipe "$x" "$y2" "$x" "$y1" 60; sleep 0.3; done
@@ -327,7 +389,7 @@ cmd_run() {
 
   # 4. Memory after scrolling
   local pss
-  pss=$(dsh dumpsys meminfo "$PKG" | awk '/TOTAL PSS:/ {print $3; exit} /^ *TOTAL / {print $2; exit}')
+  pss=$(dsh dumpsys meminfo "$PKG" | awk '/TOTAL PSS:/ {pss=$3} /^ *TOTAL / {total=$2} END {print pss ? pss : total}')
   printf 'pss_kb\t%s\n' "${pss:-NA}" >> "$out"
 
   # 5. Viewer open from the grid
@@ -358,6 +420,11 @@ cmd_run() {
   else
     printf 'viewer_fully_drawn_ms\tNA\n' >> "$out"
   fi
+  printf 'viewer_open_samples\t%s\n' "${#samples[@]}" >> "$out"
+  printf 'viewer_fully_drawn_samples\t%s\n' "${#fully_drawn_samples[@]}" >> "$out"
+  if (( ${#fully_drawn_samples[@]} < RUNS )); then
+    warn "Only ${#fully_drawn_samples[@]} of $RUNS taps reported Fully drawn within 3 seconds."
+  fi
 
   log "Results: $out"
   column -t -s $'\t' "$out" 2>/dev/null || cat "$out"
@@ -386,8 +453,7 @@ cmd_clean() {
   need_device
   log "Deleting $DEVICE_DIR and $DEVICE_TMP"
   dsh rm -rf "$DEVICE_DIR" "$DEVICE_TMP"
-  dsh content delete --uri content://media/external/images/media \
-    --where "_data LIKE '$DEVICE_PATH/%'" >/dev/null 2>&1 || true
+  dsh "content delete --uri content://media/external/images/media --where \"_data LIKE '$DEVICE_PATH/%'\"" >/dev/null 2>&1 || true
 }
 
 case "$CMD" in

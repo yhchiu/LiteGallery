@@ -296,16 +296,25 @@ scripts/perf-bench.sh clean                 # delete the benchmark album from th
 | --- | --- |
 | `cold_start_ms` | Median `am start -W` TotalTime of the home screen after a force-stop |
 | `folder_open_ms` | "Displayed" time of the benchmark folder |
+| `folder_first_ms`, `folder_scan_ms`, `folder_ready_ms` | With `--verify-folder`, median times to the first batch, final batch and sorted/grouped list submission |
 | `scroll_frames`, `scroll_janky_pct`, `scroll_p50_ms` … `scroll_p99_ms` | `dumpsys gfxinfo` after fast flings down and back up the folder |
 | `pss_kb` | Total PSS after the scroll test |
 | `viewer_open_ms` | Median "Displayed" time of the viewer, opened from the grid |
 | `viewer_fully_drawn_ms` | Median "Fully drawn" time of the viewer after the first photo or video thumbnail renders |
+| `viewer_open_samples`, `viewer_fully_drawn_samples` | Number of viewer events captured within the three-second window for each tap |
 
 Notes:
 - The folder screen is not exported. With a root shell (an emulator "Google APIs"
   image or a userdebug build) the script opens it directly; on a normal phone it
   asks you to open the `LiteGalleryBench` album and press Enter.
 - If the viewer does not open, pass a point on a thumbnail with `--thumb-tap X,Y`.
+- Use `--swipe-y 1040,922` for short flings inside the grid on a 720 × 1280
+  device at 320 dpi. Longer return flings can trigger pull-to-refresh when the
+  grid reaches the first row. Adjust both coordinates for your display.
+- On Debug builds with the `FolderPerf` log, `--verify-folder` checks the MediaStore
+  count and waits for all expected items before scrolling. It reopens the folder
+  on each cold start. See [large-album measurements](docs/large-album-performance.md)
+  for the test setup, results and a separate jump-to-row check.
 - The seed images are smaller than camera photos. That is fine for comparing two
   builds; use `--size 4000x3000` for a heavier decode test if storage allows.
 - Results go to `perf-results/`, which git ignores. See `scripts/perf-bench.sh --help`
