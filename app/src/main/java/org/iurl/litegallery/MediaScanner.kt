@@ -374,7 +374,16 @@ class MediaScanner(private val context: Context) {
         }
     }
 
-    fun scanMediaInFolderStreamed(folderPath: String): Flow<LoadEvent> = flow {
+    fun scanMediaInFolderStreamed(folderPath: String, useIndex: Boolean = true): Flow<LoadEvent> = flow {
+        if (useIndex) {
+            val complete = try {
+                mediaIndexRepository.streamIndexedFolder(folderPath) { emit(it) }
+            } catch (e: android.database.sqlite.SQLiteException) {
+                android.util.Log.w("MediaScanner", "Index unavailable, using MediaStore", e)
+                false
+            }
+            if (complete) return@flow
+        }
         val externalUri = MediaStore.Files.getContentUri("external")
         val projection = arrayOf(
             MediaStore.Files.FileColumns._ID,
@@ -403,14 +412,19 @@ class MediaScanner(private val context: Context) {
             projection,
             selection,
             selectionArgs,
-            "${MediaStore.Files.FileColumns.DATE_MODIFIED} DESC"
+            "${MediaStore.Files.FileColumns.DATE_MODIFIED} DESC, ${MediaStore.Files.FileColumns._ID} ASC"
         )
 
         streamFilesCursorOrFallback(
             cursor = cursor,
             exactFolderPath = folderPath,
             fallbackSkeletons = { scanSkeletonsInFolder(folderPath) }
-        ).collect { emit(it) }
+        ).collect { event ->
+            if (BuildConfig.DEBUG && event is LoadEvent.Progress && event.isFinal) {
+                android.util.Log.i("IndexPerf", "source=folderStore rows=${event.totalLoaded}")
+            }
+            emit(event)
+        }
     }
 
     suspend fun getCachedMediaInFolder(folderPath: String): List<MediaItem> {

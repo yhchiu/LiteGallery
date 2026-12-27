@@ -280,14 +280,14 @@ object FolderMediaRepository {
         skeletonSnapshots.clear()
     }
 
-    fun loadFolderStreamed(context: Context, folderPath: String): Flow<LoadEvent> = flow {
+    fun loadFolderStreamed(context: Context, folderPath: String, useIndex: Boolean = true): Flow<LoadEvent> = flow {
         try {
             val source = MediaSourceRegistry.forPath(folderPath)
             if (source != null) {
                 source.scanFolderStreamed(context, folderPath).collect { emit(it) }
             } else {
                 val mediaScanner = MediaScanner(context)
-                mediaScanner.scanMediaInFolderStreamed(folderPath).collect { emit(it) }
+                mediaScanner.scanMediaInFolderStreamed(folderPath, useIndex).collect { emit(it) }
             }
         } catch (e: CancellationException) {
             throw e

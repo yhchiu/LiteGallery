@@ -1306,7 +1306,7 @@ class FolderViewActivity : AppCompatActivity() {
                     mediaScanner.synchronizeMediaIndexIfNeeded()
                 }
                 
-                FolderMediaRepository.loadFolderStreamed(this@FolderViewActivity, folderPath)
+                FolderMediaRepository.loadFolderStreamed(this@FolderViewActivity, folderPath, useIndex = !fromSwipeRefresh)
                     .collect { event ->
                         when (event) {
                             is LoadEvent.FirstScreen -> {
