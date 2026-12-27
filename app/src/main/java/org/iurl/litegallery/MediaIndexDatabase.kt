@@ -6,19 +6,24 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import kotlinx.coroutines.flow.MutableStateFlow
 
 @Database(
     entities = [
         MediaIndexEntity::class,
         FolderIndexEntity::class,
-        MediaSyncStateEntity::class
+        MediaSyncStateEntity::class,
+        PendingMedia::class,
+        MediaIndexBuild::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class MediaIndexDatabase : RoomDatabase() {
 
     abstract fun mediaIndexDao(): MediaIndexDao
+
+    internal val previews = MutableStateFlow<List<MediaFolder>>(emptyList())
 
     companion object {
         private const val DATABASE_NAME = "media_index.db"
@@ -33,9 +38,34 @@ abstract class MediaIndexDatabase : RoomDatabase() {
                     MediaIndexDatabase::class.java,
                     DATABASE_NAME
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
+            }
+        }
+
+        internal val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE pending_media (
+                        mediaType TEXT NOT NULL, mediaStoreId INTEGER NOT NULL,
+                        path TEXT NOT NULL, folderPath TEXT NOT NULL, name TEXT NOT NULL,
+                        dateModifiedMs INTEGER NOT NULL, sizeBytes INTEGER NOT NULL,
+                        mimeType TEXT NOT NULL, durationMs INTEGER NOT NULL,
+                        width INTEGER NOT NULL, height INTEGER NOT NULL,
+                        generationAdded INTEGER NOT NULL, generationModified INTEGER NOT NULL,
+                        lastSeenScanId INTEGER NOT NULL, updatedAtMs INTEGER NOT NULL,
+                        PRIMARY KEY(mediaType, mediaStoreId)
+                    )
+                """.trimIndent())
+                db.execSQL("""
+                    CREATE TABLE media_index_build (
+                        id INTEGER NOT NULL PRIMARY KEY, version TEXT NOT NULL,
+                        generation INTEGER NOT NULL, scanId INTEGER NOT NULL,
+                        imageAfter INTEGER NOT NULL, videoAfter INTEGER NOT NULL,
+                        itemCount INTEGER NOT NULL
+                    )
+                """.trimIndent())
             }
         }
 

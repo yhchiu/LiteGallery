@@ -1,5 +1,6 @@
 package org.iurl.litegallery
 
+import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.Index
 import java.io.File
@@ -64,6 +65,24 @@ data class MediaSyncStateEntity(
     val version: String?,
     val generation: Long,
     val syncedAtMs: Long
+)
+
+// Staging is deliberately invisible to searches and folder aggregates. Only its primary key is needed.
+@SuppressWarnings(androidx.room.RoomWarnings.INDEX_FROM_EMBEDDED_ENTITY_IS_DROPPED)
+@Entity(tableName = "pending_media", primaryKeys = ["mediaType", "mediaStoreId"])
+data class PendingMedia(
+    @Embedded val item: MediaIndexEntity
+)
+
+@Entity(tableName = "media_index_build", primaryKeys = ["id"])
+data class MediaIndexBuild(
+    val id: Int = 1,
+    val version: String,
+    val generation: Long,
+    val scanId: Long,
+    val imageAfter: Long = 0,
+    val videoAfter: Long = 0,
+    val itemCount: Int = 0
 )
 
 data class FolderAggregateRow(

@@ -162,8 +162,126 @@ class MediaIndexRepositoryMaintenanceTest {
     }
 
     @Test
-    fun migration2To3CreatesCompositeFolderDateIndexAndValidatesUnderRoom() {
-        val dbName = "migration_test_2_3.db"
+    fun previewPublishesCoversBeforeTotalsAndThrottlesNewFolders() {
+        val preview = IndexPreview()
+        val a = mediaEntity(1, "/a/a.jpg", "/a", "a.jpg", 10, 1, 1)
+        val b = a.copy(mediaType = MEDIA_INDEX_TYPE_VIDEO, folderPath = "/b", path = "/b/v.mp4")
+        assertNull(preview.add(emptyList(), 0))
+        val first = requireNotNull(preview.add(listOf(a, a), 5)).single()
+        assertEquals(a.path, first.thumbnail)
+        assertTrue(first.indexing)
+        assertNull(preview.add(listOf(b), 50))
+        val folders = requireNotNull(preview.add(listOf(a), 510))
+        assertEquals(listOf(a.path, b.path), folders.map { it.thumbnail })
+        assertNull(preview.add(listOf(a), 1500))
+        assertEquals(b.path, IndexPreview().add(listOf(b), 0)?.single()?.thumbnail)
+    }
+
+    @Test
+    fun stagingResumesWithoutPublishingPartialDataAndRollsBackInvalidBuild() = runBlocking {
+        seedTwoFolders(1)
+        val old = dao.getFolders()
+        val initial = repository.startBuild("primary", 20, reusable = true)
+        val row = mediaEntity(10, "/c/a.jpg", "/c", "a.jpg", 1, 200, initial.scanId)
+        val saved = repository.stageBatch(initial, listOf(row))
+        assertEquals(old, dao.getFolders())
+        assertNull(dao.findById(10))
+        assertNull(dao.getSyncState("external"))
+        val reopened = MediaIndexRepository(context, database)
+        val resumed = reopened.startBuild("primary", 20, reusable = true)
+        assertEquals(saved, resumed)
+        assertEquals(10L, resumed.imageAfter)
+        val video = row.copy(mediaType = MEDIA_INDEX_TYPE_VIDEO, mediaStoreId = 12,
+            path = "/c/clip.mp4", name = "clip.mp4", mimeType = "video/mp4")
+        val complete = reopened.stageBatch(resumed, listOf(video))
+        assertEquals(12L, complete.videoAfter)
+        val state = MediaSyncStateEntity("external", "primary", 20L, 2L)
+        assertTrue(runCatching { reopened.publishBuild(complete, state) { false } }.isFailure)
+        assertEquals(old, dao.getFolders())
+        assertNull(dao.getSyncState("external"))
+        assertEquals(complete, dao.getBuild())
+        reopened.publishBuild(complete, state) { true }
+        assertEquals(2, dao.getMediaCount())
+        assertEquals(1, dao.getFolders().single().videoCount)
+        assertEquals(state, dao.getSyncState("external"))
+        assertNull(dao.getBuild())
+        assertTrue(dao.pendingPreview().isEmpty())
+    }
+
+    @Test
+    fun generationAdvanceDuringBuildReconcilesDeletionsMovesAndNewFilesBeforePublication() = runBlocking {
+        val build = repository.startBuild("primary", 5, reusable = true)
+        val first = mediaEntity(1, "/a/1.jpg", "/a", "1.jpg", 10, 10, build.scanId)
+        val second = first.copy(mediaStoreId = 2, path = "/a/2.jpg", name = "2.jpg")
+        val staged = repository.stageBatch(build, listOf(first, second))
+        val moved = first.copy(folderPath = "/b", path = "/b/1.jpg")
+        val added = second.copy(mediaStoreId = 3, folderPath = "/b", path = "/b/3.jpg", name = "3.jpg")
+        val changes = MediaIndexRepository.Changes(listOf(moved, added), emptyList(), listOf(1L, 3L), emptyList())
+        val state = MediaSyncStateEntity("external", "primary", 8L, 2L)
+        repository.publishBuild(staged, state, changes) { true }
+        assertEquals(state, dao.getSyncState("external"))
+        assertEquals("/b", dao.getFolders().single().path)
+        assertEquals(listOf(moved, added), dao.getMediaInFolder("/b"))
+        assertNull(dao.findById(2))
+    }
+
+    @Test
+    fun generationAdvanceCannotPublishWhenTheCursorSkippedAnUnchangedRow() = runBlocking {
+        seedTwoFolders(1)
+        val previous = dao.getFolders()
+        val build = repository.startBuild("primary", 5, reusable = true)
+        val row = mediaEntity(10, "/c/a.jpg", "/c", "a.jpg", 10, 10, build.scanId)
+        val staged = repository.stageBatch(build, listOf(row))
+        val changes = MediaIndexRepository.Changes(emptyList(), emptyList(), listOf(10L, 11L), emptyList())
+        val state = MediaSyncStateEntity("external", "primary", 8L, 2L)
+        assertTrue(runCatching { repository.publishBuild(staged, state, changes) { true } }.isFailure)
+        assertNull(dao.getSyncState("external"))
+        assertEquals(previous, dao.getFolders())
+        assertNull(dao.findById(10))
+        assertEquals(0, repository.startBuild("primary", 8, reusable = true).itemCount)
+    }
+
+    @Test
+    fun sourceChangesAndLimitedAccessDiscardInterruptedRows() = runBlocking {
+        val row = mediaEntity(5, "/a/a.jpg", "/a", "a.jpg", 1, 200, 1)
+        var build = repository.startBuild("one", 1, reusable = true)
+        for ((version, generation, reusable) in listOf(
+            Triple("one", 2L, true), Triple("two", 2L, true), Triple("two", 2L, false)
+        )) {
+            repository.stageBatch(build, listOf(row))
+            build = repository.startBuild(version, generation, reusable)
+            assertEquals(0, build.itemCount)
+            assertEquals(0L, build.imageAfter)
+            assertTrue(dao.pendingPreview().isEmpty())
+        }
+    }
+
+    @Test
+    fun indexedPagesPreserveTiesAndExactFolderAndOnlyFinishIfStillValid() = runBlocking {
+        val rows = (1L..5502L).map { id ->
+            val name = if (id % 2 == 0L) "a$id.jpg" else "A$id.jpg"
+            mediaEntity(id, "/a/$name", "/a", name, 100 - id / 800, id, 1)
+        }
+        dao.upsertMedia(rows.reversed())
+        dao.upsertMedia(listOf(mediaEntity(9000, "/a/sub/1.jpg", "/a/sub", "1.jpg", 120, 1, 1)))
+        repository.refreshFoldersLocked(listOf("/a"), 1)
+        val folder = requireNotNull(dao.getFolder("/a"))
+        val events = mutableListOf<LoadEvent>()
+        assertTrue(repository.streamPages(folder, { events.add(it) }) { true })
+        val first = (events.first() as LoadEvent.FirstScreen).items
+        val progress = events.filterIsInstance<LoadEvent.Progress>()
+        assertEquals(500, first.size)
+        assertEquals(listOf(5000, 2, 0), progress.map { it.deltaItems.size })
+        assertEquals(rows.map { it.toMediaItemSkeleton() }, first + progress.flatMap { it.deltaItems })
+        assertTrue(progress.last().isFinal)
+        events.clear()
+        assertTrue(!repository.streamPages(folder, { events.add(it) }) { false })
+        assertTrue(events.none { it is LoadEvent.Progress && it.isFinal })
+    }
+
+    @Test
+    fun migration2Through4PreservesTheFolderIndexAndValidatesUnderRoom() {
+        val dbName = "migration_test_2_4.db"
         context.deleteDatabase(dbName)
 
         // Create a version-2 database with the exact v2 schema (without folderPath+dateModifiedMs index).
@@ -237,15 +355,24 @@ class MediaIndexRepositoryMaintenanceTest {
                 })
                 .build()
         )
+        helper.writableDatabase.execSQL(
+            "INSERT INTO media_sync_state VALUES ('external', 'old-version', 41, 1000)"
+        )
         helper.writableDatabase.close()
         helper.close()
 
         val migrated = Room.databaseBuilder(context, MediaIndexDatabase::class.java, dbName)
-            .addMigrations(MediaIndexDatabase.MIGRATION_1_2, MediaIndexDatabase.MIGRATION_2_3)
+            .addMigrations(MediaIndexDatabase.MIGRATION_1_2, MediaIndexDatabase.MIGRATION_2_3,
+                MediaIndexDatabase.MIGRATION_3_4)
             .allowMainThreadQueries()
             .build()
         try {
             val rawDb = migrated.openHelper.writableDatabase
+            runBlocking {
+                assertEquals(41L, migrated.mediaIndexDao().getSyncState("external")?.generation)
+                assertNull(migrated.mediaIndexDao().getBuild())
+                assertEquals(0, migrated.mediaIndexDao().pendingCount())
+            }
             val indexNames = mutableSetOf<String>()
             rawDb.query("PRAGMA index_list(`media_items`)").use { cursor ->
                 val nameCol = cursor.getColumnIndex("name")

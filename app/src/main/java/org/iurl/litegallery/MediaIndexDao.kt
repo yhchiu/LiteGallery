@@ -31,6 +31,56 @@ interface MediaIndexDao {
     )
     suspend fun getMediaInFolder(folderPath: String): List<MediaIndexEntity>
 
+    @Query("SELECT * FROM folder_index WHERE path = :folderPath")
+    suspend fun getFolder(folderPath: String): FolderIndexEntity?
+
+    // Seek from the last row to keep work bounded on later pages.
+    // MediaStore's file IDs are unique within the single volume used by this path.
+    @Query("""
+        SELECT mediaStoreId AS id, path, name, dateModifiedMs AS dateModified,
+               sizeBytes AS size, mediaType = 'video' AS isVideo
+        FROM media_items
+        WHERE folderPath = :folderPath AND dateModifiedMs <= :date
+          AND (dateModifiedMs < :date OR mediaStoreId > :afterId)
+        ORDER BY dateModifiedMs DESC, mediaStoreId ASC
+        LIMIT :limit
+    """)
+    suspend fun skeletonPage(folderPath: String, date: Long, afterId: Long, limit: Int): List<MediaItemSkeleton>
+
+    @Query("SELECT * FROM media_index_build WHERE id = 1")
+    suspend fun getBuild(): MediaIndexBuild?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun saveBuild(build: MediaIndexBuild)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun stageMedia(rows: List<PendingMedia>)
+
+    @Query("DELETE FROM media_index_build")
+    suspend fun clearBuild()
+
+    @Query("DELETE FROM pending_media")
+    suspend fun clearPending()
+
+    @Query("SELECT COUNT(*) FROM pending_media")
+    suspend fun pendingCount(): Int
+
+    @Query("SELECT * FROM pending_media LIMIT 128")
+    suspend fun pendingPreview(): List<PendingMedia>
+
+    @Query("""
+        INSERT OR REPLACE INTO media_items (
+            mediaType, mediaStoreId, path, folderPath, name, dateModifiedMs, sizeBytes,
+            mimeType, durationMs, width, height, generationAdded, generationModified,
+            lastSeenScanId, updatedAtMs
+        )
+        SELECT mediaType, mediaStoreId, path, folderPath, name, dateModifiedMs, sizeBytes,
+               mimeType, durationMs, width, height, generationAdded, generationModified,
+               lastSeenScanId, updatedAtMs
+        FROM pending_media
+    """)
+    suspend fun publishPending()
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertMedia(items: List<MediaIndexEntity>)
 
