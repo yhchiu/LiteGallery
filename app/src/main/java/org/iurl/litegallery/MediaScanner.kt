@@ -222,6 +222,7 @@ class MediaScanner(private val context: Context) {
     
     private val fileSystemScanner = FileSystemScanner(context)
     private val mediaIndexRepository = MediaIndexRepository(context.applicationContext)
+    internal val folderPreviews get() = mediaIndexRepository.previews
     private val primaryExternalRootPath: String? =
         Environment.getExternalStorageDirectory()?.absolutePath
 
@@ -247,7 +248,14 @@ class MediaScanner(private val context: Context) {
     suspend fun scanMediaFolders(
         allowDeepFileSystemFallback: Boolean = false
     ): List<MediaFolder> = withContext(Dispatchers.IO) {
-        val indexedFolders = runCatching { mediaIndexRepository.getFolders() }.getOrNull()
+        val indexedFolders = try {
+            mediaIndexRepository.getFolders()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.w("MediaScanner", "Using live folder scan after index failure", e)
+            null
+        }
         if (indexedFolders != null) {
             if (indexedFolders.isNotEmpty()) return@withContext indexedFolders
             if (!allowDeepFileSystemFallback) return@withContext emptyList()

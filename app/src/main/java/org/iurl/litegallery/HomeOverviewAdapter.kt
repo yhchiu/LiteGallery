@@ -24,11 +24,13 @@ class HomeOverviewAdapter(
 ) : RecyclerView.Adapter<HomeOverviewAdapter.HeaderViewHolder>() {
 
     private var stats: OverviewStats = OverviewStats.EMPTY
+    private var indexing = false
     private var sortLabel: String? = null
     private var sortContentDescription: String? = null
 
-    fun submitStats(newStats: OverviewStats) {
-        if (stats == newStats) return
+    fun submitStats(newStats: OverviewStats, indexing: Boolean = false) {
+        if (stats == newStats && this.indexing == indexing) return
+        this.indexing = indexing
         stats = newStats
         notifyItemChanged(0)
     }
@@ -47,7 +49,7 @@ class HomeOverviewAdapter(
     }
 
     override fun onBindViewHolder(holder: HeaderViewHolder, position: Int) {
-        holder.bind(stats, sortLabel, sortContentDescription, onSortClick)
+        holder.bind(stats, sortLabel, sortContentDescription, onSortClick, indexing)
     }
 
     override fun getItemCount(): Int = 1
@@ -59,6 +61,7 @@ class HomeOverviewAdapter(
         private val heroInnerLayout: ViewGroup = itemView.findViewById(R.id.heroInnerLayout)
         private val divider: View = itemView.findViewById(R.id.overviewDivider)
         private val totalView: TextView = itemView.findViewById(R.id.overviewTotal)
+        private val overviewLabel: TextView = itemView.findViewById(R.id.overviewLabel)
         private val photosView: TextView = itemView.findViewById(R.id.statPhotos)
         private val videosView: TextView = itemView.findViewById(R.id.statVideos)
         private val foldersView: TextView = itemView.findViewById(R.id.statFolders)
@@ -74,13 +77,15 @@ class HomeOverviewAdapter(
             stats: OverviewStats,
             sortLabel: String?,
             sortContentDescription: String?,
-            onSortClick: () -> Unit
+            onSortClick: () -> Unit,
+            indexing: Boolean = false
         ) {
-            totalView.text = numberFormat.format(stats.totalItems)
-            photosView.text = numberFormat.format(stats.totalPhotos)
-            videosView.text = numberFormat.format(stats.totalVideos)
-            foldersView.text = numberFormat.format(stats.totalFolders)
-            sizeView.text = Formatter.formatShortFileSize(itemView.context, stats.totalSizeBytes)
+            overviewLabel.setText(if (indexing) R.string.scanning_for_media else R.string.home_overview_label)
+            totalView.text = if (indexing) "…" else numberFormat.format(stats.totalItems)
+            photosView.text = if (indexing) "…" else numberFormat.format(stats.totalPhotos)
+            videosView.text = if (indexing) "…" else numberFormat.format(stats.totalVideos)
+            foldersView.text = if (indexing) "…" else numberFormat.format(stats.totalFolders)
+            sizeView.text = if (indexing) "…" else Formatter.formatShortFileSize(itemView.context, stats.totalSizeBytes)
             val label = sortLabel ?: itemView.context.getString(R.string.folder_sort_chip_date_desc)
             sortLabelView.text = label
             sortLabelView.contentDescription = sortContentDescription

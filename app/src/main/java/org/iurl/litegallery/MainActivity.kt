@@ -23,6 +23,7 @@ import org.iurl.litegallery.databinding.ActivityMainBinding
 import org.iurl.litegallery.theme.ThemeColorResolver
 import org.iurl.litegallery.theme.ThemeVariant
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -40,6 +41,8 @@ class MainActivity : AppCompatActivity() {
     private var currentHomeSortOrder: String = HomeFolderSorter.DEFAULT_SORT_ORDER
     private var currentHomeFolders: List<MediaFolder> = emptyList()
     private var mediaIndexSyncJob: Job? = null
+    private var folderJob: Job? = null
+    private var accessScope: LocalMediaAccess? = null
     private var homeTransformJob: Job? = null
     private var searchMenuItem: MenuItem? = null
     private var searchView: SearchView? = null
@@ -91,6 +94,7 @@ class MainActivity : AppCompatActivity() {
     }
     
     override fun onCreate(savedInstanceState: Bundle?) {
+        val startedAt = SystemClock.elapsedRealtime()
         // Apply theme pack before setting content view
         ThemeHelper.applyTheme(this)
         ThemeHelper.applyPackTheme(this, ThemeVariant.NoActionBar)
@@ -121,6 +125,7 @@ class MainActivity : AppCompatActivity() {
         mediaScanner = MediaScanner(this)
         loadHomeSortOrderPreference()
         setupRecyclerView()
+        binding.recyclerView.timeFirstThumbnail("coverMs", startedAt)
         setupSwipeRefresh()
         setupSearchFilters()
         
@@ -160,6 +165,10 @@ class MainActivity : AppCompatActivity() {
         }
 
         // Check permissions again when returning from settings
+        val scope = LocalMediaAccess.scope(this)
+        if (accessScope != null && (scope != accessScope || (scope == LocalMediaAccess.LIMITED && !isLoadingFolders))) {
+            clearHomeCache()
+        }
         if (!hasStoragePermissions()) {
             // If permissions were granted on start but now failing, try once more after a delay
             if (permissionsGrantedOnStart) {
@@ -466,7 +475,10 @@ class MainActivity : AppCompatActivity() {
             val videosPermission = ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED
             val canUseAllFilesAccess = canUseAdvancedAllFilesAccess()
             android.util.Log.d("MainActivity", "Android 13+: Images=$imagesPermission, Videos=$videosPermission, AdvancedAllFiles=$canUseAllFilesAccess")
-            (imagesPermission && videosPermission) || canUseAllFilesAccess
+            val selectedOnly = sdkInt >= 34 && ContextCompat.checkSelfPermission(
+                this, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+            ) == PackageManager.PERMISSION_GRANTED
+            (imagesPermission && videosPermission) || canUseAllFilesAccess || selectedOnly
         } else if (sdkInt >= android.os.Build.VERSION_CODES.R) {
             val hasReadStorage = ContextCompat.checkSelfPermission(this, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
             val canUseAllFilesAccess = canUseAdvancedAllFilesAccess()
@@ -506,6 +518,11 @@ class MainActivity : AppCompatActivity() {
     private fun requestRegularPermissions() {
         val sdkInt = android.os.Build.VERSION.SDK_INT
         val permissions = when {
+            sdkInt >= 34 -> arrayOf(
+                Manifest.permission.READ_MEDIA_IMAGES,
+                Manifest.permission.READ_MEDIA_VIDEO,
+                Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+            )
             sdkInt >= android.os.Build.VERSION_CODES.TIRAMISU -> {
                 arrayOf(
                     Manifest.permission.READ_MEDIA_IMAGES,
@@ -546,33 +563,65 @@ class MainActivity : AppCompatActivity() {
         }
 
         isLoadingFolders = true
-        
-        lifecycleScope.launch {
+        accessScope = LocalMediaAccess.scope(this)
+        folderJob = lifecycleScope.launch {
             try {
-                val scannedFolders = mediaScanner.scanMediaFolders()
-
-                // Append optional media-source home entries (e.g. SMB in the plus flavor),
-                // then sort through the same path as user-initiated changes.
                 val sourceEntries = withContext(Dispatchers.IO) {
                     MediaSourceRegistry.all().mapNotNull { it.homeEntry(this@MainActivity) }
                 }
+                val preview = if (currentHomeFolders.isEmpty()) launch {
+                    mediaScanner.folderPreviews.collect { folders ->
+                        if (folders.isNotEmpty() && accessScope == LocalMediaAccess.scope(this@MainActivity)) {
+                            currentHomeFolders = folders + sourceEntries
+                            headerAdapter.submitStats(OverviewStats.EMPTY, indexing = true)
+                            applyHomeDisplayTransform(scrollToTop = false)
+                        }
+                    }
+                } else null
+                val scannedFolders = try {
+                    mediaScanner.scanMediaFolders()
+                } finally {
+                    preview?.cancel()
+                }
+                if (!hasStoragePermissions() || accessScope != LocalMediaAccess.scope(this@MainActivity)) {
+                    clearHomeCache()
+                    showPermissionRequired()
+                    return@launch
+                }
                 currentHomeFolders = scannedFolders + sourceEntries
-                val folders = buildHomeDisplayFolders()
                 val overviewStats = buildOverviewStats(scannedFolders)
                 currentHomeIndexedMediaTotalCount = overviewStats.totalItems
 
                 headerAdapter.submitStats(overviewStats)
-                renderHomeFolders(folders)
-                binding.progressBar.visibility = View.GONE
+                applyHomeDisplayTransform(scrollToTop = false)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 binding.progressBar.visibility = View.GONE
                 showHomeEmptyState(noResultsFromSearch = false)
                 binding.recyclerView.visibility = View.GONE
             } finally {
-                isLoadingFolders = false
-                binding.swipeRefresh.isRefreshing = false
+                if (coroutineContext[Job] == folderJob) {
+                    isLoadingFolders = false
+                    binding.swipeRefresh.isRefreshing = false
+                }
             }
         }
+    }
+
+    private fun clearHomeCache() {
+        homeTransformJob?.cancel()
+        mediaIndexSyncJob?.cancel()
+        folderJob?.cancel()
+        isLoadingFolders = false
+        binding.recyclerView.visibility = View.GONE
+        accessScope = null
+        currentHomeFolders = emptyList()
+        currentHomeIndexedMediaTotalCount = 0
+        folderAdapter.submitList(emptyList())
+        headerAdapter.submitStats(OverviewStats.EMPTY)
+        FolderMediaRepository.clear()
+        MediaMetadataCache.clear()
     }
     
     private fun showPermissionRequired() {

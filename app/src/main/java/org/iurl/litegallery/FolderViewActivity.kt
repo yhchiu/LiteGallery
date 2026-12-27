@@ -77,6 +77,8 @@ class FolderViewActivity : AppCompatActivity() {
     private var hasCompleteFolder = false
     private var lastSwipeRefreshAtMs = 0L
     private var folderLoadJob: Job? = null
+    private var localAccess: LocalMediaAccess? = null
+    private var fastScrollStartedAt = 0L
     private var transformJob: Job? = null
     private var viewerLaunchJob: Job? = null
     private var mediaIndexSyncJob: Job? = null
@@ -134,6 +136,7 @@ class FolderViewActivity : AppCompatActivity() {
     }
     
     override fun onCreate(savedInstanceState: Bundle?) {
+        val startedAt = SystemClock.elapsedRealtime()
         // Apply theme pack before setting content view
         ThemeHelper.applyTheme(this)
         ThemeHelper.applyPackTheme(this, ThemeVariant.NoActionBar)
@@ -168,6 +171,7 @@ class FolderViewActivity : AppCompatActivity() {
 
         setupToolbar()
         setupRecyclerView()
+        binding.recyclerView.timeFirstThumbnail("thumbnailMs", startedAt)
         setupSwipeRefresh()
         setupSearchFilters()
         setupFastScroller()
@@ -201,6 +205,24 @@ class FolderViewActivity : AppCompatActivity() {
         currentPackKey = newPackKey
         if (ThemeHelper.checkAndRecreateForCustomThemeChange(this)) return
         applyFolderHeroGradientAccent()
+        if (!MediaSourceRegistry.isManaged(folderPath)) {
+            val scope = LocalMediaAccess.scope(this)
+            val previous = localAccess
+            localAccess = scope
+            // A selected-only grant can change without advancing MediaStore's generation.
+            if (previous != null && (scope != previous || scope == LocalMediaAccess.LIMITED)) {
+                folderLoadJob?.cancel()
+                isLoadingMediaItems = false
+                hasCompleteFolder = false
+                mediaItems = emptyList()
+                unfilteredMediaItems = emptyList()
+                FolderMediaRepository.invalidate(folderPath)
+                MediaMetadataCache.clear()
+                clearDisplayedItems()
+                loadMediaItems()
+                return
+            }
+        }
         synchronizeMediaIndexInBackground()
     }
 
@@ -827,6 +849,10 @@ class FolderViewActivity : AppCompatActivity() {
 
         binding.fastScrollerView.setScrollMetrics(scrollOffset, scrollRange, scrollExtent)
         binding.fastScrollerView.setEnabledForContent(canScroll)
+        if (BuildConfig.DEBUG && canScroll && fastScrollStartedAt != 0L) {
+            android.util.Log.i("IndexPerf", "fastScrollMs=${SystemClock.elapsedRealtime() - fastScrollStartedAt}")
+            fastScrollStartedAt = 0L
+        }
         updateFastScrollerSectionTitle()
 
         if (canScroll && showForScroll) {
@@ -1269,6 +1295,7 @@ class FolderViewActivity : AppCompatActivity() {
         folderLoadJob = lifecycleScope.launch {
             val loadedSkeletons = ArrayList<MediaItemSkeleton>()
             val started = SystemClock.elapsedRealtime()
+            if (BuildConfig.DEBUG) fastScrollStartedAt = started
             var firstBatchMs = -1L
             try {
                 transformJob?.cancel()

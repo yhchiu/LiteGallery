@@ -31,7 +31,7 @@ class FolderAdapter(private val onFolderClick: (MediaFolder) -> Unit) :
             val context = binding.root.context
 
             binding.folderNameTextView.text = folder.name
-            binding.countChip.text = formatCount(folder.itemCount)
+            binding.countChip.text = if (folder.indexing) "…" else formatCount(folder.itemCount)
             TonalCountChipStyler.apply(binding.countChip)
             binding.folderMetaTextView.text = formatMeta(folder)
             binding.folderMetaTextView.visibility =
@@ -66,7 +66,7 @@ class FolderAdapter(private val onFolderClick: (MediaFolder) -> Unit) :
 
         private fun formatMeta(folder: MediaFolder): String {
             // Remote virtual folders (e.g. SMB) have no meaningful date/size info — leave meta empty.
-            if (MediaSourceRegistry.isManaged(folder.path)) return ""
+            if (folder.indexing || MediaSourceRegistry.isManaged(folder.path)) return ""
 
             val context = binding.root.context
             val datePart = if (folder.latestDateModifiedMs > 0L) {

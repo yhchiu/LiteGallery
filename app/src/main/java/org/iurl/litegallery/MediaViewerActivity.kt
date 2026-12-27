@@ -74,6 +74,7 @@ class MediaViewerActivity : AppCompatActivity() {
     private val resultRenamedIds = mutableListOf<Long>()
     private var sourceFolderPath: String? = null
     private var hasReportedFullyDrawn = false
+    private var localAccess: LocalMediaAccess? = null
     private var qrScanJob: Job? = null
     
     // Video control variables
@@ -177,6 +178,9 @@ class MediaViewerActivity : AppCompatActivity() {
         setupUI()
         ThemeHelper.applyRuntimeCustomColors(this)
         sourceFolderPath = intent.getStringExtra(EXTRA_FOLDER_PATH)
+        if (sourceFolderPath?.let { !MediaSourceRegistry.isManaged(it) } == true) {
+            localAccess = LocalMediaAccess.scope(this)
+        }
         loadMedia()
 
         // Apply initial filename max lines setting
@@ -212,6 +216,12 @@ class MediaViewerActivity : AppCompatActivity() {
     
     override fun onResume() {
         super.onResume()
+        if (localAccess != null && localAccess != LocalMediaAccess.scope(this)) {
+            FolderMediaRepository.invalidate(sourceFolderPath)
+            MediaMetadataCache.clear()
+            finish()
+            return
+        }
         // Apply theme in case it was changed in settings
         ThemeHelper.applyTheme(this)
 
