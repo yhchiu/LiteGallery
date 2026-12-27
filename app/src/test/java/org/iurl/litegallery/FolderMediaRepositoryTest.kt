@@ -2,9 +2,11 @@ package org.iurl.litegallery
 
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlinx.coroutines.Job
 
@@ -13,6 +15,17 @@ class FolderMediaRepositoryTest {
     @After
     fun tearDown() {
         FolderMediaRepository.clear()
+    }
+
+    @Test
+    fun refreshCanReuseOnlyTheDisplayedCompleteGridInItsOriginalOrderAndGrouping() {
+        val grid = listOf(skeleton(), skeleton(2, "b.jpg", "/photos/b.jpg"))
+        val snapshot = FolderMediaRepository.SkeletonSnapshot("/photos", grid, true, "date_desc", FolderGroupBy.DATE)
+        assertTrue(snapshot.matchesGrid(grid, "date_desc", FolderGroupBy.DATE))
+        assertFalse(snapshot.matchesGrid(grid.toList(), "date_desc", FolderGroupBy.DATE))
+        assertFalse(snapshot.matchesGrid(grid, "name_asc", FolderGroupBy.DATE))
+        assertFalse(snapshot.matchesGrid(grid, "date_desc", FolderGroupBy.NONE))
+        assertFalse(snapshot.copy(isComplete = false).matchesGrid(grid, "date_desc", FolderGroupBy.DATE))
     }
 
     @Test

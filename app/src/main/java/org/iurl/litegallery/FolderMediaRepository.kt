@@ -62,7 +62,10 @@ object FolderMediaRepository {
         val sortOrder: String?,
         val groupBy: FolderGroupBy?,
         val cachedAtMs: Long = System.currentTimeMillis()
-    )
+    ) {
+        internal fun matchesGrid(displayed: List<MediaItemSkeleton>, sort: String, group: FolderGroupBy) =
+            isComplete && items === displayed && sortOrder == sort && groupBy == group
+    }
 
     private val snapshots = object : LinkedHashMap<String, Snapshot>(MAX_SNAPSHOTS, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Snapshot>?): Boolean {

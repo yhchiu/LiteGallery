@@ -1289,6 +1289,10 @@ class FolderViewActivity : AppCompatActivity() {
         // A pull-to-refresh can overlap a tap. Keep the grid and its complete
         // viewer snapshot together until the replacement list is ready.
         val keepGrid = fromSwipeRefresh && hasCompleteFolder && mediaItems.isNotEmpty()
+        val previousGrid = if (keepGrid && currentSearchQuery == null &&
+            currentViewMode == MediaAdapter.ViewMode.GRID && !MediaSourceRegistry.isManaged(folderPath) &&
+            LocalMediaAccess.scope(this) != LocalMediaAccess.LIMITED
+        ) FolderMediaRepository.getCompleteSkeleton(folderPath) else null
         hasCompleteFolder = keepGrid
         isLoadingMediaItems = true
         deferFastScrollerUntilFinalLoad = true
@@ -1346,20 +1350,30 @@ class FolderViewActivity : AppCompatActivity() {
                                 if (event.isFinal) {
                                     val scanMs = SystemClock.elapsedRealtime() - started
                                     val generation = ++displayGeneration
-                                    val displayResult = buildDisplayResultForCurrentState(loadedSkeletons)
+                                    // Pull-to-refresh always scans the live source. If every row is
+                                    // unchanged, keep the existing headers, thumbnails and scroll position.
+                                    val previousItems = unfilteredMediaItems
+                                    val unchanged = previousGrid != null &&
+                                        withContext(Dispatchers.Default) { previousItems == loadedSkeletons } &&
+                                        previousItems === unfilteredMediaItems && currentSearchQuery == null &&
+                                        currentViewMode == MediaAdapter.ViewMode.GRID &&
+                                        previousGrid.matchesGrid(mediaItems, currentSortOrder, currentGroupBy)
+                                    val displayResult = if (unchanged) null else buildDisplayResultForCurrentState(loadedSkeletons)
                                     if (generation != displayGeneration) return@collect
 
-                                    unfilteredMediaItems = loadedSkeletons
                                     hasCompleteFolder = true
                                     deferFastScrollerUntilFinalLoad = false
-                                    mediaItems = displayResult.sortedMediaItems
+                                    if (displayResult != null) {
+                                        unfilteredMediaItems = loadedSkeletons
+                                        mediaItems = displayResult.sortedMediaItems
+                                        submitDisplayResult(displayResult, bypassDiff = true)
+                                    }
                                     cacheCurrentFolderMedia(mediaItems, isComplete = currentSearchQuery == null)
-                                    submitDisplayResult(displayResult, bypassDiff = true)
                                     if (BuildConfig.DEBUG) {
                                         android.util.Log.i(
                                             "FolderPerf",
                                             "items=${mediaItems.size} firstMs=$firstBatchMs scanMs=$scanMs " +
-                                                "readyMs=${SystemClock.elapsedRealtime() - started}"
+                                                "readyMs=${SystemClock.elapsedRealtime() - started} unchanged=$unchanged"
                                         )
                                     }
 
