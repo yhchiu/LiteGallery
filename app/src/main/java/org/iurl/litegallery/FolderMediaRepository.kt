@@ -3,6 +3,7 @@ package org.iurl.litegallery
 import android.content.Context
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
@@ -20,6 +21,30 @@ sealed class LoadEvent {
 object FolderMediaRepository {
     private const val MAX_SNAPSHOTS = 2
     private const val SNAPSHOT_TTL_MS = 5 * 60 * 1000L
+
+    internal data class PendingViewer(val folder: String, val target: MediaItemSkeleton, val load: Job)
+    private var pendingViewer: PendingViewer? = null
+
+    /** One-shot handoff. A finished load already has a complete snapshot for the viewer. */
+    @Synchronized
+    internal fun handOffWhileLoading(folder: String, target: MediaItemSkeleton, load: Job) {
+        snapshots.remove(folder)
+        val pending = PendingViewer(folder, target, load)
+        pendingViewer = pending
+        load.invokeOnCompletion {
+            synchronized(this) {
+                if (pendingViewer === pending) pendingViewer = null
+            }
+        }
+    }
+
+    @Synchronized
+    internal fun takePendingViewer(folder: String, path: String?): PendingViewer? {
+        val pending = pendingViewer ?: return null
+        if (pending.folder != folder || pending.target.path != path) return null
+        pendingViewer = null
+        return pending
+    }
 
     data class Snapshot(
         val folderPath: String,
@@ -270,12 +295,14 @@ object FolderMediaRepository {
     @Synchronized
     fun invalidate(folderPath: String?) {
         if (folderPath.isNullOrBlank()) return
+        if (pendingViewer?.folder == folderPath) pendingViewer = null
         snapshots.remove(folderPath)
         skeletonSnapshots.remove(folderPath)
     }
 
     @Synchronized
     fun clear() {
+        pendingViewer = null
         snapshots.clear()
         skeletonSnapshots.clear()
     }

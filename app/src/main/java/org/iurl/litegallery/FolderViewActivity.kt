@@ -384,12 +384,13 @@ class FolderViewActivity : AppCompatActivity() {
             putExtra(MediaViewerActivity.EXTRA_CURRENT_POSITION, position)
         }
 
-        // The viewer pages through the whole folder. It takes the list from FolderMediaRepository
-        // when a complete snapshot is there; otherwise it rescans the folder (all 50k items, and
-        // always newest first). The snapshot expires five minutes after the folder was loaded and
-        // is incomplete while a folder search is active, so hand the viewer the current list now.
+        // During a local first load the tapped item can be drawn before its neighbors are ready.
         if (!hasCompleteFolder || unfilteredMediaItems.isEmpty()) {
-            // Not fully loaded yet: there is no complete list to hand over.
+            if (!skeleton.isRemote) {
+                folderLoadJob?.takeIf { it.isActive }?.let { load ->
+                    FolderMediaRepository.handOffWhileLoading(folderPath, skeleton, load)
+                }
+            }
             mediaViewerLauncher.launch(intent)
             return
         }

@@ -1488,6 +1488,18 @@ class MediaViewerActivity : AppCompatActivity() {
             lifecycleScope.launch {
                 try {
                     val targetPath = mediaPath
+                    val pending = FolderMediaRepository.takePendingViewer(path, targetPath)
+                    if (pending != null) {
+                        currentPosition = 0
+                        previousPosition = 0
+                        mediaItems = ViewerMediaList.fromSkeletons(listOf(pending.target))
+                        mediaViewerAdapter.submitList(mediaItems)
+                        mediaViewerAdapter.setActivePosition(0)
+                        updateFileName(0)
+                        applyRememberedBrightnessIfEnabledForVideo(0)
+                        pending.load.join()
+                        if (hasMediaCollectionChanged || isFinishing) return@launch
+                    }
                     // Off the main thread: keep skeleton snapshots lazy (avoiding 50k MediaItem
                     // allocations) and resolve the target index before returning to the UI thread.
                     val (loadedItems, resolvedIndex) = withContext(Dispatchers.Default) {
@@ -1513,6 +1525,17 @@ class MediaViewerActivity : AppCompatActivity() {
                         items to index
                     }
 
+                    if (pending != null) {
+                        if (hasMediaCollectionChanged || isFinishing || resolvedIndex !in loadedItems.indices ||
+                            loadedItems.pathAt(resolvedIndex) != pending.target.path) return@launch
+                        // Insert around the bound page so the current zoom/player survives the handoff.
+                        mediaItems = loadedItems
+                        currentPosition = resolvedIndex
+                        previousPosition = resolvedIndex
+                        mediaViewerAdapter.expandAroundTarget(loadedItems, resolvedIndex)
+                        binding.viewPager.setCurrentItem(resolvedIndex, false)
+                        return@launch
+                    }
                     mediaItems = loadedItems
                     if (resolvedIndex >= 0) {
                         currentPosition = resolvedIndex
@@ -2224,6 +2247,7 @@ class MediaViewerActivity : AppCompatActivity() {
     private fun markViewerFullyDrawn() {
         if (hasReportedFullyDrawn || isFinishing || isDestroyed) return
         hasReportedFullyDrawn = true
+        if (BuildConfig.DEBUG) android.util.Log.i("IndexPerf", "viewerReadyAt=${android.os.SystemClock.elapsedRealtime()}")
         runCatching { reportFullyDrawn() }
     }
     

@@ -50,6 +50,15 @@ class MediaViewerAdapter(
         commitCallback?.invoke()
     }
 
+    internal fun expandAroundTarget(full: ViewerMediaList, targetIndex: Int) {
+        check(items.size == 1 && items.pathAt(0) == full.pathAt(targetIndex))
+        items = full.shallowCopy()
+        activePosition = targetIndex
+        if (targetIndex > 0) notifyItemRangeInserted(0, targetIndex)
+        val trailing = items.size - targetIndex - 1
+        if (trailing > 0) notifyItemRangeInserted(targetIndex + 1, trailing)
+    }
+
     fun removeItemAt(position: Int) {
         if (position !in 0 until items.size) return
         items.removeAt(position)

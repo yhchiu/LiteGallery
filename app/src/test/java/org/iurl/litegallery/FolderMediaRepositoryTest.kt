@@ -6,12 +6,34 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Test
+import kotlinx.coroutines.Job
 
 class FolderMediaRepositoryTest {
 
     @After
     fun tearDown() {
         FolderMediaRepository.clear()
+    }
+
+    @Test
+    fun viewerGetsTheSelectedItemBeforeLoadCompletesWithoutPublishingPartialResults() {
+        val load = Job()
+        val target = skeleton()
+        FolderMediaRepository.put("/photos", listOf(item()))
+        FolderMediaRepository.handOffWhileLoading("/photos", target, load)
+        assertNull(FolderMediaRepository.get("/photos"))
+        assertNull(FolderMediaRepository.getCompleteSkeleton("/photos"))
+        assertNull(FolderMediaRepository.takePendingViewer("/other", target.path))
+        assertNull(FolderMediaRepository.takePendingViewer("/photos", "/photos/b.jpg"))
+        val pending = requireNotNull(FolderMediaRepository.takePendingViewer("/photos", target.path))
+        assertSame(target, pending.target)
+        assertSame(load, pending.load)
+        assertNull(FolderMediaRepository.takePendingViewer("/photos", target.path))
+        load.complete()
+        val canceled = Job()
+        FolderMediaRepository.handOffWhileLoading("/photos", target, canceled)
+        canceled.cancel()
+        assertNull(FolderMediaRepository.takePendingViewer("/photos", target.path))
     }
 
     @Test

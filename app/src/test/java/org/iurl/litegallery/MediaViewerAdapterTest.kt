@@ -12,6 +12,24 @@ import org.robolectric.annotation.Config
 class MediaViewerAdapterTest {
 
     @Test
+    fun expandingTheFirstPageKeepsTheSelectedPhotoBoundAtItsNewPosition() {
+        val adapter = MediaViewerAdapter(onMediaClick = {})
+        adapter.submitList(listOf(item("b")))
+        adapter.setActivePosition(0)
+        val inserts = mutableListOf<Pair<Int, Int>>()
+        adapter.registerAdapterDataObserver(object : RecyclerView.AdapterDataObserver() {
+            override fun onItemRangeInserted(positionStart: Int, itemCount: Int) {
+                inserts.add(positionStart to itemCount)
+            }
+            override fun onChanged() = error("The current page should stay bound")
+        })
+        adapter.expandAroundTarget(ViewerMediaList.fromItems(listOf(item("a"), item("b"), item("c"))), 1)
+        assertEquals(listOf(0 to 1, 2 to 1), inserts)
+        assertEquals(1, adapter.getActivePositionForTest())
+        assertEquals("b.jpg", adapter.getItem(1).name)
+    }
+
+    @Test
     fun removeItemAtFiresTargetedRemovalAndAdjustsActivePosition() {
         val adapter = MediaViewerAdapter(onMediaClick = {})
         val removedEvents = mutableListOf<Pair<Int, Int>>()
