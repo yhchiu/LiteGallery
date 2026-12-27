@@ -95,3 +95,20 @@ The updated player reached READY sooner and recovered faster after seeking. Firs
 ### Unthrottled check
 
 Both protocols passed the additional run without traffic shaping, including cancelling a drag, replaying the previous clip and zooming. Median release to READY was 671.5 ms over SMB and 645.5 ms over NFS. The slowest individual touch event took 316 ms over SMB and 215 ms over NFS. With 1,000 extra text files alongside the six JPEGs, the NFS client found all six photos and the server recorded multiple READDIRPLUS calls. The unthrottled NFS check preceded the last SMB-only handle fixes. Both constrained checks and the unthrottled SMB check used the final APK.
+
+### Local index regression check, 2026-12-27
+
+Both protocols passed `NetworkPlaybackTest` on [build C](large-album-performance.md#android-results-2026-12-27). The primary Android 14 emulator used four virtual CPUs and 4 GiB RAM, with no concurrent compilation, no other running emulator and no traffic shaping. The VM hosted both shares using the fixtures above. Each protocol ran once, with ten seeks across the two clips. Hardware and load differed from the earlier constrained comparison.
+
+| Metric, ms | SMB | NFS |
+| --- | ---: | ---: |
+| Six-photo scan with first connection | 631 | 1,610 |
+| First JPEG / median next five / back to first | 3,500 / 849 / 219 | 2,103 / 732 / 217 |
+| First frame, tail / front index | 1,669 / 1,025 | 1,326 / 1,098 |
+| READY, tail / front index | 2,400 / 1,029 | 1,571 / 1,248 |
+| Play click to observed advancement, tail / front | 1,701 / 617 | 2,013 / 373 |
+| Median per-drag dispatch P95 / worst touch | 35.5 / 287 | 37.5 / 228 |
+| Median release to first frame | 644.5 | 584 |
+| Median / slowest release to READY | 671 / 804 | 598 / 935 |
+
+Paused seeks stayed paused. The test also verified cancel, rapid seeks, zoom and switching clips. During the 12-second playback samples the media clocks advanced 11,975 ms on SMB and 11,984 ms on NFS, with zero reported drops. The shorter startup samples reported one dropped frame across the SMB clips and two across the NFS clips. Individual touch delays still exceeded 200 ms. A separate lower-memory emulator running alongside compilation also passed both protocols, with longer first-frame delays. These emulator runs cannot establish smooth dragging on a phone over Wi-Fi.
