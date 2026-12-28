@@ -39,6 +39,8 @@ class SearchSoakTest {
     private val closed = mutableListOf<WeakReference<Activity>>()
     private var cycles = 0
     private var partialOpens = 0
+    private var recreated = 0
+    private var photoOwner: WeakReference<Activity>? = null
     private var start = 0L
     private var retention: RetentionProbe? = null
 
@@ -132,6 +134,7 @@ class SearchSoakTest {
             if ((search || mode == "cross") && adapter.itemCount < count) partialOpens++
             if (folder != null) {
                 check(item.path.substringBeforeLast('/') == folder && item.isVideo == (video != null))
+                if (video == null) photoOwner = WeakReference(screen)
             }
             target = item.path
             retention?.watch(search, "Grid", adapter)
@@ -178,7 +181,29 @@ class SearchSoakTest {
             finish(screen)
         }
         await("return to grid") { screen ->
-            if (search) screen is GlobalSearchResultsActivity else screen is FolderViewActivity
+            if (search) return@await screen is GlobalSearchResultsActivity
+            if (screen !is FolderViewActivity) return@await false
+            if (folder != null) {
+                check(screen.intent.getStringExtra(FolderViewActivity.EXTRA_FOLDER_PATH) == folder)
+                val rebuilt = checkNotNull(photoOwner).get() !== screen
+                if (rebuilt) {
+                    // Android can destroy the stopped grid while Viewer is still loading.
+                    // Viewer recovery is private to the pager. The new grid must finish its own load.
+                    val grid = screen.findViewById<RecyclerView>(R.id.recyclerView)
+                    val rows = when (val adapter = grid.adapter) {
+                        is MediaAdapter -> adapter.itemCount
+                        is GroupedMediaAdapter ->
+                            (adapter.currentList.lastOrNull() as? FolderDisplayItem.Media)?.mediaIndex?.plus(1)
+                        else -> null
+                    }
+                    if (!grid.isShown || rows != count) return@await false
+                }
+                val snapshot = FolderMediaRepository.getCompleteSkeleton(folder) ?: return@await false
+                if (rebuilt) recreated++
+                check(snapshot.items.size == count && snapshot.items[1].path == target)
+                photoOwner = null
+            }
+            true
         }
         if (search) {
             await("change query") { screen ->
@@ -264,7 +289,8 @@ class SearchSoakTest {
         Log.i("SoakPerf", "stage=$stage elapsedMs=${now() - start} cycles=$cycles early=$partialOpens " +
             "pid=${android.os.Process.myPid()} pssKiB=$pss heapKiB=${(runtime.totalMemory() - runtime.freeMemory()) / 1024} " +
             "nativeKiB=${Debug.getNativeHeapAllocatedSize() / 1024} maxHeapKiB=${runtime.maxMemory() / 1024} " +
-            "gc=$gc liveClosed=${closed.size}" + (video?.sample() ?: ""))
+            "gc=$gc liveClosed=${closed.size}" + (video?.sample() ?: "") +
+            (if (mode == "cross") " recreated=$recreated" else ""))
     }
 
     /** Dedicated disposable emulator only. ActivityScenario disallows forced activity destruction. */
@@ -300,9 +326,9 @@ class SearchSoakTest {
             instrumentation.startActivitySync(Intent(context, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             home(search)
-            openPhoto(search)
+            openPhoto(search, if (search) null else "/storage/emulated/0/Pictures/$defaultAlbum")
             check(cancelled.isCompleted)
-            if (search) check(partialOpens == 1)
+            if (search) check(partialOpens == 1) else check(recreated == 1)
         } finally {
             gate.complete(Unit)
             MediaIndexRepository.afterFirstSearchPageForTest = null

@@ -55,6 +55,7 @@ awk -v seconds="$duration" -v mode="$mode" '
     BEGIN {
         header="stage,elapsedMs,cycles,early,pid,pssKiB,heapKiB,nativeKiB,maxHeapKiB,gc,liveClosed"
         if (mode == "video") header=header ",plays,livePlayers"
+        if (mode == "cross") header=header ",recreated"
         n=split(header, keys, ",")
         print header
     }
