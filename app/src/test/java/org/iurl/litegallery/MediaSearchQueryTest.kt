@@ -87,6 +87,21 @@ class MediaSearchQueryTest {
         assertNull(MediaSearchSql.likePatternForNormalizedName(""))
     }
 
+    @Test
+    fun detailsWorkWithoutNameAndConflictingTypesClearOnlyDuration() {
+        val details = SearchDetails(extension = "jpg", length = VideoLength.SHORT)
+        val state = SearchFilterState().withDetails(details)
+        assertEquals(MediaTypeFilter.VIDEOS, state.typeFilter)
+        val images = state.withType(MediaTypeFilter.IMAGES)
+        assertEquals(VideoLength.ANY, images.details.length)
+        val query = MediaSearchQuery(details = images.details)
+        assertFalse(query.isEmpty)
+        assertTrue(query.matches(item("台北.a.JPG")))
+        assertFalse(query.matches(item("jpg")))
+        assertFalse(query.matches(item("image.jpg.bak")))
+        assertFalse(MediaSearchQuery(details = SearchDetails(folderPath = "/one")).isEmpty)
+    }
+
     private fun namedQuery(pattern: String): MediaSearchQuery {
         val normalized = NameMatcher.normalizePattern(pattern)
         return MediaSearchQuery(

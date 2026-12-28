@@ -106,6 +106,23 @@ class FolderDisplayBuilderTest {
     }
 
     @Test
+    fun metadataIdsIntersectWithExtensionBeforeGroupingAndStatistics() {
+        val items = listOf(
+            item("a.JPG", size = 8).copy(id = 3),
+            item("b.jpg", size = 5).copy(id = 2),
+            item("c.png", size = 7).copy(id = 1)
+        )
+        val query = MediaSearchQuery(details = SearchDetails(
+            extension = "jpg", orientation = MediaOrientation.LANDSCAPE
+        ))
+        val result = FolderDisplayBuilder.build(items, "size_desc", FolderGroupBy.TYPE,
+            labels, searchQuery = query, matchingIds = longArrayOf(1, 2))
+        assertEquals(listOf(items[1]), result.sortedMediaItems)
+        assertEquals(FolderDisplayStats(1, 5L, 0), result.stats)
+        assertEquals(listOf("Image"), result.headers().map { it.title })
+    }
+
+    @Test
     fun searchQueryWithNoMatchesReturnsEmptyResult() {
         val result = FolderDisplayBuilder.build(
             items = listOf(item("photo.jpg"), item("clip.mp4", mimeType = "video/mp4")),

@@ -30,6 +30,17 @@ class HomeFolderFilterTest {
         assertEquals(listOf("Camera"), HomeFolderFilter.apply(folders, query).map { it.name })
     }
 
+    @Test
+    fun matchesOnlyTheDisplayNameAndKeepsSameNamedFoldersDistinct() {
+        val folders = listOf(
+            folder("台北旅行").copy(path = "/a/台北旅行"),
+            folder("台北旅行").copy(path = "/b/台北旅行"),
+            folder("其他").copy(path = "/台北旅行/其他")
+        )
+        val query = FolderSearchQuery("台北*", NameMatcher.compile("台北*"))
+        assertEquals(folders.take(2), HomeFolderFilter.apply(folders, query))
+    }
+
     private fun folder(
         name: String,
         latestDateModifiedMs: Long = 150L,

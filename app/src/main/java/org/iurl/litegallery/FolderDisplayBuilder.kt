@@ -55,12 +55,16 @@ object FolderDisplayBuilder {
         groupBy: FolderGroupBy,
         labels: FolderDisplayLabels,
         searchQuery: MediaSearchQuery? = null,
+        matchingIds: LongArray? = null,
         ensureActive: () -> Unit = {}
     ): FolderDisplayResult {
         val filteredItems = if (searchQuery == null || searchQuery.isEmpty || items.isEmpty()) {
             items
         } else {
-            items.filter { searchQuery.matches(it) }
+            items.filterIndexed { index, item ->
+                if (index % CANCELLATION_CHECK_INTERVAL == 0) ensureActive()
+                (matchingIds == null || matchingIds.binarySearch(item.id) >= 0) && searchQuery.matches(item)
+            }
         }
         ensureActive()
         val stats = buildStats(filteredItems, ensureActive)

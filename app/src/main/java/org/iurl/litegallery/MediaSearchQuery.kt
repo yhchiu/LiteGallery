@@ -25,7 +25,8 @@ data class MediaSearchQuery(
     val nameMatcher: NameMatcher? = null,
     val typeFilter: MediaTypeFilter = MediaTypeFilter.ALL,
     val dateRange: TimeRange? = null,
-    val sizeRangeBytes: LongRange? = null
+    val sizeRangeBytes: LongRange? = null,
+    val details: SearchDetails = SearchDetails()
 ) {
     init {
         require(normalizedNameQuery.isEmpty() == (nameMatcher == null)) {
@@ -37,8 +38,9 @@ data class MediaSearchQuery(
         get() = nameMatcher == null &&
             typeFilter == MediaTypeFilter.ALL &&
             dateRange == null &&
-            sizeRangeBytes == null
+            sizeRangeBytes == null && details.count == 0
 
+    // Folder, dimensions and duration are applied by the index before the skeleton projection.
     fun matches(item: MediaItemSkeleton): Boolean {
         when (typeFilter) {
             MediaTypeFilter.IMAGES -> if (item.isVideo) return false
@@ -54,6 +56,8 @@ data class MediaSearchQuery(
         dateRange?.let { range ->
             if (item.dateModified !in range) return false
         }
+
+        if (!details.matchesExtension(item.name)) return false
 
         nameMatcher?.let { matcher ->
             if (!matcher.matches(item.name)) return false
