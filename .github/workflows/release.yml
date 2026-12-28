@@ -1,0 +1,90 @@
+name: Release APKs
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: github.event.created && !github.event.deleted
+    uses: ./.github/workflows/unit-tests.yml
+
+  build:
+    needs: test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Build both editions at the tagged version
+        run: bash gradlew -PreleaseTag="$GITHUB_REF_NAME" assembleCoreRelease assemblePlusRelease
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-apks
+          path: |
+            app/build/outputs/apk/core/release/app-core-release-unsigned.apk
+            app/build/outputs/apk/plus/release/app-plus-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  # Keep signing credentials and write access off the Gradle runner.
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: unsigned-apks
+          path: unsigned
+
+      - name: Sign and verify both APKs
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${KEYSTORE_BASE64:?Missing ANDROID_KEYSTORE_BASE64}"
+          : "${STORE_PASSWORD:?Missing ANDROID_KEYSTORE_PASSWORD}"
+          : "${KEY_ALIAS:?Missing ANDROID_KEY_ALIAS}"
+          : "${KEY_PASSWORD:?Missing ANDROID_KEY_PASSWORD}"
+
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          keystore=$(mktemp "$RUNNER_TEMP/keystore.XXXXXXXX")
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
+
+          for flavor in core plus; do
+            input="unsigned/$flavor/release/app-$flavor-release-unsigned.apk"
+            apk="LiteGallery-$flavor-$GITHUB_REF_NAME.apk"
+            "$tools/zipalign" -P 16 4 "$input" "$RUNNER_TEMP/$flavor.apk"
+            "$tools/apksigner" sign --ks "$keystore" --ks-key-alias "$KEY_ALIAS" \
+              --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD \
+              --out "$apk" "$RUNNER_TEMP/$flavor.apk"
+            "$tools/apksigner" verify --verbose "$apk"
+            "$tools/aapt" dump badging "$apk" | grep -F "versionName='${GITHUB_REF_NAME#v}-$flavor'"
+          done
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --title "LiteGallery $GITHUB_REF_NAME" --generate-notes \
+            "LiteGallery-core-$GITHUB_REF_NAME.apk" "LiteGallery-plus-$GITHUB_REF_NAME.apk"

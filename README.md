@@ -275,11 +275,48 @@ GitHub Actions workflows in `.github/workflows/`:
 
 | Workflow | Runs | Does |
 | --- | --- | --- |
-| `unit-tests.yml` | On every push, or by hand | Runs `testCoreDebugUnitTest` and `testPlusDebugUnitTest`; uploads the HTML reports when a test fails |
+| `unit-tests.yml` | On branch and non-release tag pushes, by hand, or from the release workflow | Runs `testCoreDebugUnitTest` and `testPlusDebugUnitTest` and uploads HTML reports on failure |
 | `build-debug-apk.yml` | By hand (**Actions > Build debug APK > Run workflow**; the button appears once the workflow is on the default branch) | Builds the core and plus debug APKs and uploads them as artifacts for 30 days. The optional `ref` input builds another branch, tag, or commit SHA |
+| `release.yml` | When a new `vMAJOR.MINOR.PATCH` tag is pushed | Runs unit tests, builds and signs both release APKs, verifies them and publishes a GitHub Release |
 
 Debug APKs from CI are signed with a key generated for each run, so a newer CI
 build cannot be installed over an older one: uninstall first.
+
+### Publish a signed release
+
+**One-time setup.** In **Settings > Environments**, create the `release`
+environment and add these [environment secrets](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets).
+Restrict deployment to version tags and limit who can create those tags.
+Use the existing app signing key so users can update installed releases. For a
+first release, [create a signing key](https://developer.android.com/studio/publish/app-signing)
+and keep a backup outside the repository.
+
+| Secret | Value |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | Base64 of the keystore file, generated with `base64 < /path/to/release.jks \| tr -d '\n'` |
+| `ANDROID_KEYSTORE_PASSWORD` | Keystore password |
+| `ANDROID_KEY_ALIAS` | Alias of the app signing key |
+| `ANDROID_KEY_PASSWORD` | Private key password, even if it equals the keystore password |
+
+**Publish.** From the commit to release, push a new tag with a higher version.
+For example, to publish 6.2.0, run
+
+```bash
+git tag v6.2.0
+git push origin v6.2.0
+```
+
+The [Release APKs workflow](.github/workflows/release.yml) publishes
+`LiteGallery-core-v6.2.0.apk` and `LiteGallery-plus-v6.2.0.apk` with
+automatically generated release notes. If a secret is missing or verification
+fails, fix the issue and rerun the failed jobs in Actions.
+
+The tag sets `versionName` to `6.2.0-core` or `6.2.0-plus` and `versionCode`
+to `60200` (`major * 10000 + minor * 100 + patch`). Use a major version from
+1 to 99999 and minor and patch numbers from 0 to 99, without leading zeros.
+To check the unsigned build locally, run
+`bash gradlew -PreleaseTag=v6.2.0 assembleCoreRelease assemblePlusRelease`.
+Omitting `-PreleaseTag` keeps the defaults in `app/build.gradle`.
 
 ## Performance Benchmark
 

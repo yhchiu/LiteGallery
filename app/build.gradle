@@ -9,6 +9,20 @@ jacoco {
     toolVersion = '0.8.11'
 }
 
+def appVersionName = "6.1"
+def appVersionCode = 610
+def releaseTag = providers.gradleProperty('releaseTag').orNull
+if (releaseTag != null) {
+    // Reserve two decimal places each for minor and patch so version codes sort by release.
+    def version = releaseTag =~ /v([1-9][0-9]{0,4})\.(0|[1-9][0-9]?)\.(0|[1-9][0-9]?)/
+    if (!version.matches()) {
+        throw new GradleException("Expected -PreleaseTag=vMAJOR.MINOR.PATCH (major 1-99999, minor/patch 0-99, no leading zeros)")
+    }
+    appVersionName = releaseTag.substring(1)
+    appVersionCode = version.group(1).toInteger() * 10000 +
+            version.group(2).toInteger() * 100 + version.group(3).toInteger()
+}
+
 android {
     namespace 'org.iurl.litegallery'
     compileSdk 36
@@ -17,8 +31,8 @@ android {
         applicationId "org.iurl.litegallery"
         minSdk 24
         targetSdk 36
-        versionCode 610
-        versionName "6.1"
+        versionCode appVersionCode
+        versionName appVersionName
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }

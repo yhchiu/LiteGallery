@@ -2,6 +2,10 @@ name: Unit tests
 
 on:
   push:
+    branches: ['**']
+    # Version tags call this workflow from release.yml.
+    tags-ignore: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_call:
   workflow_dispatch:
 
 permissions:
