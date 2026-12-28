@@ -1,0 +1,572 @@
+package org.iurl.litegallery
+
+import android.app.Activity
+import android.content.Intent
+import android.graphics.Rect
+import android.graphics.drawable.BitmapDrawable
+import android.os.SystemClock
+import android.util.Log
+import android.view.ViewTreeObserver
+import android.widget.ImageView
+import androidx.recyclerview.widget.RecyclerView
+import androidx.test.core.app.ActivityScenario
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleCallback
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
+import androidx.viewpager2.widget.ViewPager2
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import java.util.concurrent.FutureTask
+
+/** Opt in on a dedicated, fully granted device with the perf-bench.sh JPEG fixture. */
+class SearchPerformanceTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val args = InstrumentationRegistry.getArguments()
+    private val count = args.getString("searchImages")?.toIntOrNull() ?: 0
+    private fun now() = SystemClock.elapsedRealtime()
+
+    private fun <T> onMain(block: () -> T): T {
+        val task = FutureTask<T> { block() }
+        instrumentation.runOnMainSync(task)
+        return task.get()
+    }
+
+    private fun resumed(): Activity? = ActivityLifecycleMonitorRegistry.getInstance()
+        .getActivitiesInStage(Stage.RESUMED).singleOrNull()
+
+    private fun await(label: String, condition: () -> Boolean) {
+        val start = now()
+        while (!onMain(condition)) {
+            check(now() - start < 120_000) { "Timeout waiting for $label" }
+            SystemClock.sleep(16)
+        }
+    }
+
+    @Test
+    fun searchAndOpen() {
+        assumeTrue(count >= 1000)
+        exerciseResultGrid()
+    }
+
+    /** Freeze the actual result page rather than constructing a Viewer intent in the test. */
+    @Test
+    fun openFromGridBeforeSecondPage() {
+        assumeTrue(count >= 1000)
+        val paused = CompletableDeferred<Unit>()
+        val resume = CompletableDeferred<Unit>()
+        MediaIndexRepository.afterFirstSearchPageForTest = {
+            paused.complete(Unit)
+            withTimeout(60_000L) { resume.await() }
+        }
+        try {
+            exerciseResultGrid {
+                check(paused.isCompleted)
+                resume.complete(Unit)
+            }
+        } finally {
+            MediaIndexRepository.afterFirstSearchPageForTest = null
+            resume.complete(Unit)
+        }
+    }
+
+    @Test
+    fun replacingInitialSearchCancelsItsProducerAndCannotPublishOldResults() {
+        assumeTrue(count >= 1000)
+        val context = instrumentation.targetContext
+        val started = CompletableDeferred<Unit>()
+        val cancelled = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val firstPageCalls = java.util.concurrent.atomic.AtomicInteger()
+        MediaIndexRepository.afterFirstSearchPageForTest = {
+            firstPageCalls.incrementAndGet()
+            started.complete(Unit)
+            try {
+                release.await()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                cancelled.complete(Unit)
+                throw e
+            }
+        }
+        try {
+            val intent = GlobalSearchResultsActivity.createIntent(context, "IMG", MediaTypeFilter.ALL,
+                null, null, count).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            ActivityScenario.launch<GlobalSearchResultsActivity>(intent).use { scenario ->
+                await("initial page and editor") {
+                    val activity = resumed() as? GlobalSearchResultsActivity ?: return@await false
+                    val grid = activity.findViewById<RecyclerView>(R.id.recyclerView)
+                    val editor = activity.findViewById<androidx.appcompat.widget.Toolbar>(R.id.toolbar)
+                        .menu.findItem(R.id.action_search)?.actionView
+                    started.isCompleted && editor?.isLaidOut == true && grid.isShown &&
+                        grid.adapter?.itemCount == MediaIndexRepository.SEARCH_FIRST_PAGE
+                }
+                scenario.onActivity { activity ->
+                    val toolbar = activity.findViewById<androidx.appcompat.widget.Toolbar>(R.id.toolbar)
+                    (toolbar.menu.findItem(R.id.action_search).actionView as androidx.appcompat.widget.SearchView)
+                        .setQuery("IMG_000100.jpg", true)
+                }
+                await("replacement and cancellation of initial producer") {
+                    val activity = resumed() as? GlobalSearchResultsActivity ?: return@await false
+                    val grid = activity.findViewById<RecyclerView>(R.id.recyclerView)
+                    val adapter = grid.adapter as? MediaAdapter ?: return@await false
+                    cancelled.isCompleted && grid.isShown && adapter.itemCount == 1 &&
+                        adapter.getItem(0).name == "IMG_000100.jpg"
+                }
+                check(firstPageCalls.get() == 1)
+            }
+        } finally {
+            MediaIndexRepository.afterFirstSearchPageForTest = null
+            release.complete(Unit)
+        }
+    }
+
+    private fun exerciseResultGrid(onEarlyPhoto: (() -> Unit)? = null) {
+        val context = instrumentation.targetContext
+        val repo = MediaIndexRepository(context)
+        runBlocking { repo.synchronizeIndexIfNeeded() }
+        val intent = GlobalSearchResultsActivity.createIntent(
+            context, "IMG_", MediaTypeFilter.ALL, null, null, count
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val start = now()
+        ActivityScenario.launch<GlobalSearchResultsActivity>(intent).use {
+            var target = ""
+            var viewer: MediaViewerActivity? = null
+            var tapAt = 0L
+            try {
+                await("second thumbnail") {
+                    val screen = resumed() as? GlobalSearchResultsActivity ?: return@await false
+                    val grid = screen.findViewById<RecyclerView>(R.id.recyclerView)
+                    val adapter = grid.adapter as? MediaAdapter ?: return@await false
+                    if (adapter.itemCount < 2) return@await false
+                    if (onEarlyPhoto != null) check(adapter.itemCount == MediaIndexRepository.SEARCH_FIRST_PAGE)
+                    if (onEarlyPhoto == null && args.getString("waitForAll") == "true" &&
+                        !screen.findViewById<android.view.View>(R.id.folderStatsTextView).isShown) return@await false
+                    val row = grid.findViewHolderForAdapterPosition(1)?.itemView ?: return@await false
+                    val thumb = row.findViewById<ImageView>(R.id.thumbnailImageView)
+                    if (thumb.drawable !is BitmapDrawable || !thumb.getGlobalVisibleRect(Rect())) return@await false
+                    target = adapter.getItem(1).path
+                    tapAt = now()
+                    row.performClick()
+                }
+                fun visible(complete: Boolean): Boolean {
+                    val activity = resumed() as? MediaViewerActivity ?: return false
+                    viewer = activity
+                    val pager = activity.findViewById<ViewPager2>(R.id.viewPager)
+                    val adapter = pager.adapter as? MediaViewerAdapter ?: return false
+                    if (complete && (adapter.itemCount != count || pager.currentItem != 1)) return false
+                    if (adapter.currentList.getOrNull(pager.currentItem)?.path != target) return false
+                    val page = (pager.getChildAt(0) as RecyclerView)
+                        .findViewHolderForAdapterPosition(pager.currentItem)?.itemView ?: return false
+                    val photo = page.findViewById<ImageView>(R.id.photoImageView)
+                    return photo.isShown && photo.drawable is BitmapDrawable
+                }
+                await("visible photo") { visible(false) }
+                val drawnAt = now()
+                val early = onMain { !visible(true) }
+                if (onEarlyPhoto != null) {
+                    check(early)
+                    onEarlyPhoto()
+                }
+                await("same photo with all search results") { visible(true) }
+                Log.i("SearchTest", "rows=$count tapMs=${tapAt-start} photoMs=${drawnAt-tapAt} " +
+                    "completeMs=${now()-start} early=$early")
+                if (args.getString("requireEarly") == "true") check(early)
+            } finally {
+                onMain { viewer?.finish() }
+            }
+        }
+    }
+
+    @Test
+    fun pausedSearchOpensSecondPhotoAndExtendsViewer() {
+        assumeTrue(count >= 1000)
+        val context = instrumentation.targetContext
+        val repo = MediaIndexRepository(context)
+        val key = FolderMediaRepository.newSearchKey()
+        runBlocking {
+            repo.synchronizeIndexIfNeeded()
+            val first = CompletableDeferred<MediaItemSkeleton>()
+            val resume = CompletableDeferred<Unit>()
+            val load = launch(Dispatchers.IO) {
+                val items = ArrayList<MediaItemSkeleton>()
+                val query = MediaSearchQuery("IMG_000*", NameMatcher.compile("IMG_000*"))
+                check(repo.streamSearchPages(query, "date_desc", { event ->
+                    when (event) {
+                        is LoadEvent.FirstScreen -> {
+                            items.addAll(event.items)
+                            first.complete(items[1])
+                            resume.await()
+                        }
+                        is LoadEvent.Progress -> items.addAll(event.deltaItems)
+                        is LoadEvent.Failed -> throw event.error
+                    }
+                }) { true })
+                check(items.size == 1000)
+                FolderMediaRepository.putSkeleton(key, items)
+            }
+            try {
+                val item = withTimeout(20_000) { first.await() }
+                FolderMediaRepository.handOffWhileLoading(key, item, load)
+                val intent = Intent(context, MediaViewerActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    putExtra(MediaViewerActivity.EXTRA_MEDIA_PATH, item.path)
+                    putExtra(MediaViewerActivity.EXTRA_FOLDER_PATH, key)
+                    putExtra(MediaViewerActivity.EXTRA_CURRENT_POSITION, 1)
+                }
+                ActivityScenario.launch<MediaViewerActivity>(intent).use {
+                    fun selected(size: Int, index: Int): Boolean {
+                        val viewer = resumed() as? MediaViewerActivity ?: return false
+                        val pager = viewer.findViewById<ViewPager2>(R.id.viewPager)
+                        val adapter = pager.adapter as? MediaViewerAdapter ?: return false
+                        if (adapter.itemCount != size || pager.currentItem != index ||
+                            adapter.currentList.getOrNull(index)?.path != item.path) return false
+                        val page = (pager.getChildAt(0) as RecyclerView)
+                            .findViewHolderForAdapterPosition(index)?.itemView ?: return false
+                        return page.findViewById<ImageView>(R.id.photoImageView).drawable is BitmapDrawable
+                    }
+                    await("photo before second page") { selected(1, 0) }
+                    resume.complete(Unit)
+                    await("same photo after second page") { selected(1000, 1) }
+                }
+            } finally {
+                load.cancel()
+                FolderMediaRepository.invalidate(key)
+            }
+        }
+    }
+
+    @Test
+    fun combinedFiltersSurviveRecreationAndSupersededQueries() {
+        assumeTrue(count >= 1000)
+        val context = instrumentation.targetContext
+        val folder = "/storage/emulated/0/Pictures/LiteGalleryBench"
+        val intent = GlobalSearchResultsActivity.createIntent(context, "IMG_0001*",
+            MediaTypeFilter.IMAGES, null, null, count, SearchDetails(
+                folderPath = folder, extension = "JPG", orientation = MediaOrientation.LANDSCAPE
+            )).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ActivityScenario.launch<GlobalSearchResultsActivity>(intent).use { scenario ->
+            fun complete(expected: Int): Boolean {
+                val activity = resumed() as? GlobalSearchResultsActivity ?: return false
+                val grid = activity.findViewById<RecyclerView>(R.id.recyclerView)
+                return grid.isShown && grid.adapter?.itemCount == expected &&
+                    activity.findViewById<android.view.View>(R.id.folderStatsTextView).isShown
+            }
+            await("scoped landscape JPEG results") { complete(100) }
+            scenario.recreate()
+            await("restored filters") { complete(100) }
+            scenario.onActivity { activity ->
+                val toolbar = activity.findViewById<androidx.appcompat.widget.Toolbar>(R.id.toolbar)
+                val search = toolbar.menu.findItem(R.id.action_search).actionView as androidx.appcompat.widget.SearchView
+                search.setQuery("IMG*", true)
+                search.setQuery("IMG_000100.jpg", true)
+            }
+            await("latest query") { complete(1) }
+            scenario.onActivity { activity ->
+                activity.findViewById<android.view.View>(R.id.searchClearChip).performClick()
+                check(!activity.findViewById<RecyclerView>(R.id.recyclerView).isShown)
+            }
+        }
+    }
+
+    @Test
+    fun firstVisibleEditorAfterRecreationAcceptsNewSubmission() {
+        assumeTrue(count >= 1000)
+        val intent = GlobalSearchResultsActivity.createIntent(instrumentation.targetContext, "IMG",
+            MediaTypeFilter.IMAGES, null, null, count).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ActivityScenario.launch<GlobalSearchResultsActivity>(intent).use { scenario ->
+            await("initial grid") {
+                val grid = resumed()?.findViewById<RecyclerView>(R.id.recyclerView)
+                grid?.isShown == true && grid.adapter?.itemCount == count
+            }
+            var submitted = false
+            val monitor = ActivityLifecycleMonitorRegistry.getInstance()
+            val onCreate = ActivityLifecycleCallback { activity, stage ->
+                if (activity !is GlobalSearchResultsActivity || stage != Stage.CREATED) return@ActivityLifecycleCallback
+                val toolbar = activity.findViewById<androidx.appcompat.widget.Toolbar>(R.id.toolbar)
+                toolbar.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+                    override fun onPreDraw(): Boolean {
+                        val search = toolbar.menu.findItem(R.id.action_search)?.actionView
+                            as? androidx.appcompat.widget.SearchView ?: return true
+                        if (!search.isShown || !search.isLaidOut) return true
+                        toolbar.viewTreeObserver.removeOnPreDrawListener(this)
+                        search.setQuery("IMG_000100.jpg", true)
+                        submitted = true
+                        return true
+                    }
+                })
+            }
+            onMain { monitor.addLifecycleCallback(onCreate) }
+            try {
+                scenario.recreate()
+                await("new submission on first visible frame") {
+                    val activity = resumed() as? GlobalSearchResultsActivity ?: return@await false
+                    val grid = activity.findViewById<RecyclerView>(R.id.recyclerView)
+                    val editor = activity.findViewById<androidx.appcompat.widget.Toolbar>(R.id.toolbar)
+                        .menu.findItem(R.id.action_search)?.actionView as? androidx.appcompat.widget.SearchView
+                    val adapter = grid.adapter as? MediaAdapter ?: return@await false
+                    submitted && editor?.query?.toString() == "IMG_000100.jpg" &&
+                        grid.isShown && adapter.itemCount == 1 && adapter.getItem(0).name == "IMG_000100.jpg"
+                }
+            } finally {
+                onMain { monitor.removeLifecycleCallback(onCreate) }
+            }
+        }
+    }
+
+    @Test
+    fun folderResultsKeepTheirOwnViewerOrderAndClearBackToAlbum() {
+        assumeTrue(count >= 1000)
+        val folder = "/storage/emulated/0/Pictures/LiteGalleryBench"
+        val context = instrumentation.targetContext
+        runBlocking { MediaIndexRepository(context).synchronizeIndexIfNeeded() }
+        val intent = Intent(context, FolderViewActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            putExtra(FolderViewActivity.EXTRA_FOLDER_PATH, folder)
+            putExtra(FolderViewActivity.EXTRA_FOLDER_NAME, "LiteGalleryBench")
+        }
+        FolderMediaRepository.invalidate(folder)
+        ActivityScenario.launch<FolderViewActivity>(intent).use { scenario ->
+            await("complete source folder") {
+                FolderMediaRepository.getCompleteSkeleton(folder)?.items?.size == count
+            }
+            scenario.onActivity { activity ->
+                val toolbar = activity.findViewById<androidx.appcompat.widget.Toolbar>(R.id.toolbar)
+                val action = toolbar.menu.findItem(R.id.action_search)
+                check(action.expandActionView())
+                (action.actionView as androidx.appcompat.widget.SearchView).setQuery("IMG_0001*", true)
+            }
+            var selected = ""
+            await("filtered subset") {
+                val folderScreen = resumed() as? FolderViewActivity ?: return@await false
+                val grid = folderScreen.findViewById<RecyclerView>(R.id.recyclerView)
+                val adapter = grid.adapter as? GroupedMediaAdapter ?: return@await false
+                if (adapter.itemCount !in 101..200 ||
+                    adapter.currentList.count { it is FolderDisplayItem.Media } != 100) return@await false
+                val position = adapter.currentList.indexOfFirst { it is FolderDisplayItem.Media && it.mediaIndex == 1 }
+                val row = grid.findViewHolderForAdapterPosition(position)?.itemView ?: return@await false
+                selected = (adapter.getItem(position) as FolderDisplayItem.Media).skeleton.path
+                row.performClick()
+            }
+            var viewer: MediaViewerActivity? = null
+            try {
+                await("filtered viewer") {
+                    val activity = resumed() as? MediaViewerActivity ?: return@await false
+                    viewer = activity
+                    val pager = activity.findViewById<ViewPager2>(R.id.viewPager)
+                    val adapter = pager.adapter as? MediaViewerAdapter ?: return@await false
+                    adapter.itemCount == 100 && pager.currentItem == 1 && adapter.currentList[1].path == selected
+                }
+            } finally {
+                onMain { viewer?.finish() }
+            }
+            await("return to folder") { resumed() is FolderViewActivity }
+            scenario.onActivity { it.findViewById<android.view.View>(R.id.searchClearChip).performClick() }
+            await("clear to complete grid") {
+                val activity = resumed() as? FolderViewActivity ?: return@await false
+                val grid = activity.findViewById<RecyclerView>(R.id.recyclerView)
+                val adapter = grid.adapter as? GroupedMediaAdapter ?: return@await false
+                (adapter.currentList.lastOrNull() as? FolderDisplayItem.Media)?.mediaIndex == count - 1 &&
+                    FolderMediaRepository.getCompleteSkeleton(folder)?.items?.size == count
+            }
+        }
+    }
+
+    /** Dedicated fixture only. A nonempty video sample must be supplied for the video case. */
+    @Test
+    fun homeSubmissionToFirstResults() {
+        val mode = args.getString("homeCase")
+        assumeTrue(mode == "images" || mode == "videos")
+        val videos = mode == "videos"
+        val expected = if (videos) args.getString("searchVideos")?.toIntOrNull() ?: 0 else count
+        check(expected > 0)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            await("indexed home album") {
+                val home = resumed() as? MainActivity ?: return@await false
+                val grid = home.findViewById<RecyclerView>(R.id.recyclerView)
+                val total = home.findViewById<android.widget.TextView>(R.id.overviewTotal)
+                total != null && total.text != "…" && grid.isShown && (0 until grid.childCount).any {
+                    grid.getChildAt(it).findViewById<android.widget.TextView>(R.id.folderNameTextView)
+                        ?.text?.toString() == "LiteGalleryBench"
+                }
+            }
+            lateinit var search: androidx.appcompat.widget.SearchView
+            scenario.onActivity { home ->
+                val toolbar = home.findViewById<androidx.appcompat.widget.Toolbar>(R.id.toolbar)
+                val action = toolbar.menu.findItem(R.id.action_search)
+                check(action.expandActionView())
+                search = action.actionView as androidx.appcompat.widget.SearchView
+                if (videos) {
+                    repeat(2) { check(home.findViewById<android.view.View>(R.id.searchTypeChip).performClick()) }
+                } else {
+                    search.setQuery("IMG", false)
+                }
+            }
+            // A real user submits after the editor and keyboard have been laid out.
+            await("home editor") { search.isShown && search.isLaidOut && !search.isLayoutRequested }
+            instrumentation.waitForIdleSync()
+            val probe = if (args.getString("traceThumb") == "true") {
+                FirstThumbnailProbe(GlobalSearchResultsActivity::class.java, videos)
+            } else null
+            try {
+                scenario.onActivity {
+                    probe?.start()
+                    check(search.findViewById<android.view.View>(androidx.appcompat.R.id.search_mag_icon).performClick())
+                }
+                await("complete home search") {
+                    val results = resumed() as? GlobalSearchResultsActivity ?: return@await false
+                    val grid = results.findViewById<RecyclerView>(R.id.recyclerView)
+                    val adapter = grid.adapter as? MediaAdapter ?: return@await false
+                    if (!grid.isShown || !results.findViewById<android.view.View>(R.id.folderStatsTextView).isShown) {
+                        return@await false
+                    }
+                    check(adapter.itemCount == expected) { "Expected $expected rows, got ${adapter.itemCount}" }
+                    check(adapter.getItem(0).isVideo == videos)
+                    val row = grid.findViewHolderForAdapterPosition(0)?.itemView ?: return@await false
+                    val thumbnail = row.findViewById<ImageView>(R.id.thumbnailImageView)
+                    thumbnail.drawable is BitmapDrawable && thumbnail.getGlobalVisibleRect(Rect())
+                }
+                if (probe != null) await("first thumbnail frame submitted") { probe.committed }
+            } finally {
+                onMain {
+                    probe?.stop()
+                    (resumed() as? GlobalSearchResultsActivity)?.finish()
+                }
+            }
+        }
+    }
+
+    /** Instrumentation only. Use the photo and video fixtures described in p0-validation.md. */
+    @Test
+    fun homeOrAlbumFirstThumbnail() {
+        val mode = args.getString("thumbCase")
+        assumeTrue(mode in listOf("home", "albumPhotos", "albumVideos"))
+        val home = mode == "home"
+        val videos = mode == "albumVideos"
+        val screen = if (home) MainActivity::class.java else FolderViewActivity::class.java
+        val intent = Intent(instrumentation.targetContext, screen).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (!home) {
+            val album = if (videos) "Movies/LiteGalleryP0Bench" else "Pictures/LiteGalleryBench"
+            intent.putExtra(FolderViewActivity.EXTRA_FOLDER_PATH, "/storage/emulated/0/$album")
+            intent.putExtra(FolderViewActivity.EXTRA_FOLDER_NAME, album.substringAfter('/'))
+        }
+        val probe = FirstThumbnailProbe(screen, videos)
+        onMain { probe.start() }
+        try {
+            ActivityScenario.launch<Activity>(intent).use {
+                await("visible first frame") { probe.committed }
+            }
+        } finally {
+            onMain { probe.stop() }
+        }
+    }
+
+    /** Requires an enabled software keyboard, including when an emulator has a hardware keyboard. */
+    @Test
+    fun homeSearchTransfersFocusAndCollapsesOnReturn() {
+        assumeTrue(args.getString("searchIme") == "true" && count >= 1000)
+        assumeTrue(android.os.Build.VERSION.SDK_INT >= 30)
+        fun keyboardVisible(screen: Activity) = screen.window.decorView.rootWindowInsets
+            ?.isVisible(android.view.WindowInsets.Type.ime())
+        fun searchItem(screen: Activity) = screen.findViewById<androidx.appcompat.widget.Toolbar>(R.id.toolbar)
+            .menu.findItem(R.id.action_search)
+        ActivityScenario.launch(MainActivity::class.java).use {
+            await("home menu") {
+                val home = resumed() as? MainActivity ?: return@await false
+                searchItem(home) != null && home.findViewById<RecyclerView>(R.id.recyclerView).isShown
+            }
+            onMain {
+                val item = searchItem(checkNotNull(resumed()))
+                check(item.expandActionView())
+                (item.actionView as androidx.appcompat.widget.SearchView).setQuery("IMG_000100.jpg", false)
+            }
+            await("visible home keyboard") {
+                val home = resumed() as? MainActivity ?: return@await false
+                keyboardVisible(home) == true
+            }
+            onMain {
+                val search = checkNotNull(searchItem(checkNotNull(resumed())).actionView)
+                check(search.findViewById<android.view.View>(androidx.appcompat.R.id.search_mag_icon).performClick())
+            }
+            await("result without keyboard") {
+                val result = resumed() as? GlobalSearchResultsActivity ?: return@await false
+                val grid = result.findViewById<RecyclerView>(R.id.recyclerView)
+                result.hasWindowFocus() && grid.isShown && grid.adapter?.itemCount == 1 &&
+                    keyboardVisible(result) == false
+            }
+            onMain { checkNotNull(resumed()).finish() }
+            await("collapsed home without keyboard") {
+                val home = resumed() as? MainActivity ?: return@await false
+                home.hasWindowFocus() && !searchItem(home).isActionViewExpanded && keyboardVisible(home) == false
+            }
+        }
+    }
+
+    @Test
+    fun homeFolderSearchUsesLoadedList() {
+        assumeTrue(count >= 1000)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            fun showsAlbum(): Boolean {
+                val home = resumed() as? MainActivity ?: return false
+                val grid = home.findViewById<RecyclerView>(R.id.recyclerView)
+                return grid.isShown && (0 until grid.childCount).any {
+                    grid.getChildAt(it).findViewById<android.widget.TextView>(R.id.folderNameTextView)
+                        ?.text?.toString() == "LiteGalleryBench"
+                }
+            }
+            await("home album") { showsAlbum() }
+            lateinit var search: androidx.appcompat.widget.SearchView
+            scenario.onActivity { home ->
+                val toolbar = home.findViewById<androidx.appcompat.widget.Toolbar>(R.id.toolbar)
+                val action = toolbar.menu.findItem(R.id.action_search)
+                check(action.expandActionView())
+                search = action.actionView as androidx.appcompat.widget.SearchView
+                val chips = home.findViewById<android.view.View>(R.id.searchTypeChip).parent as android.view.ViewGroup
+                check(chips.getChildAt(0).performClick())
+                search.setQuery("missing_test_folder", false)
+            }
+            await("filtered out") { !showsAlbum() }
+            scenario.onActivity { search.setQuery("litegallery*", false) }
+            await("folder name match") { showsAlbum() }
+        }
+    }
+
+    @Test
+    fun queries() {
+        assumeTrue(count >= 1000)
+        val repo = MediaIndexRepository(instrumentation.targetContext)
+        runBlocking {
+            repo.synchronizeIndexIfNeeded()
+            listOf("IMG_", "IMG*", "*.jpg", "IMG_000100.jpg", "no_such_file").forEachIndexed { case, name ->
+                val query = MediaSearchQuery(name, NameMatcher.compile(name))
+                var first = -1L
+                var seen = 0
+                var done = false
+                val start = now()
+                repo.searchMediaStreamed(query, "date_desc").collect { event ->
+                    check(!done)
+                    when (event) {
+                        is LoadEvent.FirstScreen -> {
+                            check(first < 0)
+                            first = now() - start
+                            seen = event.items.size
+                        }
+                        is LoadEvent.Progress -> {
+                            seen += event.deltaItems.size
+                            check(first >= 0 && seen == event.totalLoaded)
+                            done = event.isFinal
+                        }
+                        is LoadEvent.Failed -> throw event.error
+                    }
+                }
+                val expected = when (case) { 3 -> 1; 4 -> 0; else -> count }
+                check(done && seen == expected) { "Case $case expected $expected got $seen" }
+                Log.i("SearchTest", "case=$case rows=$seen firstMs=$first totalMs=${now()-start}")
+            }
+        }
+    }
+}
