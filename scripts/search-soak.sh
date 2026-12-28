@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: scripts/search-soak.sh search|browse|cross|video [seconds [itemsPerAlbum [sampleSeconds]]]
+# Usage: scripts/search-soak.sh search|browse|pair|cross|video [seconds [itemsPerAlbum [sampleSeconds]]]
 # Requires paired debug/test APKs, full image/video grants, default date-descending grid
 # and the indexed fixtures described in docs/p0-browsing.md. Uses ANDROID_SERIAL if set. Does not
 # clear app data, logcat, or media. Run on a dedicated test device.
@@ -8,9 +8,9 @@ set -euo pipefail
 mode=${1:-search}
 duration=${2:-1800}
 case "$mode" in
-    search|browse|cross) key=searchImages; items=${3:-100000}; minimum=1000 ;;
+    search|browse|pair|cross) key=searchImages; items=${3:-100000}; minimum=1000 ;;
     video) key=soakVideos; items=${3:-3}; minimum=3 ;;
-    *) echo "Choose search, browse, cross or video" >&2; exit 2 ;;
+    *) echo "Choose search, browse, pair, cross or video" >&2; exit 2 ;;
 esac
 interval=${4:-300}
 pkg=org.iurl.litegallery
@@ -55,7 +55,8 @@ awk -v seconds="$duration" -v mode="$mode" '
     BEGIN {
         header="stage,elapsedMs,cycles,early,pid,pssKiB,heapKiB,nativeKiB,maxHeapKiB,gc,liveClosed"
         if (mode == "video") header=header ",plays,livePlayers"
-        if (mode == "cross") header=header ",recreated"
+        rotating=(mode == "pair" || mode == "cross")
+        if (rotating) header=header ",recreated,allocatedBytes,gcTimeMs"
         n=split(header, keys, ",")
         print header
     }
@@ -68,6 +69,10 @@ awk -v seconds="$duration" -v mode="$mode" '
         if (v["stage"] == "end" && v["elapsedMs"] >= seconds*1000) complete=1
         if (v["stage"] == "idle") idle=1
         if (v["stage"] == "afterGc") done=1
+        if (v["stage"] == "gc2") second=1
+        if (v["stage"] == "gc3") third=1
+        if (rotating && (v["allocatedBytes"]+0 < prev || v["early"] > v["cycles"] * (mode == "pair" ? 2 : 3))) invalid=1
+        prev=v["allocatedBytes"]+0
         if (mode == "video" && v["plays"] != v["cycles"] * 3) invalid=1
         for (i=1; i<=n; i++) {
             if (i > 1 && v[keys[i]] !~ /^[0-9]+$/) invalid=1
@@ -75,6 +80,6 @@ awk -v seconds="$duration" -v mode="$mode" '
         }
         print ""
     }
-    END { if (starts != 1 || invalid || !complete || !idle || !done) exit 1 }
+    END { if (starts != 1 || invalid || !complete || !idle || !done || (rotating && (!second || !third))) exit 1 }
 ' "$out/samples.txt" >"$out/metrics.csv"
 cat "$out/metrics.csv"

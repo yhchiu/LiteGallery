@@ -33,7 +33,9 @@ class SearchSoakTest {
     private val args = InstrumentationRegistry.getArguments()
     private val mode = args.getString("soakMode", "search")
     private val count = args.getString(if (mode == "video") "soakVideos" else "searchImages")?.toIntOrNull() ?: 0
-    private val photoAlbums = listOf("LiteGalleryBench", "LiteCrossB", "LiteCrossC")
+    private val rotating = mode == "pair" || mode == "cross"
+    private val photoAlbums = if (mode == "pair") listOf("LiteGalleryBench", "LiteCrossB")
+        else listOf("LiteGalleryBench", "LiteCrossB", "LiteCrossC")
     private val defaultAlbum = if (mode == "video") "LiteVideoP0" else photoAlbums.first()
     private val video = if (mode == "video") LocalVideoSoak() else null
     private val closed = mutableListOf<WeakReference<Activity>>()
@@ -131,7 +133,7 @@ class SearchSoakTest {
             }
             val photo = row.findViewById<ImageView>(R.id.thumbnailImageView)
             if (photo.drawable !is BitmapDrawable || !photo.getGlobalVisibleRect(Rect())) return@await false
-            if ((search || mode == "cross") && adapter.itemCount < count) partialOpens++
+            if ((search || rotating) && adapter.itemCount < count) partialOpens++
             if (folder != null) {
                 check(item.path.substringBeforeLast('/') == folder && item.isVideo == (video != null))
                 if (video == null) photoOwner = WeakReference(screen)
@@ -243,10 +245,12 @@ class SearchSoakTest {
     }
 
     private fun rotateAlbums() {
-        // The two-entry cache must miss on each visit, including the next lap.
+        // The third album must evict the first. Two albums should fit after the first lap.
         for (album in photoAlbums) {
             val path = "/storage/emulated/0/Pictures/$album"
-            check(FolderMediaRepository.getCompleteSkeleton(path) == null)
+            val cached = FolderMediaRepository.getCompleteSkeleton(path)
+            if (mode == "cross" || cycles == 0) check(cached == null)
+            else check(cached?.items?.size == count)
             home(false, album)
             openPhoto(false, path)
             check(FolderMediaRepository.getCompleteSkeleton(path)?.items?.size == count)
@@ -285,12 +289,16 @@ class SearchSoakTest {
         val runtime = Runtime.getRuntime()
         val gc = Debug.getRuntimeStat("art.gc.gc-count")
         val pss = Debug.getPss()
+        val rotation = if (rotating) {
+            val allocated = Debug.getRuntimeStat("art.gc.bytes-allocated")
+            val gcTime = Debug.getRuntimeStat("art.gc.gc-time")
+            " recreated=$recreated allocatedBytes=$allocated gcTimeMs=$gcTime"
+        } else ""
         closed.removeAll { it.get() == null }
         Log.i("SoakPerf", "stage=$stage elapsedMs=${now() - start} cycles=$cycles early=$partialOpens " +
             "pid=${android.os.Process.myPid()} pssKiB=$pss heapKiB=${(runtime.totalMemory() - runtime.freeMemory()) / 1024} " +
             "nativeKiB=${Debug.getNativeHeapAllocatedSize() / 1024} maxHeapKiB=${runtime.maxMemory() / 1024} " +
-            "gc=$gc liveClosed=${closed.size}" + (video?.sample() ?: "") +
-            (if (mode == "cross") " recreated=$recreated" else ""))
+            "gc=$gc liveClosed=${closed.size}" + (video?.sample() ?: "") + rotation)
     }
 
     /** Dedicated disposable emulator only. ActivityScenario disallows forced activity destruction. */
@@ -376,7 +384,7 @@ class SearchSoakTest {
     fun repeatInOneProcess() {
         val seconds = args.getString("soakSeconds")?.toLongOrNull() ?: 0L
         assumeTrue(seconds > 0 && count >= (if (mode == "video") 3 else 1000))
-        require(mode in listOf("search", "browse", "cross", "video"))
+        require(mode in listOf("search", "browse", "pair", "cross", "video"))
         val interval = args.getString("sampleSeconds", "300").toLong() * 1000L
         require(seconds in 1..86400 && interval >= 1000)
         ActivityScenario.launch(MainActivity::class.java).use {
@@ -386,7 +394,7 @@ class SearchSoakTest {
             var next = start + interval
             do {
                 when (mode) {
-                    "cross" -> rotateAlbums()
+                    "pair", "cross" -> rotateAlbums()
                     "video" -> playVideos()
                     else -> {
                         // Keep two Viewer visits per cycle in the matched search/browse runs.
@@ -410,6 +418,15 @@ class SearchSoakTest {
             Runtime.getRuntime().gc()
             SystemClock.sleep(1500)
             sample("afterGc")
+            // ART may leave garbage from previous cycles until a later collection.
+            // Keep the first sample comparable with older runs.
+            if (rotating) {
+                for (round in 2..3) {
+                    Runtime.getRuntime().gc()
+                    SystemClock.sleep(1500)
+                    sample("gc$round")
+                }
+            }
         }
     }
 }
