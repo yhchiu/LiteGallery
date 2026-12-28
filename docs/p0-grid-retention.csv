@@ -1,0 +1,6 @@
+stage,elapsedMs,cycles,early,pid,pssKiB,heapKiB,nativeKiB,maxHeapKiB,gc,liveClosed,searchGrid,searchRow,searchList,searchSnapshot,searchLast,albumGrid,albumRow,albumList,albumSnapshot,albumLast
+end,93839,24,24,10433,243753,109850,50672,196608,75,3,0,1,1,0,1,1,1,1,1,1
+idle,138845,24,24,10433,239133,109930,45635,196608,75,3,0,1,1,0,1,1,1,1,1,1
+gc1,140949,24,24,10433,170301,44586,36640,196608,76,0,0,0,0,0,0,0,1,0,1,1
+gc2,143000,24,24,10433,146085,22421,33518,196608,77,0,0,0,0,0,0,0,1,0,1,1
+gc3,145045,24,24,10433,145969,22316,33518,196608,78,0,0,0,0,0,0,0,1,0,1,1

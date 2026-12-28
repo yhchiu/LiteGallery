@@ -51,6 +51,13 @@ Both editions share all local-gallery functionality; only the optional network-s
 - **Flexible sorting** - Sort by date or name, in ascending or descending order
 - **Fast media scanning** - Quickly scan and display all your media files
 
+### Search and filters
+- On the home screen, tap Search and submit a filename or combine filters. Use `*` as a wildcard, for example `IMG*` or `*.jpg`. Tap **All media** to switch to folder names.
+- Filter by media type, modified date or size. **More filters** lets you choose one folder, an extension, video length, minimum resolution or orientation. Dimensions and duration come from the existing local index. Unknown values are excluded when a filter requires them.
+- Open a photo as soon as it appears. When the rest of the results are ready, swipe through the matches. In a folder, clear search to return to the full album.
+- Folder searches update after a short pause for up to 5,000 items. Submit the query manually in larger albums. Resolution, orientation and video length filters in a folder require a verified local index.
+- In Plus, submit a name to filter the current SMB or NFS listing. Search uses the entries already loaded and does not scan subfolders.
+
 ### Media Viewing
 - **Image viewer** - View images with smooth zooming and panning
 - **Video player** - Play videos with customizable gesture controls
@@ -60,7 +67,9 @@ Both editions share all local-gallery functionality; only the optional network-s
 - **SMB browsing** - Browse photos and videos on SMB / Windows network shares
 - **NFS browsing** - Browse photos and videos on NFSv3 exports (auto-lists server exports; the NAS must allow connections from non-privileged ports)
 - **Streaming playback** - Stream videos directly from a share with seek support
-- **Saved servers** - Bookmark servers: guest or username/password login for SMB, export path with optional UID/GID for NFS
+- **Saved servers** - Use a guest or named SMB account, or an NFS export with optional UID/GID.
+- **SMB passwords** - Save an encrypted password using Android Keystore, or choose **Connect once** for a share. If saving fails, you can retry or connect just for this visit. Returning to the server list ends a one-time login.
+- **Upgrading** - Open Network Shares to migrate older saved passwords. If the device cannot protect an old password, the bookmark is kept and you will be asked to enter the password again. A storage error means migration could not be confirmed. Restart and check the saved servers. Settings exports exclude server credentials.
 
 ### File Management
 - **Quick rename** - Easily rename files with prefix/suffix shortcuts
@@ -157,7 +166,11 @@ LiteGallery has two product flavors: **core** (network-free) and **plus** (adds 
 
 ## Testing and Coverage
 
-LiteGallery currently uses JVM unit tests under `app/src/test` for pure Kotlin/Java logic and Robolectric-backed Android tests. There are no committed instrumentation tests under `app/src/androidTest` yet.
+LiteGallery uses JVM and Robolectric tests under `app/src/test` and `app/src/testPlus`. Opt-in instrumentation tests under `app/src/androidTest` and `app/src/androidTestPlus` cover [search](docs/search-performance.md), [large albums](docs/large-album-performance.md) and [network playback](docs/network-playback.md). The [P0 validation report](docs/p0-validation.md) covers credential migration, one-time sign-in, storage permissions, home-to-results timings and the [search soak test](scripts/search-soak.sh).
+
+The [P0 follow-up](docs/p0-search-overlap.md) compares initial search scheduling, first-time indexing and scrolling on the 100,000-photo fixture. It separates the first batch submitted to the grid from the first visible thumbnail.
+
+The [grid rendering report](docs/first-screen-performance.md) covers thumbnail clipping, first-frame timing, short and long scroll checks, and Viewer recovery when Android destroys the folder screen during loading. The [memory and storage report](docs/p0-memory-and-sources.md) compares two 30-minute runs and documents changes to selected photos and removable storage.
 
 ### Run all unit tests
 
@@ -327,7 +340,6 @@ Notes:
 - [ ] Trash bin functionality
 - [ ] Image editing capabilities
 - [ ] Slideshow mode
-- [ ] Search functionality
 - [ ] Album creation and management
 
 ## License

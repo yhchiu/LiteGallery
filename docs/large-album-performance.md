@@ -1,5 +1,7 @@
 # Large local albums
 
+The [grid rendering follow-up](first-screen-performance.md) compares the later thumbnail changes on 100,000 photos using the short and long gestures below. It reports scrolling distance, frame times and memory separately from the earlier indexing experiments.
+
 ## How to reproduce the test
 
 Use a dedicated Android device or emulator. The seed and clean commands replace the benchmark files, so keep personal photos outside `Pictures/LiteGalleryBench`. Use the same device, settings, album and build type for both builds. Wait for indexing to finish in MediaStore and in LiteGallery before measuring. Each run grants media permissions, clears logcat and force-stops the app between samples.

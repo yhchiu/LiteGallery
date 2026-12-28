@@ -1,0 +1,4 @@
+stage,elapsedMs,cycles,early,pid,pssKiB,heapKiB,nativeKiB,maxHeapKiB,gc,liveClosed
+start,11,0,0,2210,112656,11972,19685,196608,0,0
+warm,5461,1,0,2210,178311,54956,42834,196608,1,4
+cycle,600647,195,0,2210,190765,51468,47373,196608,624,3
