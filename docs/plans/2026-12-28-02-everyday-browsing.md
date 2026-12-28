@@ -1,0 +1,79 @@
+# 02 · P1　日常操作與個人化
+
+2026-12-28 ・ [Roadmap 與共用驗收](2026-12-28-roadmap.md) ・ 前置 [01 穩定性](2026-12-28-01-stability-and-security.md) ・ 後續 [03 我的最愛](2026-12-28-03-favorites.md)
+
+**建議先交付首頁分類，逐步開放資料夾設定、瀏覽位置、影片續播和 NAS 捷徑。** 分成五次可獨立驗收的變更。相簿個人化限本機已授權資料夾，NAS 先做明確指定的捷徑。外部一次性開檔、搜尋結果和 NAS 影片首版不自動留歷史。
+
+## 現況、選案與操作
+
+### A　統計卡片快速入口
+
+[HomeOverviewAdapter](../../app/src/main/java/org/iurl/litegallery/HomeOverviewAdapter.kt) 已顯示總數、照片、影片、資料夾、容量與排序，只有排序提供點擊回呼。[MainActivity](../../app/src/main/java/org/iurl/litegallery/MainActivity.kt) 已分開本機統計與虛擬入口。[HomeSearchQueryFactory](../../app/src/main/java/org/iurl/litegallery/HomeSearchQueryFactory.kt) 可建立只有類型的查詢，完全空白會回傳 null。
+
+| 點擊 | 目的地及返回行為 |
+| --- | --- |
+| 照片／影片 | 使用空檔名及 IMAGES／VIDEOS 進入既有全域結果頁，可繼續加條件。返回原首頁位置 |
+| 資料夾 | 展開既有資料夾名稱模式，焦點到搜尋框。清除回到原排序 |
+| 總數／容量 | 首版維持統計文字。05 有清楚的大檔分級後才加入容量入口，不用空查詢強行列出整庫 |
+
+保留數字外的整塊可點區、按下回饋及讀屏名稱。建立索引時維持 `…`，未知數量不可當成零。數量確定為零時顯示原因，不開無意義結果頁。另建分類頁可做不同排版，代價是多一套快照、排序與 Viewer 邏輯，效益不足。**不預先查任何分類，也不先幫使用者建另一份清單。**
+
+### B　整理首頁
+
+目前 [HomeFolderSorter](../../app/src/main/java/org/iurl/litegallery/HomeFolderSorter.kt) 有日期、名稱與大小各兩方向，網路入口有獨立位置。[FolderAdapter](../../app/src/main/java/org/iurl/litegallery/FolderAdapter.kt) 綁定 `MediaFolder.thumbnail`，索引更新會刷新原始封面。把偏好寫回 `folder_index` 短期簡單，但下一次重建會丟失。採獨立偏好，在顯示層組合。
+
+1. 長按本機資料夾或開啟更多選單，可釘選、取消釘選、從首頁隱藏、設定／重設封面。隱藏後提供復原與「管理隱藏資料夾」，即使全部隱藏仍有入口。
+2. **隱藏只改首頁及首頁資料夾搜尋**。全域媒體搜尋、收藏與統計仍涵蓋全部可讀本機媒體。操作前明示這點，不將它描述成保密功能。若要全域排除，須另行評估查詢及統計成本。
+3. 排序優先序為授權有效 → 排除首頁隱藏 → 名稱篩選 → 釘選區 → 一般區 → Plus 網路入口。兩區依目前排序。選「自訂」才啟用拖曳，另提供上移／下移。新資料夾置於區尾，同順位按名稱及路徑決定。搜尋或預覽期間禁止拖曳不完整集合。
+4. 封面從同一相簿的可見圖片選取，另有恢復自動。使用既有縮圖管線。改名沿用經驗證的新參照，移出、刪除、撤權或離線時先用合法預設封面。不得短暫顯示失效的舊封面。預覽和正式資料均套用已啟用的隱藏規則。
+
+### C　記住每本相簿的位置
+
+[FolderViewActivity](../../app/src/main/java/org/iurl/litegallery/FolderViewActivity.kt) 的 `savedListState` 用於清除篩選後回到原處，並未提供跨次開啟的持久位置。單存列表序號便宜，新增照片或分組標題則會指錯。**保存第一個可見媒體的身分與相對偏移**，序號只作提示。
+
+- 設定提供「記住資料夾位置」、清除目前資料夾與清除全部。預設關閉。旋轉時現有狀態優先，指定開啟項目、使用者主動捲動和切換排序優先於磁碟紀錄。
+- 僅在完整、未篩選的本機網格停止捲動時更新記憶體中的候選錨點，離開／背景化時才合併寫入。不要在每幀、每個 bind 或載入首批時寫入。
+- 先顯示正常首屏。目標出現後用既有身分定位與分組映射還原一次。若使用者已操作，禁止晚到的還原搶走位置。佈局、欄數或密度改變時只對準媒體。目標消失時保留預設位置，避免跳向錯誤媒體。不可為定位重新掃描全庫。
+
+### D　影片續播與歷史管理
+
+[VideoViewHolder](../../app/src/main/java/org/iurl/litegallery/VideoViewHolder.kt) 使用單例播放器與 `activeOwner`，播畢會回到零並暫停。Viewer 的 `resumeAfterSeek` 處理拖曳中的播放狀態，不能當作持久化續播。使用者可選「不記錄／詢問續播／自動定位」，預設不記錄。自動定位不改變原有自動播放及手動暫停選擇。
+
+- 先抽出播放器綁定、狀態與儲存時機，再抽手勢判定。手勢層只回傳點擊、拖曳、縮放或取消意圖，沿用既有播放器與 ViewPager2 的事件分派。以相同事件序列驗證縮放時不換頁、拖曳取消不跳轉。切頁、暫停、進背景或釋放播放器前，只記錄已實際播放、仍是當前擁有者且位置有效的影片。用 session 序號阻擋舊回呼。長片可在播放中利用既有進度更新做稀疏檢查點，不開新計時器。
+- 建議初值為已播放 5 秒以上且距片尾超過 10 秒才提供續播，短片與未知時長不自動跳轉。播畢先標記完成，再處理回零回呼，避免覆蓋為零秒未看完。使用者先拖曳或播放時捨棄延遲讀回的位置。
+- 歷史頁按最近播放排序、分頁讀取，支援單筆刪除、清空與關閉時一併清除。建議先保留最近 100 部，寫入時裁剪。撤權時隱去紀錄，重新授權後重驗。只保存實際播放的本機影片，不把預載頁或影片縮圖計入。
+
+### E　Plus 常用資料夾捷徑
+
+[NetworkBrowseActivity](../../app/src/plus/java/org/iurl/litegallery/NetworkBrowseActivity.kt) 的星號目前可新增或刪除伺服器設定，SMB 也可能複製登入設定到另一條路徑。[NfsFileClient](../../app/src/plus/java/org/iurl/litegallery/NfsFileClient.kt) 會比對匯出目錄。另複製書籤實作容易，但密碼更新、同主機不同帳號及刪除行為難以一致。
+
+改為「管理連線」和「加入常用資料夾」兩個動作。Plus 網路頁的常用區僅載入本機標籤。捷徑可改名、排序及移除，移除不刪連線。點擊後才用指定 `serverId`、協定和相對路徑建立請求。從列目錄、開圖到播放都要保持該身分。若底層仍只能依主機推測帳號，有歧義時先要求選定，不能默默使用第一筆。NFS 路徑保留大小寫與 export 邊界。離線允許重試，連線被刪時提示重新指定。既有含路徑的設定仍可開啟，首版不自動合併或刪除。
+
+## 資料與遷移
+
+建議 02A 不改 schema。02B 起在 `MediaIndexDatabase` 做一次可驗證的新增表遷移，暫稱 v4 → v5。下表是欄位草案，`MediaRef` 是 01 定義的少量欄位，`folderKey` 由已驗證來源、儲存區和規範化完整路徑組成。檔案系統路徑不轉小寫。資料夾改名只有明確對照才轉移設定，無證據時保留待使用者重新指定。
+
+| 表或設定 | 最少資料 | 寫入及讀取策略 |
+| --- | --- | --- |
+| `folder_preferences` | folderKey 主鍵、pinned、rank、hidden、可空的 coverRef | 只存有偏好的資料夾。拖曳結束以交易寫變動區段，順位留間距，擠滿才重排。自動封面仍由原索引管理 |
+| `folder_positions` | folderKey 主鍵、anchorRef、offset、排序／分組／檢視模式、更新時間 | 以單一資料夾鍵查詢。取消功能後不再讀寫，清除不影響釘選 |
+| `playback_history` | mediaKey 主鍵、ref 驗證欄位、positionMs、durationMs、lastPlayedAt、completed | 以媒體查單筆，有限筆數容許頁面排序。清除時使待寫入的舊工作失效 |
+| Plus `nas_shortcuts_v1` | shortcutId、serverId、相對路徑、標籤、rank | 使用獨立私有偏好，僅加星才寫。不含密碼、完整登入 URL 或快取縮圖。重新指定時驗證不越出分享根目錄 |
+
+`PlaybackHistoryActivity` 須在主版 `AndroidManifest.xml` 註冊為非匯出頁面。新增表初始空白，不回填每個資料夾或媒體。啟用旗標隨現有設定讀取。若用「曾有自訂」旗標省略首頁查詢，先確認旗標持久化才寫第一筆，清空成功才能關閉，避免誤跳過隱藏設定。啟用後首頁只做一次批量讀取並在背景組合，無逐張／逐資料夾查詢。位置、封面與歷史共用明確的改名、移動、垃圾桶、還原和權限失效事件，03 再擴充同一流程。
+
+## 修改範圍與可交付步驟
+
+| 批次 | 預計修改 | 預計新增 |
+| --- | --- | --- |
+| A | `MainActivity.kt`、`HomeOverviewAdapter.kt`、`header_home_overview.xml`、`HomeSearchQueryFactory.kt` | `HomeQuickFilterTest.kt` |
+| B、C | `MediaIndexDatabase.kt`、`FolderAdapter.kt`、`HomeFolderSorter.kt`、`FolderViewActivity.kt`、`SettingsActivity.kt`、`pref_display.xml` | `FolderPreferenceDao.kt`、`FolderPreferences.kt`、`PersonalMediaChange.kt`、`FolderPositionStore.kt`、`FolderAnchorResolver.kt`、管理與封面選擇介面 |
+| D | `MediaViewerActivity.kt`、`VideoViewHolder.kt`、`MediaViewerAdapter.kt`、`pref_video.xml` | `PlaybackSessionController.kt`、`ViewerGestureController.kt`、`PlaybackHistoryDao.kt`、`PlaybackHistoryActivity.kt` 與版面 |
+| E | Plus `NetworkBrowseActivity.kt`、`NetworkConfigStore.kt`、`SmbClient.kt`、`NfsFileClient.kt`、`activity_network_browse.xml` | Plus `NetworkShortcutStore.kt`、`RemoteLocation.kt`、`NetworkShortcutTest.kt` |
+
+- [ ] A　核對照片、影片結果與現有同條件查詢逐筆一致。點擊前新增分類 SQL／掃描均為 0，索引中與無權限不顯示假數字。
+- [ ] B　測空表升級、重建不清偏好、同名資料夾、全隱藏、預覽切換、重排中斷、移除封面及撤權。記錄有／無偏好時的首次可點封面時間。
+- [ ] C　測十萬張的頭、中、尾、六種排序與各分組。覆蓋新增照片、目標消失、旋轉、返回、快捲與搜尋清除。每次進入最多自動定位一次，無額外媒體讀取。
+- [ ] D　測共用播放器跳頁、播畢、短片、精確拖曳、旋轉、重開程序、關閉歷史與清空競態。檢查寫入次數、首幀與網路播放回歸，禁止每秒落盤。
+- [ ] E　測兩個帳號同主機、相同 share、NFS 巢狀 export、離線、改密碼與刪除連線。未點擊捷徑時遠端連線、列目錄和檔案讀取皆為 0。
+- [ ] 以[共用效能條件](2026-12-28-roadmap.md)驗證每批未使用及已啟用兩條路徑。失敗時分別關閉入口、定位或寫入，保留既有紀錄。隱藏規則讀取失敗時提供重試／重設，不自動展示原本隱藏的資料夾。不得因關閉捷徑而刪除連線。
