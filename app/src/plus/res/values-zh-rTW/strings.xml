@@ -16,6 +16,7 @@
     <string name="smb_connect_to">連線到 %1$s</string>
     <string name="smb_connect">連線</string>
     <string name="smb_save">儲存</string>
+    <string name="smb_save_server">儲存伺服器</string>
     <string name="smb_connection_failed">連線失敗：%1$s</string>
     <string name="smb_connection_test_failed">連線測試失敗</string>
     <string name="smb_server_saved">伺服器已儲存</string>
@@ -40,4 +41,17 @@
     <string name="nfs_error_unreachable">無法連上 NFS 服務。請確認伺服器已啟用 NFS，且防火牆放行 111 與 2049 連接埠。</string>
     <string name="nfs_error_mount_denied">掛載被拒。請檢查匯出點的 IP 允許清單與權限，並在 NAS 的 NFS 設定允許非特權連接埠。</string>
     <string name="nfs_error_access">讀取權限不足。請調整進階 UID/GID 設定或匯出點的 squash 設定。</string>
+    <string name="search_network_directory">搜尋目前目錄</string>
+    <string name="smb_keep_password">留空以保留已儲存的密碼</string>
+    <string name="smb_use_empty_password">清除已儲存的密碼，改用空密碼登入</string>
+    <string name="smb_once_only">僅連線一次，不儲存變更</string>
+    <string name="smb_once">僅本次使用</string>
+    <string name="smb_encryption_failed">連線成功，但無法安全儲存密碼。已儲存的伺服器設定未變更。</string>
+    <string name="smb_unlock_failed">無法讀取已儲存的密碼。請稍後重試或重新輸入。</string>
+    <string name="smb_reenter">請重新輸入密碼</string>
+    <string name="smb_ambiguous">此位置有多個帳號，請從已儲存的伺服器選擇帳號。</string>
+    <string name="smb_bad_settings">伺服器設定損毀。重設會移除所有已儲存的伺服器和密碼，取消則保留原資料。</string>
+    <string name="smb_reset_settings">重設已儲存的伺服器</string>
+    <string name="smb_write_failed">無法確認設定是否寫入，舊密碼可能仍留在裝置上。請重新啟動 App 確認後再試。</string>
+    <string name="smb_save_conflict">設定已變更，請重新開啟伺服器後再試。</string>
 </resources>

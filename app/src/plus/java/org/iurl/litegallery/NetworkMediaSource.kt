@@ -18,8 +18,10 @@ object NetworkMediaSource : MediaSource {
 
     override fun handles(path: String): Boolean = RemotePath.isRemote(path)
 
+    override fun imageCacheScope(): String = NetworkConfigStore.imageCacheScope
+
     override fun homeEntry(context: Context): MediaFolder {
-        val serverCount = NetworkConfigStore.getAllServers(context).size
+        val serverCount = NetworkConfigStore.serverCount(context)
         return MediaFolder(
             name = context.getString(R.string.network_browse_title),
             // Sentinel path routed back to this source via handles(); kept as "smb://"

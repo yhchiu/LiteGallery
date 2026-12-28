@@ -52,14 +52,14 @@ class RemoteImageFetcher(
         try {
             val client = RemoteClients.forUrl(url)
             if (client == null) {
-                callback.onLoadFailed(Exception("No remote client for URL: $url"))
+                callback.onLoadFailed(Exception("No remote client"))
                 return
             }
             val stream = client.openInputStream(context, url)
             inputStream = stream
             callback.onDataReady(stream)
         } catch (e: Exception) {
-            callback.onLoadFailed(e)
+            callback.onLoadFailed(java.io.IOException("Remote image unavailable"))
         }
     }
 

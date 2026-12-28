@@ -76,6 +76,16 @@ class ServerPasswordCipherTest {
     }
 
     @Test
+    fun decryptNeverRequestsKeyCreation() {
+        val ciphertext = ServerPasswordCipher.encrypt("existing")!!
+        ServerPasswordCipher.secretKeySupplier = { create ->
+            assertFalse(create)
+            null
+        }
+        assertNull(ServerPasswordCipher.decrypt(ciphertext))
+    }
+
+    @Test
     fun encrypt_returnsNullWhenKeystoreThrows() {
         ServerPasswordCipher.secretKeySupplier = {
             throw IllegalStateException("Keystore unavailable")

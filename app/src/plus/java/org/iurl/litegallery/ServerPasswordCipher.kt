@@ -28,7 +28,7 @@ object ServerPasswordCipher {
     private const val GCM_TAG_BYTES = GCM_TAG_BITS / 8
 
     /** Hook for JVM unit tests where AndroidKeyStore is unavailable. */
-    internal var secretKeySupplier: () -> SecretKey = ::loadOrCreateKeystoreKey
+    internal var secretKeySupplier: (create: Boolean) -> SecretKey? = ::loadKeystoreKey
 
     /**
      * Encrypts [plaintext] into a Base64 payload, preserving empty strings as empty without
@@ -38,7 +38,7 @@ object ServerPasswordCipher {
         if (plaintext.isEmpty()) return ""
         return try {
             val cipher = Cipher.getInstance(CIPHER_TRANSFORMATION)
-            cipher.init(Cipher.ENCRYPT_MODE, secretKeySupplier())
+            cipher.init(Cipher.ENCRYPT_MODE, secretKeySupplier(true) ?: return null)
             val iv = cipher.iv
             if (iv == null || iv.size != GCM_IV_BYTES) {
                 android.util.Log.e(TAG, "Unexpected GCM IV length: ${iv?.size}")
@@ -50,7 +50,7 @@ object ServerPasswordCipher {
             System.arraycopy(ciphertext, 0, combined, iv.size, ciphertext.size)
             Base64.encodeToString(combined, Base64.NO_WRAP)
         } catch (e: Exception) {
-            android.util.Log.e(TAG, "Failed to encrypt server password", e)
+            android.util.Log.e(TAG, "Failed to encrypt server password")
             null
         }
     }
@@ -67,20 +67,21 @@ object ServerPasswordCipher {
             if (raw.size <= GCM_IV_BYTES + GCM_TAG_BYTES) return null
             val cipher = Cipher.getInstance(CIPHER_TRANSFORMATION)
             val spec = GCMParameterSpec(GCM_TAG_BITS, raw, 0, GCM_IV_BYTES)
-            cipher.init(Cipher.DECRYPT_MODE, secretKeySupplier(), spec)
+            cipher.init(Cipher.DECRYPT_MODE, secretKeySupplier(false) ?: return null, spec)
             val plaintextBytes = cipher.doFinal(raw, GCM_IV_BYTES, raw.size - GCM_IV_BYTES)
             String(plaintextBytes, Charsets.UTF_8)
         } catch (e: Exception) {
-            android.util.Log.e(TAG, "Failed to decrypt server password", e)
+            android.util.Log.e(TAG, "Failed to decrypt server password")
             null
         }
     }
 
     @Synchronized
-    private fun loadOrCreateKeystoreKey(): SecretKey {
+    private fun loadKeystoreKey(create: Boolean): SecretKey? {
         val keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
         (keyStore.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
 
+        if (!create) return null
         val keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
         val spec = KeyGenParameterSpec.Builder(
             KEY_ALIAS,

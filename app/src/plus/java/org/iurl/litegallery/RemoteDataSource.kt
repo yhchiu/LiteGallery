@@ -103,7 +103,7 @@ class RemoteDataSource internal constructor(
         try {
             remoteFile?.close()
         } catch (e: Exception) {
-            android.util.Log.w("RemoteDataSource", "Error closing remote file", e)
+            android.util.Log.w("RemoteDataSource", "Error closing remote file")
         } finally {
             remoteFile = null
             bytesRemaining = 0

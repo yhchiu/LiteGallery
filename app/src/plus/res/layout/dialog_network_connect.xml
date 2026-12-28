@@ -76,7 +76,21 @@
             android:layout_height="wrap_content"
             android:hint="@string/smb_password_hint"
             android:inputType="textPassword"
+            android:saveEnabled="false"
             android:singleLine="true" />
+
+        <CheckBox
+            android:id="@+id/clearPasswordCheckBox"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/smb_use_empty_password"
+            android:visibility="gone" />
+
+        <CheckBox
+            android:id="@+id/onceCheckBox"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/smb_once_only" />
     </LinearLayout>
 
     <LinearLayout

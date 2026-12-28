@@ -272,9 +272,11 @@ class MediaViewerAdapter(
                 // Load image with Glide
                 val context = binding.root.context
                 if (context is android.app.Activity && !context.isDestroyed && !context.isFinishing) {
+                    val signature = "${mediaItem.path}_${mediaItem.dateModified}_${mediaItem.size}"
+                    val scope = MediaSourceRegistry.forPath(mediaItem.path)?.imageCacheScope()
                     val request = Glide.with(context)
                         .load(mediaItem.path)
-                        .signature(ObjectKey("${mediaItem.path}_${mediaItem.dateModified}_${mediaItem.size}"))
+                        .signature(ObjectKey(if (scope == null) signature else "${scope}_$signature"))
                         .fitCenter()
                     if (shouldActivateVideo && onFirstContentReady != null) {
                         request.listener(firstContentReadyListener(binding.photoImageView))

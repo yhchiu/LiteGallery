@@ -63,16 +63,26 @@ interface RemoteFileClient {
 /** Routes a remote URL or a protocol name to the client that owns it. */
 object RemoteClients {
 
-    fun forUrl(url: String): RemoteFileClient? = when {
-        SmbPath.isSmb(url) -> SmbFileClient
-        NfsPath.isNfs(url) -> NfsFileClient
-        else -> null
+    @Volatile
+    @androidx.annotation.VisibleForTesting
+    internal var testClient: RemoteFileClient? = null
+
+    fun forUrl(url: String): RemoteFileClient? {
+        if (BuildConfig.DEBUG) testClient?.let { return it }
+        return when {
+            SmbPath.isSmb(url) -> SmbFileClient
+            NfsPath.isNfs(url) -> NfsFileClient
+            else -> null
+        }
     }
 
-    fun forProtocol(protocol: String): RemoteFileClient? = when (protocol) {
-        NetworkServerConfig.PROTOCOL_SMB -> SmbFileClient
-        NetworkServerConfig.PROTOCOL_NFS -> NfsFileClient
-        else -> null
+    fun forProtocol(protocol: String): RemoteFileClient? {
+        if (BuildConfig.DEBUG) testClient?.let { return it }
+        return when (protocol) {
+            NetworkServerConfig.PROTOCOL_SMB -> SmbFileClient
+            NetworkServerConfig.PROTOCOL_NFS -> NfsFileClient
+            else -> null
+        }
     }
 
     fun all(): List<RemoteFileClient> = listOf(SmbFileClient, NfsFileClient)

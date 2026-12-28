@@ -102,7 +102,21 @@ class NfsFileClientTest {
         assertFalse(NfsFileClient.belongsToHost(NfsFileClient.mountKey(upper), "nas"))
     }
 
+    @Test
+    fun overlappingLoginsForTheSameExportNeedAnExplicitChoice() {
+        NetworkConfigStore.addServer(context, NetworkServerConfig(
+            id = "second", displayName = "alt", host = "nas.local",
+            protocol = NetworkServerConfig.PROTOCOL_NFS, export = "/volume1/photo", uid = 1010
+        ))
+        NetworkConfigStore.select(null)
+        val url = "nfs://nas.local/volume1/photo/a.jpg"
+        assertThrows(NfsFileClient.NfsException::class.java) { NfsFileClient.resolveTarget(context, url) }
+        NetworkConfigStore.select("second")
+        assertEquals(1010, NfsFileClient.resolveTarget(context, url).config.uid)
+    }
+
     private fun clearStore() {
+        NetworkConfigStore.clearMemoryCache()
         context.getSharedPreferences("smb_servers", Context.MODE_PRIVATE)
             .edit().clear().commit()
     }

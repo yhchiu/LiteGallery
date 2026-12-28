@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.res.ColorStateList
 import android.os.Bundle
 import android.view.LayoutInflater
+import android.view.Menu
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
@@ -14,6 +15,8 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.SearchView
+import androidx.core.view.doOnPreDraw
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -21,6 +24,8 @@ import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.iurl.litegallery.databinding.ActivityNetworkBrowseBinding
@@ -41,7 +46,14 @@ class NetworkBrowseActivity : AppCompatActivity() {
     private lateinit var browseAdapter: NetworkBrowseAdapter
     private lateinit var remoteMediaScanner: RemoteMediaScanner
     private var currentPath: String = ""
+    private var directory = emptyList<RemoteFileInfo>()
+    private var filterJob: Job? = null
+    private var directorySearch: MenuItem? = null
+    private var appliedName = ""
     private var isLoading = false
+    private var saving = false
+    private var savedServers = emptyList<NetworkServerConfig>()
+    private var selectedServer: NetworkServerConfig? = null
     private var currentPackKey: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -68,18 +80,39 @@ class NetworkBrowseActivity : AppCompatActivity() {
         remoteMediaScanner = RemoteMediaScanner(this)
 
         setupToolbar()
-        setupAddressBar()
         setupRecyclerView()
-        setupSavedServers()
-        setupSwipeRefresh()
         ThemeHelper.applyRuntimeCustomColors(this)
+        loadSettings()
+    }
 
-        // Handle intent
-        val intentPath = intent.getStringExtra(EXTRA_START_PATH)
-        if (!intentPath.isNullOrBlank()) {
-            binding.addressEditText.setText(intentPath)
-            navigateTo(intentPath)
+    private fun loadSettings() {
+        lifecycleScope.launch {
+            try {
+                savedServers = withContext(Dispatchers.IO) {
+                    NetworkConfigStore.reload(applicationContext)
+                }
+            } catch (failure: ServerStoreException) {
+                showStoreFailure(failure)
+                return@launch
+            }
+            setupAddressBar()
+            setupSavedServers()
+            setupSwipeRefresh()
+            if (savedServers.any { it.credential == ServerCredentialState.Reenter }) {
+                Toast.makeText(this@NetworkBrowseActivity, R.string.smb_unlock_failed, Toast.LENGTH_LONG).show()
+            }
+            intent.getStringExtra(EXTRA_START_PATH)?.takeIf { it.isNotBlank() }?.let { navigateTo(it) }
         }
+    }
+
+    private fun closeLogin() {
+        selectedServer = null
+        NetworkConfigStore.endSession()?.let { SmbClient.disconnect(it) }
+    }
+
+    override fun onDestroy() {
+        closeLogin()
+        super.onDestroy()
     }
 
     override fun onResume() {
@@ -92,6 +125,70 @@ class NetworkBrowseActivity : AppCompatActivity() {
         }
         currentPackKey = newPackKey
         if (ThemeHelper.checkAndRecreateForCustomThemeChange(this)) return
+    }
+
+    override fun onCreateOptionsMenu(menu: Menu): Boolean {
+        val search = SearchView(this).apply {
+            queryHint = getString(R.string.search_network_directory)
+            setOnQueryTextListener(object : SearchView.OnQueryTextListener {
+                override fun onQueryTextSubmit(query: String?): Boolean {
+                    applyNameFilter(query.orEmpty())
+                    clearFocus()
+                    return true
+                }
+                override fun onQueryTextChange(newText: String?): Boolean {
+                    if (newText.isNullOrEmpty() && appliedName.isNotEmpty()) applyNameFilter("")
+                    return true
+                }
+            })
+        }
+        directorySearch = menu.add(R.string.search).apply {
+            setIcon(R.drawable.ic_search)
+            setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM or MenuItem.SHOW_AS_ACTION_COLLAPSE_ACTION_VIEW)
+            actionView = search
+            isVisible = directory.isNotEmpty()
+            setOnActionExpandListener(object : MenuItem.OnActionExpandListener {
+                override fun onMenuItemActionExpand(item: MenuItem) = true
+                override fun onMenuItemActionCollapse(item: MenuItem): Boolean {
+                    if (appliedName.isNotEmpty()) applyNameFilter("")
+                    return true
+                }
+            })
+        }
+        return true
+    }
+
+    private fun clearDirectory() {
+        filterJob?.cancel()
+        directory = emptyList()
+        appliedName = ""
+        directorySearch?.collapseActionView()
+        directorySearch?.isVisible = false
+        browseAdapter.submitList(emptyList())
+    }
+
+    private fun applyNameFilter(name: String) {
+        filterJob?.cancel()
+        appliedName = NameMatcher.normalizePattern(name)
+        val pattern = appliedName
+        val items = directory
+        filterJob = lifecycleScope.launch {
+            val matches = if (pattern.isEmpty()) items else withContext(Dispatchers.Default) {
+                filterRemoteDirectory(items, pattern) { coroutineContext.ensureActive() }
+            }
+            browseAdapter.cacheOnly = true
+            browseAdapter.submitList(matches) {
+                if (pattern.isEmpty()) {
+                    // Let clearing the filter rebind the original rows without a network read.
+                    binding.recyclerView.doOnPreDraw {
+                        if (directory === items && appliedName.isEmpty()) browseAdapter.cacheOnly = false
+                    }
+                }
+            }
+            binding.emptyView.setText(if (pattern.isEmpty()) R.string.smb_empty_folder else R.string.search_no_results)
+            binding.emptyView.visibility = if (matches.isEmpty()) View.VISIBLE else View.GONE
+            binding.recyclerView.visibility = if (matches.isEmpty()) View.GONE else View.VISIBLE
+        }
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
@@ -109,7 +206,9 @@ class NetworkBrowseActivity : AppCompatActivity() {
     }
 
     override fun onBackPressed() {
-        if (currentPath.isNotBlank()) {
+        if (directorySearch?.isActionViewExpanded == true) {
+            directorySearch?.collapseActionView()
+        } else if (currentPath.isNotBlank()) {
             navigateUp()
         } else {
             super.onBackPressed()
@@ -130,9 +229,10 @@ class NetworkBrowseActivity : AppCompatActivity() {
     }
 
     private fun goHome() {
+        closeLogin()
         currentPath = ""
         refreshSavedServers()
-        browseAdapter.submitList(emptyList())
+        clearDirectory()
         binding.recyclerView.visibility = View.GONE
         binding.emptyView.visibility = View.GONE
         binding.addressEditText.setText("")
@@ -176,7 +276,7 @@ class NetworkBrowseActivity : AppCompatActivity() {
 
             if (NfsPath.isNfs(normalized)) {
                 val nfsPath = NfsPath.parse(normalized)
-                if (nfsPath == null) {
+                if (nfsPath == null || '@' in nfsPath.host) {
                     Toast.makeText(
                         this,
                         getString(R.string.smb_invalid_address),
@@ -184,12 +284,16 @@ class NetworkBrowseActivity : AppCompatActivity() {
                     ).show()
                     return@setOnClickListener
                 }
-                val hasConfig = NetworkConfigStore.getAllServers(this).any {
-                    it.isNfs && it.host.equals(nfsPath.host, ignoreCase = true) &&
-                        NfsPath.matchExport(listOf(it.export), nfsPath.fullPath) != null
-                }
-                if (hasConfig) {
-                    navigateTo(normalized)
+                val candidates = savedServers.filter { it.isNfs && it.host.equals(nfsPath.host, true) }
+                val export = NfsPath.matchExport(candidates.map { it.export }, nfsPath.fullPath)
+                if (export != null) {
+                    val matches = candidates.filter { it.export == export }
+                    val target = matches.find { it.id == selectedServer?.id } ?: matches.singleOrNull()
+                    if (target == null) {
+                        Toast.makeText(this, R.string.smb_ambiguous, Toast.LENGTH_LONG).show()
+                    } else {
+                        openServer(target, normalized)
+                    }
                 } else {
                     // No saved export covers this URL: collect one via the add dialog.
                     showAddServerDialog(prefillNfsHost = nfsPath.host)
@@ -199,30 +303,23 @@ class NetworkBrowseActivity : AppCompatActivity() {
 
             // SMB flow
             val smbPath = SmbPath.parse(normalized)
-            if (smbPath == null) {
+            if (smbPath == null || '@' in smbPath.host) {
                 Toast.makeText(this, getString(R.string.smb_invalid_address), Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
 
-            // Check if we have saved credentials for this exact path
-            val allConfigs = NetworkConfigStore.getAllServers(this)
-            val exactConfig = allConfigs.find {
-                !it.isNfs &&
-                    it.host.equals(smbPath.host, ignoreCase = true) &&
-                it.share.equals(smbPath.share, ignoreCase = true) &&
-                it.path.equals(smbPath.path, ignoreCase = true)
-            }
-            if (exactConfig != null) {
+            if (NetworkConfigStore.isTemporary(smbPath.host, smbPath.share)) {
                 navigateTo(normalized)
                 return@setOnClickListener
             }
-
-            // Otherwise, check if we have ANY credentials for this host
-            val hostConfig = allConfigs.find {
-                !it.isNfs && it.host.equals(smbPath.host, ignoreCase = true)
-            }
-            if (hostConfig != null) {
-                navigateTo(normalized)
+            val candidates = matchingServers(smbPath)
+            val config = candidates.find { it.id == selectedServer?.id }
+                ?: candidates.singleOrNull { it.path.equals(smbPath.path, true) }
+                ?: candidates.firstOrNull()?.takeIf { first -> candidates.all { it.accessId == first.accessId } }
+            if (config != null) {
+                openServer(config, normalized)
+            } else if (candidates.isNotEmpty()) {
+                Toast.makeText(this, R.string.smb_ambiguous, Toast.LENGTH_LONG).show()
             } else {
                 val defaultName = smbPath.host + if (smbPath.path.isNotBlank()) " - " + smbPath.path.substringAfterLast('/') else if (smbPath.share.isNotBlank()) " - " + smbPath.share else ""
                 showConnectDialog(smbPath.host, smbPath.share, smbPath.path, defaultName) {
@@ -256,19 +353,14 @@ class NetworkBrowseActivity : AppCompatActivity() {
 
             if (NfsPath.isNfs(address)) {
                 val nfsPath = NfsPath.parse(address) ?: return@setOnClickListener
-                val saved = NetworkConfigStore.getAllServers(this).find {
-                    it.isNfs && it.rootUrl().equals(address.trimEnd('/'), ignoreCase = true)
+                val matches = savedServers.filter {
+                    it.isNfs && it.host.equals(nfsPath.host, true) && it.export == nfsPath.fullPath
                 }
-                if (saved != null) {
-                    NetworkConfigStore.deleteServer(this, saved.id)
-                    RemoteClients.forProtocol(saved.protocol)?.disconnect(saved.host)
-                    Toast.makeText(
-                        this,
-                        getString(R.string.smb_server_removed),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    updateStarButtonState()
-                    refreshSavedServers()
+                val saved = matches.find { it.id == selectedServer?.id } ?: matches.singleOrNull()
+                if (saved == null && matches.isNotEmpty()) {
+                    Toast.makeText(this, R.string.smb_ambiguous, Toast.LENGTH_LONG).show()
+                } else if (saved != null) {
+                    removeServer(saved)
                 } else {
                     showAddServerDialog(prefillNfsHost = nfsPath.host)
                 }
@@ -281,49 +373,51 @@ class NetworkBrowseActivity : AppCompatActivity() {
                 return@setOnClickListener
             }
 
-            val allServers = NetworkConfigStore.getAllServers(this)
-            val exactConfig = allServers.find {
-                !it.isNfs &&
-                    it.host.equals(smbPath.host, ignoreCase = true) &&
-                it.share.equals(smbPath.share, ignoreCase = true) &&
-                it.path.equals(smbPath.path, ignoreCase = true)
-            }
-
-            if (exactConfig != null) {
-                // Already saved -> Delete it
-                NetworkConfigStore.deleteServer(this, exactConfig.id)
-                RemoteClients.forProtocol(exactConfig.protocol)?.disconnect(exactConfig.host)
-                Toast.makeText(this, getString(R.string.smb_server_removed), Toast.LENGTH_SHORT).show()
-                updateStarButtonState()
-                refreshSavedServers()
-            } else {
-                // Not saved -> Add it
-                val defaultName = smbPath.host + if (smbPath.path.isNotBlank()) " - " + smbPath.path.substringAfterLast('/') else if (smbPath.share.isNotBlank()) " - " + smbPath.share else ""
-
-                // If we already have credentials for this host, reuse them
-                val hostConfig = allServers.find {
-                    !it.isNfs && it.host.equals(smbPath.host, ignoreCase = true)
-                }
-                if (hostConfig != null && hostConfig.isAuthenticated) {
-                    val newConfig = hostConfig.copy(
-                        id = "", // generate new id
-                        displayName = defaultName,
-                        share = smbPath.share,
-                        path = smbPath.path
-                    )
-                    NetworkConfigStore.addServer(this, newConfig)
-                    Toast.makeText(this, getString(R.string.smb_server_saved), Toast.LENGTH_SHORT).show()
-                    updateStarButtonState()
-                    refreshSavedServers()
-                } else {
-                    // Prompt for credentials
-                    showConnectDialog(smbPath.host, smbPath.share, smbPath.path, defaultName) {
-                        Toast.makeText(this, getString(R.string.smb_server_saved), Toast.LENGTH_SHORT).show()
-                        updateStarButtonState()
-                        refreshSavedServers()
+            val candidates = matchingServers(smbPath)
+            val exact = candidates.filter { it.rootUrl().equals(smbPath.fullPath, true) }
+            val saved = exact.find { it.id == selectedServer?.id } ?: exact.singleOrNull()
+            val source = candidates.find { it.id == selectedServer?.id } ?: candidates.singleOrNull()
+            val name = smbPath.host + " - " + smbPath.path.ifBlank { smbPath.share }.substringAfterLast('/')
+            when {
+                saved != null -> removeServer(saved)
+                exact.isNotEmpty() -> Toast.makeText(this, R.string.smb_ambiguous, Toast.LENGTH_LONG).show()
+                source != null && source.share.equals(smbPath.share, true) &&
+                    !NetworkConfigStore.isTemporary(smbPath.host, smbPath.share) -> {
+                    changeServers(R.string.smb_server_saved) {
+                        NetworkConfigStore.addBookmark(applicationContext, source, name, smbPath.path)
                     }
                 }
+                else -> showConnectDialog(smbPath.host, smbPath.share, smbPath.path, name) {
+                    navigateTo(smbPath.fullPath)
+                }
             }
+        }
+    }
+
+    private fun matchingServers(path: SmbPath): List<NetworkServerConfig> {
+        val host = savedServers.filter { !it.isNfs && it.host.equals(path.host, true) }
+        return host.filter { it.share.equals(path.share, true) }.ifEmpty { host.filter { it.share.isBlank() } }
+    }
+
+    private fun openServer(server: NetworkServerConfig, address: String) {
+        if (server.credential == ServerCredentialState.Reenter) {
+            showEditServerDialog(server)
+            return
+        }
+        if (isLoading || saving) return
+        closeLogin()
+        selectedServer = server
+        NetworkConfigStore.select(server.id)
+        clearDirectory()
+        navigateTo(address)
+    }
+
+    private fun removeServer(server: NetworkServerConfig) {
+        changeServers(R.string.smb_server_removed, onSuccess = {
+            if (currentPath.isNotBlank()) goHome()
+        }) {
+            NetworkConfigStore.deleteServer(applicationContext, server.id)
+            RemoteClients.forProtocol(server.protocol)?.disconnect(server.host)
         }
     }
 
@@ -334,7 +428,7 @@ class NetworkBrowseActivity : AppCompatActivity() {
             return
         }
         val normalized = if (RemotePath.isRemote(address)) address else "smb://$address"
-        val isSaved = NetworkConfigStore.getAllServers(this).any {
+        val isSaved = savedServers.any {
             it.rootUrl().equals(normalized, ignoreCase = true)
         }
         setSaveServerButtonSaved(isSaved)
@@ -381,7 +475,7 @@ class NetworkBrowseActivity : AppCompatActivity() {
 
     private fun refreshSavedServers() {
         updateStarButtonState()
-        val servers = NetworkConfigStore.getAllServers(this)
+        val servers = savedServers
         if (servers.isEmpty() && currentPath.isBlank()) {
             binding.savedServersLayout.visibility = View.VISIBLE
             binding.savedServersList.visibility = View.GONE
@@ -422,27 +516,15 @@ class NetworkBrowseActivity : AppCompatActivity() {
                 hostText.text = "${server.host}$sharePart$pathPart $connectionInfo"
             }
 
+            if (server.credential == ServerCredentialState.Reenter) {
+                hostText.append(" · " + getString(R.string.smb_reenter))
+            }
             itemView.setOnClickListener {
-                if (server.isNfs) {
+                if (!server.isNfs && server.share.isBlank()) {
                     binding.addressEditText.setText(server.rootUrl())
-                    navigateTo(server.rootUrl())
+                    Toast.makeText(this, R.string.smb_enter_share_name, Toast.LENGTH_SHORT).show()
                 } else {
-                    val address = if (server.share.isNotBlank()) {
-                        val p = if (server.path.isNotBlank()) "/${server.path}" else ""
-                        "smb://${server.host}/${server.share}$p"
-                    } else {
-                        "smb://${server.host}"
-                    }
-                    binding.addressEditText.setText(address)
-                    if (server.share.isNotBlank()) {
-                        binding.connectButton.performClick()
-                    } else {
-                        Toast.makeText(
-                            this,
-                            getString(R.string.smb_enter_share_name),
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
+                    openServer(server, server.rootUrl())
                 }
             }
 
@@ -455,9 +537,7 @@ class NetworkBrowseActivity : AppCompatActivity() {
                     .setTitle(R.string.smb_delete_server_title)
                     .setMessage(getString(R.string.smb_delete_server_message, server.displayName.ifBlank { server.host }))
                     .setPositiveButton(R.string.delete) { _, _ ->
-                        NetworkConfigStore.deleteServer(this, server.id)
-                        RemoteClients.forProtocol(server.protocol)?.disconnect(server.host)
-                        refreshSavedServers()
+                        removeServer(server)
                     }
                     .setNegativeButton(R.string.cancel, null)
                     .show()
@@ -491,6 +571,7 @@ class NetworkBrowseActivity : AppCompatActivity() {
     private fun navigateTo(address: String) {
         if (isLoading) return
 
+        if (address != currentPath) clearDirectory()
         currentPath = address
         binding.addressEditText.setText(address)
         binding.savedServersLayout.visibility = View.GONE
@@ -511,23 +592,43 @@ class NetworkBrowseActivity : AppCompatActivity() {
         lifecycleScope.launch {
             try {
                 val items = remoteMediaScanner.listDirectory(address)
-
+                if (currentPath != address) return@launch
+                filterJob?.cancel()
+                directory = items
+                directorySearch?.isVisible = items.isNotEmpty()
+                browseAdapter.cacheOnly = false
                 if (items.isEmpty()) {
+                    clearDirectory()
+                    binding.emptyView.setText(R.string.smb_empty_folder)
                     binding.emptyView.visibility = View.VISIBLE
                     binding.recyclerView.visibility = View.GONE
+                } else if (appliedName.isNotEmpty()) {
+                    applyNameFilter(appliedName)
                 } else {
                     browseAdapter.submitList(items)
                     binding.recyclerView.visibility = View.VISIBLE
                     binding.emptyView.visibility = View.GONE
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
-                android.util.Log.e("NetworkBrowseActivity", "Failed to navigate to $address", e)
+                if (currentPath != address) return@launch
+                clearDirectory()
+                val locked = generateSequence<Throwable>(e) { it.cause }
+                    .filterIsInstance<ServerStoreException.Locked>().firstOrNull()
+                if (locked != null) {
+                    binding.emptyView.setText(R.string.smb_unlock_failed)
+                    binding.emptyView.visibility = View.VISIBLE
+                    showStoreFailure(locked)
+                    return@launch
+                }
                 val hintRes = if (NfsPath.isNfs(address)) nfsErrorHintRes(e) else null
                 val message = if (hintRes != null) {
                     getString(hintRes)
                 } else {
-                    getString(R.string.smb_connection_failed, e.message ?: "Unknown error")
+                    getString(R.string.smb_connection_test_failed)
                 }
+                binding.emptyView.text = message
                 Toast.makeText(this@NetworkBrowseActivity, message, Toast.LENGTH_LONG).show()
                 binding.emptyView.visibility = View.VISIBLE
                 binding.recyclerView.visibility = View.GONE
@@ -554,7 +655,7 @@ class NetworkBrowseActivity : AppCompatActivity() {
     /** Parent URL of an NFS folder, or null when at (or above) the saved export root. */
     private fun nfsParentOrNull(url: String): String? {
         val nfsPath = NfsPath.parse(url) ?: return null
-        val exports = NetworkConfigStore.getAllServers(this)
+        val exports = savedServers
             .filter { it.isNfs && it.host.equals(nfsPath.host, ignoreCase = true) }
             .map { it.export }
         val export = NfsPath.matchExport(exports, nfsPath.fullPath) ?: return null
@@ -637,14 +738,9 @@ class NetworkBrowseActivity : AppCompatActivity() {
                         exportEdit.showDropDown()
                     }
                 } catch (e: Exception) {
-                    android.util.Log.e(
-                        "NetworkBrowseActivity",
-                        "Export listing failed for $host",
-                        e
-                    )
                     Toast.makeText(
                         this@NetworkBrowseActivity,
-                        getString(R.string.smb_connection_failed, e.message ?: "Unknown"),
+                        getString(R.string.smb_connection_test_failed),
                         Toast.LENGTH_SHORT
                     ).show()
                 } finally {
@@ -669,7 +765,7 @@ class NetworkBrowseActivity : AppCompatActivity() {
         val displayName =
             dialogView.findViewById<EditText>(R.id.displayNameEditText).text.toString().trim()
 
-        if (hostInput.isBlank()) {
+        if (hostInput.contains('@') || hostInput.isBlank()) {
             Toast.makeText(this, R.string.smb_enter_host, Toast.LENGTH_SHORT).show()
             return null
         }
@@ -726,62 +822,145 @@ class NetworkBrowseActivity : AppCompatActivity() {
         )
     }
 
-    /** Save-with-test shared by add and edit. Runs testConnection for the config's protocol. */
+    private fun showStoreFailure(failure: ServerStoreException) {
+        val message = when (failure) {
+            is ServerStoreException.Corrupt -> R.string.smb_bad_settings
+            is ServerStoreException.WriteFailed -> R.string.smb_write_failed
+            is ServerStoreException.Conflict -> R.string.smb_save_conflict
+            is ServerStoreException.Locked -> R.string.smb_unlock_failed
+            is ServerStoreException.Encryption -> R.string.smb_encryption_failed
+        }
+        if (failure is ServerStoreException.Locked) {
+            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+            savedServers.find { it.id == failure.serverId }?.let { showEditServerDialog(it) }
+            return
+        }
+        AlertDialog.Builder(this).setMessage(message).apply {
+            if (failure is ServerStoreException.Corrupt) {
+                setPositiveButton(R.string.smb_reset_settings) { _, _ ->
+                    changeServers(null, onSuccess = { recreate() }) {
+                        NetworkConfigStore.reset(applicationContext)
+                        RemoteClients.all().forEach { it.disconnectAll() }
+                    }
+                }
+            }
+        }.setNegativeButton(R.string.cancel, null).show()
+    }
+
+    private fun changeServers(
+        successMessage: Int?,
+        onSuccess: () -> Unit = {},
+        onEncryptionFailure: (() -> Unit)? = null,
+        action: () -> Unit
+    ) {
+        if (saving) return
+        saving = true
+        lifecycleScope.launch {
+            try {
+                savedServers = withContext(Dispatchers.IO) {
+                    action()
+                    NetworkConfigStore.getAllServers(applicationContext)
+                }
+                refreshSavedServers()
+                if (successMessage != null) {
+                    Toast.makeText(this@NetworkBrowseActivity, successMessage, Toast.LENGTH_SHORT).show()
+                }
+                onSuccess()
+            } catch (failure: ServerStoreException) {
+                if (failure is ServerStoreException.Encryption && onEncryptionFailure != null) {
+                    onEncryptionFailure()
+                } else {
+                    showStoreFailure(failure)
+                }
+            } finally {
+                saving = false
+            }
+        }
+    }
+
+    private fun connectOnce(config: NetworkServerConfig) {
+        closeLogin()
+        SmbClient.disconnect(config.host)
+        NetworkConfigStore.useOnce(config)
+        clearDirectory()
+        navigateTo(config.rootUrl())
+    }
+
     private fun testAndSaveServer(
         config: NetworkServerConfig,
-        isNew: Boolean,
-        previousHost: String? = null,
-        onSuccess: () -> Unit
+        previous: NetworkServerConfig? = null,
+        once: Boolean = false,
+        onSuccess: () -> Unit = {}
     ) {
-        val client = RemoteClients.forProtocol(config.protocol)
-        if (client == null) {
-            Toast.makeText(this, R.string.smb_connection_test_failed, Toast.LENGTH_SHORT).show()
+        val client = RemoteClients.forProtocol(config.protocol) ?: return
+        if (saving || isLoading) return
+        if (config.host.isBlank() || '@' in config.host || '/' in config.host ||
+            (once && config.share.isBlank())) {
+            Toast.makeText(this, R.string.smb_invalid_address, Toast.LENGTH_LONG).show()
             return
         }
         lifecycleScope.launch {
             binding.progressBar.visibility = View.VISIBLE
-            try {
-                val success = withContext(Dispatchers.IO) { client.testConnection(config) }
-                if (success) {
-                    if (isNew) {
-                        NetworkConfigStore.addServer(this@NetworkBrowseActivity, config)
-                    } else {
-                        NetworkConfigStore.updateServer(this@NetworkBrowseActivity, config)
-                    }
-                    // Drop cached sessions/mounts for the host (and any previous host on edit)
-                    // so updated credentials or share bindings take effect immediately.
-                    client.disconnect(config.host)
-                    if (!previousHost.isNullOrBlank() &&
-                        !previousHost.equals(config.host, ignoreCase = true)
-                    ) {
-                        client.disconnect(previousHost)
-                    }
-                    refreshSavedServers()
-                    Toast.makeText(
-                        this@NetworkBrowseActivity,
-                        R.string.smb_server_saved,
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    onSuccess()
-                } else {
-                    val hint = if (config.isNfs) {
-                        R.string.nfs_error_mount_denied
-                    } else {
-                        R.string.smb_connection_test_failed
-                    }
-                    Toast.makeText(this@NetworkBrowseActivity, hint, Toast.LENGTH_LONG).show()
-                }
-            } catch (e: Exception) {
-                Toast.makeText(
-                    this@NetworkBrowseActivity,
-                    getString(R.string.smb_connection_failed, e.message ?: "Unknown"),
-                    Toast.LENGTH_SHORT
-                ).show()
+            saving = true
+            val success = try {
+                withContext(Dispatchers.IO) { client.testConnection(config) }
+            } catch (failure: ServerStoreException) {
+                showStoreFailure(failure)
+                return@launch
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                false
             } finally {
+                saving = false
                 binding.progressBar.visibility = View.GONE
             }
+            if (!success) {
+                val hint = if (config.isNfs) R.string.nfs_error_mount_denied else R.string.smb_connection_test_failed
+                Toast.makeText(this@NetworkBrowseActivity, hint, Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            if (once) connectOnce(config) else persistTestedServer(config, previous, onSuccess)
         }
     }
+
+    private fun persistTestedServer(
+        config: NetworkServerConfig,
+        previous: NetworkServerConfig?,
+        onSuccess: () -> Unit
+    ) {
+        var saved: NetworkServerConfig? = null
+        changeServers(R.string.smb_server_saved, onSuccess = {
+            closeLogin()
+            selectedServer = saved
+            NetworkConfigStore.select(saved?.id)
+            onSuccess()
+        }, onEncryptionFailure = {
+            AlertDialog.Builder(this)
+                .setMessage(R.string.smb_encryption_failed)
+                .setPositiveButton(R.string.retry) { _, _ -> persistTestedServer(config, previous, onSuccess) }
+                .setNegativeButton(R.string.cancel, null)
+                .apply {
+                    if (config.share.isNotBlank()) {
+                        setNeutralButton(R.string.smb_once) { _, _ -> connectOnce(config) }
+                    }
+                }.show()
+        }) {
+            saved = if (previous == null) {
+                NetworkConfigStore.addServer(applicationContext, config)
+            } else {
+                NetworkConfigStore.updateServer(applicationContext, config)
+            }
+            clientDisconnect(config)
+            if (previous != null && !previous.host.equals(config.host, true)) clientDisconnect(previous)
+        }
+    }
+
+    private fun clientDisconnect(config: NetworkServerConfig) {
+        RemoteClients.forProtocol(config.protocol)?.disconnect(config.host)
+    }
+
+    private fun View.onceOnly() = findViewById<android.widget.CheckBox>(R.id.onceCheckBox).isChecked
 
     /** SMB credential prompt used when navigating to an unknown SMB host from the address bar. */
     private fun showConnectDialog(
@@ -824,7 +1003,7 @@ class NetworkBrowseActivity : AppCompatActivity() {
                     password = passwordEdit.text.toString(),
                     isGuest = guestCheckBox.isChecked
                 )
-                testAndSaveServer(config, isNew = true, onSuccess = onSuccess)
+                testAndSaveServer(config, once = dialogView.onceOnly(), onSuccess = onSuccess)
             }
             .setNegativeButton(R.string.cancel, null)
             .show()
@@ -867,13 +1046,24 @@ class NetworkBrowseActivity : AppCompatActivity() {
             val guestCheckBox =
                 dialogView.findViewById<android.widget.CheckBox>(R.id.guestCheckBox)
             usernameEdit.setText(server.username)
-            passwordEdit.setText(server.password)
+            val clear = dialogView.findViewById<android.widget.CheckBox>(R.id.clearPasswordCheckBox)
+            if (server.credential != ServerCredentialState.Empty) {
+                clear.visibility = View.VISIBLE
+                clear.isEnabled = !server.isGuest
+                clear.setOnCheckedChangeListener { _, checked ->
+                    passwordEdit.isEnabled = !checked && !guestCheckBox.isChecked
+                    if (checked) passwordEdit.text.clear()
+                }
+                passwordEdit.setHint(if (server.credential == ServerCredentialState.Reenter)
+                    R.string.smb_reenter else R.string.smb_keep_password)
+            }
             guestCheckBox.isChecked = server.isGuest
             usernameEdit.isEnabled = !server.isGuest
             passwordEdit.isEnabled = !server.isGuest
             guestCheckBox.setOnCheckedChangeListener { _, isChecked ->
                 usernameEdit.isEnabled = !isChecked
-                passwordEdit.isEnabled = !isChecked
+                clear.isEnabled = !isChecked
+                passwordEdit.isEnabled = !isChecked && !clear.isChecked
             }
         }
 
@@ -883,7 +1073,16 @@ class NetworkBrowseActivity : AppCompatActivity() {
             .setPositiveButton(R.string.smb_save) { _, _ ->
                 val config = readConfigFromDialog(dialogView, existingId = server.id)
                     ?: return@setPositiveButton
-                testAndSaveServer(config, isNew = false, previousHost = server.host) {}
+                val cleared = dialogView.findViewById<android.widget.CheckBox>(R.id.clearPasswordCheckBox).isChecked
+                val keep = !config.isNfs && !config.isGuest && !cleared && config.password.isEmpty() &&
+                    server.credential != ServerCredentialState.Empty
+                val edited = config.copy(port = server.port, accessId = server.accessId,
+                    credential = if (keep) server.credential else ServerCredentialState.Empty)
+                if (keep && !server.sameLogin(edited)) {
+                    Toast.makeText(this, R.string.smb_reenter, Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                testAndSaveServer(edited, server, !edited.isNfs && dialogView.onceOnly())
             }
             .setNegativeButton(R.string.cancel, null)
             .show()
@@ -915,10 +1114,22 @@ class NetworkBrowseActivity : AppCompatActivity() {
             .setPositiveButton(R.string.smb_save) { _, _ ->
                 val config = readConfigFromDialog(dialogView, existingId = "")
                     ?: return@setPositiveButton
-                testAndSaveServer(config, isNew = true) {}
+                testAndSaveServer(config, once = !config.isNfs && dialogView.onceOnly())
             }
             .setNegativeButton(R.string.cancel, null)
             .show()
+    }
+}
+
+internal fun filterRemoteDirectory(
+    items: List<RemoteFileInfo>,
+    pattern: String,
+    ensureActive: () -> Unit = {}
+): List<RemoteFileInfo> {
+    val matcher = NameMatcher.compile(pattern) ?: return items
+    return items.filterIndexed { index, item ->
+        if (index % 256 == 0) ensureActive()
+        matcher.matches(item.name)
     }
 }
 
@@ -928,6 +1139,8 @@ class NetworkBrowseActivity : AppCompatActivity() {
 class NetworkBrowseAdapter(
     private val onItemClick: (RemoteFileInfo) -> Unit
 ) : ListAdapter<RemoteFileInfo, NetworkBrowseAdapter.RemoteFileViewHolder>(RemoteFileDiffCallback()) {
+
+    var cacheOnly = false
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RemoteFileViewHolder {
         val view = LayoutInflater.from(parent.context)
@@ -967,6 +1180,7 @@ class NetworkBrowseAdapter(
                     val context = itemView.context
                     if (context is android.app.Activity && !context.isDestroyed && !context.isFinishing) {
                         MediaThumbnails.request(Glide.with(context), model, isRemote = true)
+                            .onlyRetrieveFromCache(cacheOnly)
                             .placeholder(R.drawable.ic_image_placeholder)
                             .error(R.drawable.ic_image_placeholder)
                             .into(thumbnailView)

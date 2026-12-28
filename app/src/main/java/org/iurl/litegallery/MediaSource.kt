@@ -52,6 +52,9 @@ interface MediaSource {
 
     /** Release any held resources (connections, caches) on app shutdown. */
     fun shutdown()
+
+    /** Opaque cache namespace for the current account. */
+    fun imageCacheScope(): String = ""
 }
 
 /** Result of a [MediaSource.rename] attempt. */

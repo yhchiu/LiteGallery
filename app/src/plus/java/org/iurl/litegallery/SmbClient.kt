@@ -77,11 +77,11 @@ object SmbClient {
                 // Use the pipe to enumerate shares if available
                 pipe?.close()
             } catch (e: Exception) {
-                android.util.Log.d("SmbClient", "IPC$ enumeration not available: ${e.message}")
+                android.util.Log.d("SmbClient", "IPC$ enumeration not available")
             }
             shareNames
         } catch (e: Exception) {
-            android.util.Log.e("SmbClient", "Failed to list shares on $host", e)
+            android.util.Log.e("SmbClient", "Failed to list shares")
             emptyList()
         }
     }
@@ -124,8 +124,8 @@ object SmbClient {
                 results
             }
         } catch (e: Exception) {
-            android.util.Log.e("SmbClient", "Failed to list files: $dirPath on $shareName", e)
-            throw SmbException("Failed to list files: ${e.message}", e)
+            android.util.Log.e("SmbClient", "Failed to list files")
+            throw SmbException("Failed to list files", e)
         }
     }
 
@@ -183,8 +183,8 @@ object SmbClient {
                 )
             }
         } catch (e: Exception) {
-            android.util.Log.e("SmbClient", "Failed to open file: $smbPath", e)
-            throw SmbException("Failed to open file: ${e.message}", e)
+            android.util.Log.e("SmbClient", "Failed to open file")
+            throw SmbException("Failed to open file", e)
         }
     }
 
@@ -199,7 +199,7 @@ object SmbClient {
                 info.standardInformation.endOfFile
             }
         } catch (e: Exception) {
-            android.util.Log.e("SmbClient", "Failed to get file size: $smbPath", e)
+            android.util.Log.e("SmbClient", "Failed to get file size")
             -1L
         }
     }
@@ -218,7 +218,8 @@ object SmbClient {
         val newSmbPath = newPath.replace('/', '\\')
 
         return try {
-            executeWithRetry(context, host, shareName) { share ->
+            // Do not replay a rename whose result may have been lost during disconnect.
+            getOrCreateShare(context, host, shareName).let { share ->
                 val file = share.openFile(
                     oldSmbPath,
                     EnumSet.of(AccessMask.GENERIC_ALL, AccessMask.DELETE),
@@ -235,7 +236,7 @@ object SmbClient {
                 true
             }
         } catch (e: Exception) {
-            android.util.Log.e("SmbClient", "Failed to rename: $oldSmbPath -> $newSmbPath", e)
+            android.util.Log.e("SmbClient", "Failed to rename")
             false
         }
     }
@@ -262,6 +263,7 @@ object SmbClient {
         var connection: Connection? = null
         var session: Session? = null
         var share: com.hierynomus.smbj.share.Share? = null
+        val password = config.connectionPassword()
         return try {
             connection = client.connect(config.host, config.port)
             val authContext = if (config.isGuest) {
@@ -269,7 +271,7 @@ object SmbClient {
             } else {
                 AuthenticationContext(
                     config.username,
-                    config.password.toCharArray(),
+                    password.toCharArray(),
                     ""
                 )
             }
@@ -279,7 +281,7 @@ object SmbClient {
             }
             true
         } catch (e: Exception) {
-            android.util.Log.e("SmbClient", "Connection test failed for ${config.host}", e)
+            android.util.Log.e("SmbClient", "Connection test failed")
             false
         } finally {
             try { share?.close() } catch (_: Exception) {}
@@ -292,6 +294,7 @@ object SmbClient {
      * Disconnect all connections and clear caches.
      */
     fun disconnectAll() {
+        NetworkConfigStore.endSession()
         val sharesToClose = shares.values.toList()
         shares.clear()
 
@@ -312,18 +315,19 @@ object SmbClient {
      * Disconnect a specific host (case-insensitive).
      */
     fun disconnect(host: String) {
+        NetworkConfigStore.endSession(host)
         val keysToRemove = shares.keys.filter { belongsToHost(it, host) }
         val sharesToClose = keysToRemove.mapNotNull { shares.remove(it) }
 
         val sessionKeysToRemove = sessions.keys.filter { belongsToHost(it, host) }
         val sessionsToClose = sessionKeysToRemove.mapNotNull { sessions.remove(it) }
 
-        val connToClose = connections.remove(connectionKey(host))
+        val connectionsToClose = connections.keys.filter { belongsToHost(it, host) }.mapNotNull { connections.remove(it) }
 
         Thread {
             sharesToClose.forEach { try { it.close() } catch (_: Exception) {} }
             sessionsToClose.forEach { try { it.close() } catch (_: Exception) {} }
-            connToClose?.let { try { it.close() } catch (_: Exception) {} }
+            connectionsToClose.forEach { try { it.close() } catch (_: Exception) {} }
         }.start()
     }
 
@@ -354,17 +358,17 @@ object SmbClient {
     internal fun connectionKey(host: String): String = normalizeHost(host)
 
     internal fun sessionKey(config: NetworkServerConfig): String =
-        "${normalizeHost(config.host)}|${sessionIdentityKey(config)}"
+        "${normalizeHost(config.host)}|${config.port}|${config.accessId}|${sessionIdentityKey(config)}"
 
     internal fun shareKey(config: NetworkServerConfig, shareName: String): String =
-        "${normalizeHost(config.host)}|${sessionIdentityKey(config)}|${shareName.trim().lowercase(Locale.ROOT)}"
+        "${sessionKey(config)}|${shareName.trim().lowercase(Locale.ROOT)}"
 
     internal fun belongsToHost(cacheKey: String, host: String): Boolean =
         cacheKey.startsWith("${normalizeHost(host)}|")
 
     @Synchronized
     private fun getOrCreateConnection(config: NetworkServerConfig): Connection {
-        val key = connectionKey(config.host)
+        val key = "${connectionKey(config.host)}|${config.port}"
         val existing = connections[key]
         if (existing != null && existing.isConnected) {
             return existing
@@ -397,13 +401,14 @@ object SmbClient {
             Thread { try { existing.close() } catch (_: Exception) {} }.start()
         }
 
+        val password = config.connectionPassword()
         val connection = getOrCreateConnection(config)
         val authContext = if (config.isGuest) {
             AuthenticationContext.guest()
         } else {
             AuthenticationContext(
                 config.username,
-                config.password.toCharArray(),
+                password.toCharArray(),
                 ""
             )
         }
@@ -452,8 +457,10 @@ object SmbClient {
                 msg.contains("Connection reset", ignoreCase = true) || causeMsg.contains("Connection reset", ignoreCase = true) ||
                 msg.contains("Broken pipe", ignoreCase = true) || causeMsg.contains("Broken pipe", ignoreCase = true)) {
                 
-                android.util.Log.w("SmbClient", "SMB connection appears stale, retrying...", e)
+                android.util.Log.w("SmbClient", "SMB connection appears stale, retrying...")
+                val oneTime = NetworkConfigStore.isTemporary(host, shareName)
                 disconnect(host)
+                if (oneTime) throw e
                 val newShare = getOrCreateShare(context, host, shareName)
                 return block(newShare)
             }

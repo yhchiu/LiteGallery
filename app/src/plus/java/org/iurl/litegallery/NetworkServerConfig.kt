@@ -16,8 +16,29 @@ data class NetworkServerConfig(
     val isGuest: Boolean = false,
     val export: String = "",  // NFS: exported path, e.g. "/volume1/photo"
     val uid: Int = 0,         // NFS: AUTH_UNIX uid
-    val gid: Int = 0          // NFS: AUTH_UNIX gid
+    val gid: Int = 0,         // NFS: AUTH_UNIX gid
+    val credential: ServerCredentialState = ServerCredentialState.Empty,
+    val accessId: String = "" // Non-secret cache namespace, rotated on edits
 ) {
+    override fun toString() = "NetworkServerConfig(protocol=$protocol)"
+
+    internal fun sameLogin(other: NetworkServerConfig): Boolean =
+        host.equals(other.host, ignoreCase = true) && port == other.port &&
+            share.equals(other.share, ignoreCase = true) && protocol == other.protocol &&
+            username == other.username && isGuest == other.isGuest
+
+    /** Only called on IO when opening an authenticated session or testing an edit. */
+    internal fun connectionPassword(): String {
+        if (isGuest || isNfs) return ""
+        if (password.isNotEmpty()) return password
+        return when (val saved = credential) {
+            ServerCredentialState.Empty -> ""
+            ServerCredentialState.Reenter -> throw ServerStoreException.Locked(id)
+            is ServerCredentialState.Encrypted -> ServerPasswordCipher.decrypt(saved.payload)
+                ?.takeIf { it.isNotEmpty() } ?: throw ServerStoreException.Locked(id)
+        }
+    }
+
     val isAuthenticated: Boolean
         get() = !isGuest && username.isNotBlank()
 

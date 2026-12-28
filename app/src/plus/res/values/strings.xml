@@ -42,4 +42,17 @@
     <string name="nfs_error_unreachable">NFS service unreachable. Check that NFS is enabled on the server and the firewall allows ports 111 and 2049.</string>
     <string name="nfs_error_mount_denied">Mount denied. Check the export\'s IP allowlist and permissions, and allow connections from non-privileged ports in the NAS NFS settings.</string>
     <string name="nfs_error_access">Read permission denied. Adjust the advanced UID/GID values or the export\'s squash setting.</string>
+    <string name="search_network_directory">Search this directory</string>
+    <string name="smb_keep_password">Leave blank to keep the saved password</string>
+    <string name="smb_use_empty_password">Clear the saved password and sign in with an empty password</string>
+    <string name="smb_once_only">Connect once without saving changes</string>
+    <string name="smb_once">Connect once</string>
+    <string name="smb_encryption_failed">Connection succeeded, but the password could not be saved securely. Saved servers have not changed.</string>
+    <string name="smb_unlock_failed">The saved password is unavailable. Try again later or enter it again.</string>
+    <string name="smb_reenter">Enter the password again</string>
+    <string name="smb_ambiguous">Several accounts match this location. Open a saved server to select an account.</string>
+    <string name="smb_bad_settings">Saved server settings are damaged. Resetting will remove all saved servers and passwords. Cancel to leave them unchanged.</string>
+    <string name="smb_reset_settings">Reset saved servers</string>
+    <string name="smb_write_failed">Could not confirm the settings were saved. Old passwords may still be stored. Restart the app to check before trying again.</string>
+    <string name="smb_save_conflict">These settings have changed. Reopen the server and try again.</string>
 </resources>

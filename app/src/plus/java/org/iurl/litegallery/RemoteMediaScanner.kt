@@ -37,11 +37,7 @@ class RemoteMediaScanner(private val context: Context) {
                 )
             }
         } catch (e: Exception) {
-            android.util.Log.e(
-                "RemoteMediaScanner",
-                "Failed to scan remote media in folder: $folderUrl",
-                e
-            )
+            android.util.Log.e("RemoteMediaScanner", "Failed to scan remote folder")
         }
 
         items.sortedByDescending { it.dateModified }

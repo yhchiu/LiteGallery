@@ -41,19 +41,12 @@ object NfsFileClient : RemoteFileClient {
     )
 
     internal fun resolveTarget(context: Context, url: String): Target {
-        val nfsPath = NfsPath.parse(url) ?: throw NfsException("Invalid NFS URL: $url")
-        val configs = NetworkConfigStore.getAllServers(context)
-            .filter { it.isNfs && it.host.equals(nfsPath.host, ignoreCase = true) }
-        if (configs.isEmpty()) {
-            throw NfsException("No saved NFS server for host: ${nfsPath.host}")
-        }
-        val export = NfsPath.matchExport(configs.map { it.export }, nfsPath.fullPath)
-            ?: throw NfsException(
-                "No saved export matches ${nfsPath.fullPath} on ${nfsPath.host}"
-            )
-        val config = configs.first { it.export == export }
+        val nfsPath = NfsPath.parse(url) ?: throw NfsException("Invalid NFS URL")
+        val config = NetworkConfigStore.resolveExport(context, nfsPath.host, nfsPath.fullPath)
+            ?: throw NfsException("No unambiguous saved export for this location")
+        val export = config.export
         val innerPath = nfsPath.innerPath(export)
-            ?: throw NfsException("Path ${nfsPath.fullPath} is outside export $export")
+            ?: throw NfsException("Path is outside the configured export")
         return Target(config, export, innerPath)
     }
 
@@ -90,7 +83,7 @@ object NfsFileClient : RemoteFileClient {
         } catch (e: NfsException) {
             throw e
         } catch (e: IOException) {
-            android.util.Log.w("NfsFileClient", "NFS mount appears stale, retrying...", e)
+            android.util.Log.w("NfsFileClient", "NFS mount appears stale, retrying...")
             mounts.remove(mountKey(target.config))
             block(Nfs3File(getOrCreateMount(target.config), target.innerPath))
         }
@@ -103,7 +96,7 @@ object NfsFileClient : RemoteFileClient {
                 listDirectory(dir, target)
             }
         } catch (e: Exception) {
-            android.util.Log.e("NfsFileClient", "Failed to list files: $folderUrl", e)
+            android.util.Log.e("NfsFileClient", "Failed to list files")
             throw if (e is NfsException) {
                 e
             } else {
@@ -210,7 +203,7 @@ object NfsFileClient : RemoteFileClient {
     override fun getFileSize(context: Context, fileUrl: String): Long = try {
         withFile(context, fileUrl) { it.lengthEx() }
     } catch (e: Exception) {
-        android.util.Log.e("NfsFileClient", "Failed to get file size: $fileUrl", e)
+        android.util.Log.e("NfsFileClient", "Failed to get file size")
         -1L
     }
 
@@ -227,7 +220,7 @@ object NfsFileClient : RemoteFileClient {
                 .renameTo(Nfs3File(mount, newTarget.innerPath))
         }
     } catch (e: Exception) {
-        android.util.Log.e("NfsFileClient", "Failed to rename: $oldUrl -> $newUrl", e)
+        android.util.Log.e("NfsFileClient", "Failed to rename")
         false
     }
 
@@ -248,11 +241,7 @@ object NfsFileClient : RemoteFileClient {
         ).nullCall()
         true
     } catch (e: Exception) {
-        android.util.Log.e(
-            "NfsFileClient",
-            "Connection test failed for ${config.host}:${config.export}",
-            e
-        )
+        android.util.Log.e("NfsFileClient", "Connection test failed")
         false
     }
 

@@ -27,6 +27,12 @@ object MediaThumbnails {
             .load(model)
             .diskCacheStrategy(diskCacheStrategy(isRemote))
             .centerCrop()
+            .apply {
+                if (isRemote && model is String) {
+                    val scope = MediaSourceRegistry.forPath(model)?.imageCacheScope()
+                    if (!scope.isNullOrEmpty()) signature(com.bumptech.glide.signature.ObjectKey(scope))
+                }
+            }
 
     /**
      * A remote thumbnail is decoded from the whole picture read over the network. Glide's default

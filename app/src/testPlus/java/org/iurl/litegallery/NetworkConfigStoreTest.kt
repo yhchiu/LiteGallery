@@ -1,6 +1,8 @@
 package org.iurl.litegallery
 
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
 import androidx.test.core.app.ApplicationProvider
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -9,6 +11,8 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertThrows
+import org.json.JSONArray
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -161,12 +165,16 @@ class NetworkConfigStoreTest {
     }
 
     @Test
-    fun getAllServers_returnsEmptyListForMalformedJson() {
+    fun malformedJsonBlocksReadingAndWritingUntilExplicitReset() {
         context.getSharedPreferences("smb_servers", Context.MODE_PRIVATE)
             .edit()
             .putString("servers_json", "{not json")
             .commit()
 
+        assertThrows(ServerStoreException.Corrupt::class.java) { NetworkConfigStore.getAllServers(context) }
+        assertThrows(ServerStoreException.Corrupt::class.java) { NetworkConfigStore.addServer(context, login) }
+        assertEquals("{not json", rawStoredJson())
+        NetworkConfigStore.reset(context)
         assertTrue(NetworkConfigStore.getAllServers(context).isEmpty())
     }
 
@@ -252,7 +260,7 @@ class NetworkConfigStoreTest {
         assertFalse(rawStoredJson().contains("top-secret-value"))
 
         NetworkConfigStore.clearMemoryCache()
-        assertEquals("top-secret-value", NetworkConfigStore.getServerById(context, saved.id)?.password)
+        assertEquals("top-secret-value", NetworkConfigStore.getServerById(context, saved.id)?.connectionPassword())
     }
 
     @Test
@@ -268,36 +276,31 @@ class NetworkConfigStoreTest {
 
         val loaded = NetworkConfigStore.getAllServers(context)
 
-        assertEquals("legacy-pass", loaded.single().password)
+        assertEquals("", loaded.single().password)
+        assertEquals("legacy-pass", loaded.single().connectionPassword())
         assertFalse(rawStoredJson().contains("legacy-pass"))
 
         NetworkConfigStore.clearMemoryCache()
-        assertEquals("legacy-pass", NetworkConfigStore.getServerById(context, "old")?.password)
+        assertEquals("legacy-pass", NetworkConfigStore.getServerById(context, "old")?.connectionPassword())
     }
 
     @Test
-    fun addServer_fallsBackToLegacyStorageWhenKeystoreFails() {
-        ServerPasswordCipher.secretKeySupplier = {
-            throw IllegalStateException("Keystore unavailable")
+    fun encryptionFailureNeverWritesOrOverwritesAPassword() {
+        val saved = NetworkConfigStore.addServer(context, login)
+        val before = rawStoredJson()
+        ServerPasswordCipher.secretKeySupplier = { error("unavailable") }
+        assertThrows(ServerStoreException.Encryption::class.java) {
+            NetworkConfigStore.addServer(context, login.copy(id = "new"))
         }
-
-        NetworkConfigStore.addServer(
-            context,
-            NetworkServerConfig(
-                id = "fallback",
-                displayName = "NAS",
-                host = "nas.example",
-                username = "alice",
-                password = "keep-me"
-            )
-        )
-
-        NetworkConfigStore.clearMemoryCache()
-        assertEquals("keep-me", NetworkConfigStore.getServerById(context, "fallback")?.password)
+        assertThrows(ServerStoreException.Encryption::class.java) {
+            NetworkConfigStore.updateServer(context, saved.copy(password = "replacement"))
+        }
+        assertEquals(before, rawStoredJson())
+        assertFalse(before.contains("private-test"))
     }
 
     @Test
-    fun getAllServers_returnsEmptyPasswordWhenKeyCannotDecryptWithoutDroppingEntry() {
+    fun failedDecryptionNeverBecomesAnEmptyPassword() {
         NetworkConfigStore.addServer(
             context,
             NetworkServerConfig(
@@ -314,7 +317,12 @@ class NetworkConfigStoreTest {
         val loaded = NetworkConfigStore.getServerById(context, "restored")
 
         assertEquals("nas.example", loaded?.host)
-        assertEquals("", loaded?.password)
+        assertThrows(ServerStoreException.Locked::class.java) { loaded!!.connectionPassword() }
+        val cipher = JSONArray(rawStoredJson()).getJSONObject(0).getString("passwordEnc")
+        NetworkConfigStore.addServer(context, login.copy(id = "other", isGuest = true))
+        assertEquals(cipher, JSONArray(rawStoredJson()).getJSONObject(0).getString("passwordEnc"))
+        ServerPasswordCipher.secretKeySupplier = { testKey(0) }
+        assertEquals("secret", NetworkConfigStore.getServerById(context, "restored")!!.connectionPassword())
     }
 
     @Test
@@ -337,14 +345,14 @@ class NetworkConfigStoreTest {
         val loadsAfterSave = keyLoads
 
         repeat(5) {
-            assertEquals("secret", NetworkConfigStore.getAllServers(context).single().password)
+            assertEquals("", NetworkConfigStore.getAllServers(context).single().password)
         }
 
         assertEquals(loadsAfterSave, keyLoads)
     }
 
     @Test
-    fun getSmbServerForShare_selectsShareSpecificLoginOrFallsBackToHost() {
+    fun getSmbServerForShareNeverGuessesAnotherAccount() {
         NetworkConfigStore.addServer(
             context,
             NetworkServerConfig(
@@ -391,8 +399,7 @@ class NetworkConfigStoreTest {
         assertEquals("alice", NetworkConfigStore.getSmbServerForShare(context, "192.0.2.10", "Alice")?.id)
         assertEquals("bob", NetworkConfigStore.getSmbServerForShare(context, "192.0.2.10", "bob")?.id)
         assertEquals("pub", NetworkConfigStore.getSmbServerForShare(context, "192.0.2.10", "PUBLIC")?.id)
-        // Unknown share on the same host falls back to the first SMB config (skipping NFS).
-        assertEquals("alice", NetworkConfigStore.getSmbServerForShare(context, "192.0.2.10", "OtherShare")?.id)
+        assertNull(NetworkConfigStore.getSmbServerForShare(context, "192.0.2.10", "OtherShare"))
         assertNull(NetworkConfigStore.getSmbServerForShare(context, "other.example", "Photos"))
     }
 
@@ -403,6 +410,186 @@ class NetworkConfigStoreTest {
 
         assertEquals("alice", SmbClient.sessionIdentityKey(named))
         assertNotEquals(SmbClient.sessionIdentityKey(named), SmbClient.sessionIdentityKey(guest))
+    }
+
+    private val login = NetworkServerConfig("one", "test", "nas.local", share = "photos",
+        username = "user", password = "private-test")
+
+    private fun seed(rows: String) {
+        context.getSharedPreferences("smb_servers", Context.MODE_PRIVATE)
+            .edit().putString("servers_json", rows).commit()
+    }
+
+    @Test
+    fun homeCountNeverMigratesAndUnavailableKeyRemovesLegacySecretOnlyOnOpen() {
+        val old = """[{"id":"a","host":"nas","password":"private-test"}]"""
+        seed(old)
+        var loads = 0
+        ServerPasswordCipher.secretKeySupplier = { loads++; null }
+        assertEquals(1, NetworkConfigStore.serverCount(context))
+        assertEquals(0, loads)
+        assertEquals(old, rawStoredJson())
+        val saved = NetworkConfigStore.getAllServers(context).single()
+        assertEquals("nas", saved.host)
+        assertEquals(ServerCredentialState.Reenter, saved.credential)
+        assertFalse(rawStoredJson().contains("private-test"))
+        assertFalse(JSONArray(rawStoredJson()).getJSONObject(0).has("password"))
+        NetworkConfigStore.clearMemoryCache()
+        assertThrows(ServerStoreException.Locked::class.java) {
+            NetworkConfigStore.getAllServers(context).single().connectionPassword()
+        }
+    }
+
+    @Test
+    fun ciphertextWinsEvenIfDamagedAndPlaintextIsPresent() {
+        seed("""[{"id":"one","host":"nas","password":"private-test","passwordEnc":"bad"}]""")
+        val config = NetworkConfigStore.getAllServers(context).single()
+        assertThrows(ServerStoreException.Locked::class.java) { config.connectionPassword() }
+        assertFalse(rawStoredJson().contains("private-test"))
+        assertEquals("bad", JSONArray(rawStoredJson()).getJSONObject(0).getString("passwordEnc"))
+    }
+
+    @Test
+    fun invalidRowsAreNotDroppedDuringMigration() {
+        val legacy = """{"id":"one","host":"nas","password":"private-test"}"""
+        for (bad in listOf(legacy, "null", """{"host":""}""", """{"host":"nas","passwordEnc":42}""")) {
+            val raw = "[$legacy,$bad]"
+            seed(raw)
+            assertThrows(ServerStoreException.Corrupt::class.java) { NetworkConfigStore.getAllServers(context) }
+            assertEquals(raw, rawStoredJson())
+        }
+    }
+
+    @Test
+    fun editsKeepTheCiphertextUnlessExplicitlyReplacedOrCleared() {
+        val saved = NetworkConfigStore.addServer(context, login)
+        val before = JSONArray(rawStoredJson()).getJSONObject(0).getString("passwordEnc")
+        ServerPasswordCipher.secretKeySupplier = { throw AssertionError("no encryption needed") }
+        val edited = NetworkConfigStore.updateServer(context, saved.copy(displayName = "changed"))
+        assertEquals(before, JSONArray(rawStoredJson()).getJSONObject(0).getString("passwordEnc"))
+        assertThrows(ServerStoreException.Locked::class.java) {
+            NetworkConfigStore.updateServer(context, edited.copy(host = "other"))
+        }
+        NetworkConfigStore.updateServer(context, edited.copy(credential = ServerCredentialState.Empty))
+        assertEquals("", NetworkConfigStore.getAllServers(context).single().connectionPassword())
+        assertFalse(rawStoredJson().contains(before))
+    }
+
+    @Test
+    fun guestAndNfsDoNotKeepStrayPasswords() {
+        ServerPasswordCipher.secretKeySupplier = { throw AssertionError("no key required") }
+        NetworkConfigStore.addServer(context, login.copy(isGuest = true))
+        NetworkConfigStore.addServer(context, login.copy(id = "two", protocol = "nfs", export = "/share"))
+        assertTrue(NetworkConfigStore.getAllServers(context).all { it.connectionPassword().isEmpty() })
+        assertFalse(rawStoredJson().contains("private-test"))
+    }
+
+    @Test
+    fun concurrentAddsDoNotLoseRecords() {
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
+        try {
+            (1..12).map { i -> pool.submit {
+                NetworkConfigStore.addServer(context, login.copy(id = i.toString(), isGuest = true))
+            } }.forEach { it.get() }
+            NetworkConfigStore.clearMemoryCache()
+            assertEquals(12, NetworkConfigStore.getAllServers(context).map { it.id }.toSet().size)
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun commitReturningFalseBlocksEvenAfterMemoryCacheClear() {
+        val prefs = context.getSharedPreferences("smb_servers", Context.MODE_PRIVATE)
+        val failing = object : SharedPreferences by prefs {
+            override fun edit(): SharedPreferences.Editor {
+                val real = prefs.edit()
+                return object : SharedPreferences.Editor by real {
+                    override fun putString(key: String?, value: String?): SharedPreferences.Editor {
+                        real.putString(key, value)
+                        return this
+                    }
+                    override fun commit(): Boolean {
+                        // Model a failed commit whose changed value is still visible in memory.
+                        real.apply()
+                        return false
+                    }
+                }
+            }
+        }
+        val wrapped = object : ContextWrapper(context) {
+            override fun getSharedPreferences(name: String?, mode: Int) = failing
+        }
+        seed("""[{"id":"old","host":"nas","password":"private-test"}]""")
+        assertThrows(ServerStoreException.WriteFailed::class.java) {
+            NetworkConfigStore.getAllServers(wrapped)
+        }
+        NetworkConfigStore.clearMemoryCache()
+        assertThrows(ServerStoreException.WriteFailed::class.java) { NetworkConfigStore.getAllServers(wrapped) }
+        assertThrows(ServerStoreException.WriteFailed::class.java) { NetworkConfigStore.addServer(wrapped, login) }
+        assertEquals(0, NetworkConfigStore.serverCount(wrapped))
+    }
+
+    @Test
+    fun temporaryLoginIsBoundToShareAndNeverPersisted() {
+        NetworkConfigStore.useOnce(login)
+        val temporary = NetworkConfigStore.getSmbServerForShare(context, "nas.local", "PHOTOS")
+        assertEquals("private-test", temporary?.connectionPassword())
+        assertNull(NetworkConfigStore.getSmbServerForShare(context, "nas.local", "other"))
+        assertFalse(temporary.toString().contains("private-test"))
+        assertTrue(rawStoredJson().isBlank())
+        SmbClient.disconnect(login.host)
+        assertNull(NetworkConfigStore.getSmbServerForShare(context, "nas.local", "photos"))
+    }
+
+    @Test
+    fun ambiguityRequiresExplicitSelectionAndChangesCacheKeys() {
+        val a = NetworkConfigStore.addServer(context, login)
+        val b = NetworkConfigStore.addServer(context, login.copy(id = "two", username = "second"))
+        assertNull(NetworkConfigStore.getSmbServerForShare(context, a.host, a.share))
+        NetworkConfigStore.select(b.id)
+        assertEquals(b, NetworkConfigStore.getSmbServerForShare(context, a.host, a.share))
+        val scope = NetworkConfigStore.imageCacheScope
+        NetworkConfigStore.select(a.id)
+        assertNotEquals(scope, NetworkConfigStore.imageCacheScope)
+        val updated = NetworkConfigStore.updateServer(context, a.copy(password = "new"))
+        assertNotEquals(SmbClient.sessionKey(a), SmbClient.sessionKey(updated))
+    }
+
+    @Test
+    fun bookmarkReusesOnlyExistingCiphertextAndRejectsStaleDescriptors() {
+        val a = NetworkConfigStore.addServer(context, login)
+        ServerPasswordCipher.secretKeySupplier = { throw AssertionError("no key access") }
+        NetworkConfigStore.addBookmark(context, a, "Trips", "Trips")
+        assertEquals(2, NetworkConfigStore.getAllServers(context).size)
+        assertEquals(a.credential, NetworkConfigStore.getAllServers(context).last().credential)
+        assertThrows(ServerStoreException.Conflict::class.java) {
+            NetworkConfigStore.addBookmark(context, a.copy(host = "changed"), "", "")
+        }
+    }
+
+    @Test
+    fun settingsExportDoesNotIncludeSavedServersOrCredentials() {
+        NetworkConfigStore.addServer(context, login)
+        val stream = java.io.ByteArrayOutputStream()
+        assertTrue(SettingsExportImportHelper(context).exportSettings(stream))
+        val output = stream.toString("UTF-8")
+        assertFalse(output.contains("private-test"))
+        assertFalse(output.contains("nas.local"))
+        assertFalse(output.contains("passwordEnc"))
+        assertFalse(output.contains("servers_json"))
+    }
+
+    @Test
+    fun interruptedUpdateCannotEraseAnotherEditorsPassword() {
+        val original = NetworkConfigStore.addServer(context, login)
+        val replacement = NetworkConfigStore.updateServer(context, original.copy(password = "replacement"))
+        assertThrows(ServerStoreException.Conflict::class.java) {
+            NetworkConfigStore.updateServer(context, original.copy(displayName = "old edit"))
+        }
+        NetworkConfigStore.clearMemoryCache()
+        assertEquals(replacement, NetworkConfigStore.getAllServers(context).single())
+        assertEquals("replacement", replacement.connectionPassword())
     }
 
     private fun clearStore() {
