@@ -359,16 +359,18 @@ class MediaAdapter(
 
     private fun applySelectionState(root: android.view.View, skeleton: MediaItemSkeleton) {
         val selected = isItemSelected?.invoke(skeleton) == true
-        val thumbnail = root.findViewById<ShapeableImageView>(R.id.thumbnailImageView)
+        val thumbnail = root.findViewById<android.widget.ImageView>(R.id.thumbnailImageView)
 
         root.isSelected = selected
         root.alpha = 1f
-        if (selected) {
-            thumbnail?.strokeColor = ColorStateList.valueOf(selectionStrokeColor(root.context))
-            thumbnail?.strokeWidth = SELECTION_STROKE_DP * root.resources.displayMetrics.density
-        } else {
-            thumbnail?.strokeColor = null
-            thumbnail?.strokeWidth = 0f
+        val color = if (selected) selectionStrokeColor(root.context) else null
+        val width = if (selected) SELECTION_STROKE_DP * root.resources.displayMetrics.density else 0f
+        when (thumbnail) {
+            is GridThumbnailView -> thumbnail.setSelectionStroke(color, width)
+            is ShapeableImageView -> {
+                thumbnail.strokeColor = color?.let { ColorStateList.valueOf(it) }
+                thumbnail.strokeWidth = width
+            }
         }
     }
 
