@@ -1158,6 +1158,7 @@ class FolderViewActivity : AppCompatActivity() {
         } else {
             if (binding.recyclerView.adapter != mediaAdapter) {
                 binding.recyclerView.adapter = mediaAdapter
+                groupedMediaAdapter.releaseItems()
             }
             mediaAdapter.viewMode = currentViewMode
             mediaAdapter.submitList(result.sortedMediaItems, bypassDiff = bypassDiff) {
@@ -1171,6 +1172,7 @@ class FolderViewActivity : AppCompatActivity() {
     private fun submitFirstScreen(items: ArrayList<MediaItemSkeleton>) {
         if (binding.recyclerView.adapter != mediaAdapter) {
             binding.recyclerView.adapter = mediaAdapter
+            groupedMediaAdapter.releaseItems()
         }
         mediaAdapter.viewMode = currentViewMode
         disableFastScrollerForListMutation()

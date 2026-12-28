@@ -70,9 +70,18 @@ class GroupedMediaAdapter(
     private var indexedList: List<FolderDisplayItem>? = null
     private var indexByPath = HashMap<String, Int>()
 
+    init {
+        // A later list may never request metadata. Retire the previous path index
+        // on commit rather than keeping its paths and display rows until a lookup.
+        differ.addListListener { previous, _ ->
+            if (indexedList === previous) {
+                indexedList = null
+                indexByPath = HashMap()
+            }
+        }
+    }
+
     internal fun releaseItems() {
-        indexedList = null
-        indexByPath = HashMap()
         // Submitting null invalidates outstanding diffs without diffing the outgoing list.
         differ.submitList(null)
     }
@@ -115,7 +124,7 @@ class GroupedMediaAdapter(
         val inflater = LayoutInflater.from(parent.context)
         return when (viewType) {
             VIEW_TYPE_HEADER -> HeaderViewHolder(ItemGroupHeaderBinding.inflate(inflater, parent, false))
-            VIEW_TYPE_GRID -> GridViewHolder(ItemMediaBinding.inflate(inflater, parent, false))
+            VIEW_TYPE_GRID -> GridViewHolder(ItemMediaBinding.inflate(inflater, parent, false), parent)
             VIEW_TYPE_LIST -> ListViewHolder(ItemMediaListBinding.inflate(inflater, parent, false))
             VIEW_TYPE_DETAILED -> DetailedViewHolder(ItemMediaDetailedBinding.inflate(inflater, parent, false))
             else -> throw IllegalArgumentException("Unknown view type: $viewType")
@@ -130,7 +139,7 @@ class GroupedMediaAdapter(
                 val metadata = if (skeleton.isVideo || holder is DetailedViewHolder) MediaMetadataCache.get(skeleton) else null
 
                 when (holder) {
-                    is GridViewHolder -> holder.bind(item, metadata)
+                    is GridViewHolder -> holder.bind(item, metadata, position)
                     is ListViewHolder -> holder.bind(item, metadata)
                     is DetailedViewHolder -> {
                         holder.bind(item, metadata ?: skeleton.toBaselineMediaItem())
@@ -165,12 +174,18 @@ class GroupedMediaAdapter(
         }
     }
 
-    inner class GridViewHolder(private val binding: ItemMediaBinding) :
+    inner class GridViewHolder(private val binding: ItemMediaBinding, private val list: ViewGroup) :
         RecyclerView.ViewHolder(binding.root) {
 
-        fun bind(displayItem: FolderDisplayItem.Media, mediaItem: MediaItem?) {
+        fun bind(displayItem: FolderDisplayItem.Media, mediaItem: MediaItem?, position: Int) {
             val skeleton = displayItem.skeleton
-            bindThumbnail(binding, skeleton, mediaItem)
+            MediaThumbnails.bindGrid(binding.thumbnailImageView, skeleton, list, position)
+            bindVideoOverlay(
+                isVideo = skeleton.isVideo,
+                duration = mediaItem?.getFormattedDuration().orEmpty(),
+                playIcon = binding.playIcon,
+                durationView = binding.durationTextView
+            )
 
             binding.sourceBadgeTextView.visibility = android.view.View.GONE
             binding.sourceBadgeTextView.contentDescription = null
@@ -229,24 +244,6 @@ class GroupedMediaAdapter(
                 onMediaClick(skeleton, displayItem.mediaIndex)
             }
         }
-    }
-
-    private fun bindThumbnail(binding: ItemMediaBinding, skeleton: MediaItemSkeleton, mediaItem: MediaItem?) {
-        if (skeleton.isRemote && skeleton.isVideo) {
-            binding.thumbnailImageView.setImageResource(R.drawable.ic_image_placeholder)
-        } else {
-            MediaThumbnails.request(Glide.with(binding.root.context), skeleton)
-                .placeholder(R.drawable.ic_image_placeholder)
-                .error(R.drawable.ic_image_placeholder)
-                .into(binding.thumbnailImageView)
-        }
-
-        bindVideoOverlay(
-            isVideo = skeleton.isVideo,
-            duration = mediaItem?.getFormattedDuration().orEmpty(),
-            playIcon = binding.playIcon,
-            durationView = binding.durationTextView
-        )
     }
 
     private fun bindThumbnail(binding: ItemMediaListBinding, skeleton: MediaItemSkeleton, mediaItem: MediaItem?) {

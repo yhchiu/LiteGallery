@@ -165,7 +165,7 @@ class MediaAdapter(
         return when (viewType) {
             VIEW_TYPE_GRID -> {
                 val binding = ItemMediaBinding.inflate(LayoutInflater.from(parent.context), parent, false)
-                GridViewHolder(binding)
+                GridViewHolder(binding, parent)
             }
             VIEW_TYPE_LIST -> {
                 val binding = ItemMediaListBinding.inflate(LayoutInflater.from(parent.context), parent, false)
@@ -215,18 +215,11 @@ class MediaAdapter(
     }
 
     // Grid View Holder
-    inner class GridViewHolder(private val binding: ItemMediaBinding) :
+    inner class GridViewHolder(private val binding: ItemMediaBinding, private val list: ViewGroup) :
         RecyclerView.ViewHolder(binding.root) {
 
         fun bind(skeleton: MediaItemSkeleton, mediaItem: MediaItem?, position: Int) {
-            if (skeleton.isRemote && skeleton.isVideo) {
-                binding.thumbnailImageView.setImageResource(R.drawable.ic_image_placeholder)
-            } else {
-                MediaThumbnails.request(Glide.with(binding.root.context), skeleton)
-                    .placeholder(R.drawable.ic_image_placeholder)
-                    .error(R.drawable.ic_image_placeholder)
-                    .into(binding.thumbnailImageView)
-            }
+            MediaThumbnails.bindGrid(binding.thumbnailImageView, skeleton, list, position)
 
             if (skeleton.isVideo) {
                 binding.playIcon.visibility = android.view.View.VISIBLE

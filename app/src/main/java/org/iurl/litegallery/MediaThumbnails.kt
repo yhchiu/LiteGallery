@@ -3,6 +3,10 @@ package org.iurl.litegallery
 import android.graphics.drawable.Drawable
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ImageView
+import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import com.bumptech.glide.Glide
 import com.bumptech.glide.ListPreloader
 import com.bumptech.glide.RequestBuilder
 import com.bumptech.glide.RequestManager
@@ -34,6 +38,29 @@ object MediaThumbnails {
                 }
             }
 
+    internal fun bindGrid(image: ImageView, item: MediaItemSkeleton, list: ViewGroup, position: Int) {
+        val glide = Glide.with(image.context)
+        if (item.isVideo && item.isRemote) {
+            glide.clear(image)
+            image.setImageResource(R.drawable.ic_image_placeholder)
+            return
+        }
+        gridRequest(glide, item, list, position)
+            .placeholder(R.drawable.ic_image_placeholder)
+            .error(R.drawable.ic_image_placeholder)
+            .into(image)
+    }
+
+    /** A recycled view can still have the previous column's width at bind time. */
+    internal fun gridRequest(
+        manager: RequestManager, skeleton: MediaItemSkeleton, list: ViewGroup, position: Int
+    ): RequestBuilder<Drawable> {
+        val builder = request(manager, skeleton)
+        val span = targetSpan(list, position) ?: return builder
+        val size = laidOutSize(list, span) ?: return builder
+        return builder.override(size[0], size[1])
+    }
+
     /**
      * A remote thumbnail is decoded from the whole picture read over the network. Glide's default
      * (AUTOMATIC) keeps that whole picture in the disk cache and no thumbnail, so a large network
@@ -55,15 +82,15 @@ object MediaThumbnails {
         val modelProvider = object : ListPreloader.PreloadModelProvider<MediaItemSkeleton> {
             override fun getPreloadItems(position: Int): MutableList<MediaItemSkeleton> {
                 val item = itemAt(position)
-                return if (item == null || (item.isRemote && item.isVideo)) mutableListOf() else mutableListOf(item)
+                return if (item == null || (item.isVideo && item.isRemote)) mutableListOf() else mutableListOf(item)
             }
 
             override fun getPreloadRequestBuilder(item: MediaItemSkeleton): RequestBuilder<Drawable> =
                 request(requestManager, item)
         }
         // Null (nothing laid out yet) skips the preload instead of loading at a wrong size.
-        val sizeProvider = ListPreloader.PreloadSizeProvider<MediaItemSkeleton> { _, _, _ ->
-            boundThumbnailSize(list)
+        val sizeProvider = ListPreloader.PreloadSizeProvider<MediaItemSkeleton> { _, position, _ ->
+            boundThumbnailSize(list, position)
         }
         return RecyclerViewPreloader(requestManager, modelProvider, sizeProvider, PRELOAD_AHEAD)
     }
@@ -73,9 +100,25 @@ object MediaThumbnails {
      * first item is laid out. Reading it from the list follows the view mode (grid, list,
      * detailed), the column count and the screen width without knowing any of them.
      */
-    fun boundThumbnailSize(list: ViewGroup): IntArray? {
+    fun boundThumbnailSize(list: ViewGroup, position: Int = RecyclerView.NO_POSITION): IntArray? =
+        laidOutSize(list, targetSpan(list, position))
+
+    private fun targetSpan(list: ViewGroup, position: Int): Int? {
+        if (position < 0) return null
+        val grid = (list as? RecyclerView)?.layoutManager as? GridLayoutManager ?: return null
+        val available = list.width - list.paddingLeft - list.paddingRight
+        if (available <= 0 || available % grid.spanCount == 0) return null
+        // GridLayoutManager distributes leftover pixels across the columns. Even a
+        // one-pixel difference changes the Glide cache key. Use a laid-out cell in
+        // the target span, including after full-width date headers and in RTL.
+        return grid.spanSizeLookup.getSpanIndex(position, grid.spanCount)
+    }
+
+    private fun laidOutSize(list: ViewGroup, span: Int?): IntArray? {
         for (i in 0 until list.childCount) {
-            val thumbnail = list.getChildAt(i).findViewById<View>(R.id.thumbnailImageView) ?: continue
+            val child = list.getChildAt(i)
+            if (span != null && (child.layoutParams as? GridLayoutManager.LayoutParams)?.spanIndex != span) continue
+            val thumbnail = child.findViewById<View>(R.id.thumbnailImageView) ?: continue
             targetSize(thumbnail)?.let { return it }
         }
         return null

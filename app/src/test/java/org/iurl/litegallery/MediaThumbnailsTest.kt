@@ -2,14 +2,18 @@ package org.iurl.litegallery
 
 import android.content.Context
 import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.TextView
+import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ApplicationProvider
 import com.bumptech.glide.Glide
 import com.bumptech.glide.load.engine.DiskCacheStrategy
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -77,5 +81,61 @@ class MediaThumbnailsTest {
         })
 
         assertNull(MediaThumbnails.boundThumbnailSize(list))
+    }
+
+    @Test
+    fun gridPreloadsUseTheDestinationColumnAfterHeadersAndResize() {
+        val photo = MediaItemSkeleton(1, "/album/a.jpg", "a.jpg", 1, 1, false)
+        val rows = buildList {
+            add(FolderDisplayItem.Header("a", "A", 5))
+            repeat(5) { add(FolderDisplayItem.Media(photo, it)) }
+            add(FolderDisplayItem.Header("b", "B", 9))
+            repeat(9) { add(FolderDisplayItem.Media(photo, it + 5)) }
+        }
+        val grid = RecyclerView(context)
+        val manager = GridLayoutManager(context, 3)
+        manager.spanSizeLookup = MediaGridSpanLookup(3) { rows }
+        grid.setPadding(8, 0, 8, 0)
+        grid.layoutManager = manager
+        grid.adapter = object : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+            override fun getItemCount() = rows.size
+            override fun getItemViewType(position: Int) = if (rows[position] is FolderDisplayItem.Header) 0 else 1
+            override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
+                val child = if (viewType == 0) View(context) else ImageView(context).apply {
+                    id = R.id.thumbnailImageView
+                    setPadding(2, 1, 2, 1)
+                }
+                child.layoutParams = GridLayoutManager.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 48)
+                return object : RecyclerView.ViewHolder(child) {}
+            }
+            override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) = Unit
+        }
+        val glide = Glide.with(context)
+        assertNull(MediaThumbnails.boundThumbnailSize(grid, 9))
+        assertFalse(MediaThumbnails.gridRequest(glide, photo, grid, 9).isValidOverride)
+        for (direction in listOf(View.LAYOUT_DIRECTION_LTR, View.LAYOUT_DIRECTION_RTL)) {
+            grid.layoutDirection = direction
+            for (width in listOf(704, 703, 720)) {
+                grid.measure(View.MeasureSpec.makeMeasureSpec(width + 16, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(300, View.MeasureSpec.EXACTLY))
+                grid.layout(0, 0, width + 16, 300)
+                val widths = mutableSetOf<Int>()
+                for (i in 7..9) {
+                    val child = checkNotNull(manager.findViewByPosition(i))
+                    widths.add(child.width)
+                    // The off-screen third row starts in the first span at position 13.
+                    assertArrayEquals(intArrayOf(child.width - 4, 46),
+                        MediaThumbnails.boundThumbnailSize(grid, i + 6))
+                    val request = MediaThumbnails.gridRequest(glide, photo, grid, i + 6)
+                    if (width % 3 == 0) {
+                        assertFalse(request.isValidOverride)
+                    } else {
+                        assertEquals(child.width - 4, request.overrideWidth)
+                        assertEquals(46, request.overrideHeight)
+                    }
+                }
+                assertEquals(if (width % 3 == 0) 1 else 2, widths.size)
+            }
+        }
     }
 }

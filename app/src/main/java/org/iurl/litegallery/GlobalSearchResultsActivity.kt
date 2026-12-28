@@ -830,6 +830,7 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
         } else {
             if (binding.recyclerView.adapter != mediaAdapter) {
                 binding.recyclerView.adapter = mediaAdapter
+                groupedMediaAdapter.releaseItems()
             }
             mediaAdapter.viewMode = currentViewMode
             mediaAdapter.submitList(result.sortedMediaItems, bypassDiff = bypassDiff) {
@@ -842,7 +843,7 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
     private fun submitLoadingSkeletons(items: List<MediaItemSkeleton>, scrollToTop: Boolean) {
         if (binding.recyclerView.adapter != mediaAdapter) {
             binding.recyclerView.adapter = mediaAdapter
-            groupedMediaAdapter.submitList(emptyList())
+            groupedMediaAdapter.releaseItems()
         }
         mediaAdapter.viewMode = currentViewMode
         disableFastScrollerForListMutation()

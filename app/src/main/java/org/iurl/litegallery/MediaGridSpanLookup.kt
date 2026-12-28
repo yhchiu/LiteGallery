@@ -1,6 +1,7 @@
 package org.iurl.litegallery
 
 import androidx.recyclerview.widget.GridLayoutManager
+import java.lang.ref.WeakReference
 
 /**
  * Jump to a grid row without walking every preceding photo. A grouped display
@@ -12,7 +13,9 @@ internal class MediaGridSpanLookup(
 ) : GridLayoutManager.SpanSizeLookup() {
     private data class Header(val position: Int, val row: Int)
 
-    private var indexedList: List<FolderDisplayItem>? = null
+    // A detached RecyclerView can keep its layout manager after the adapter and
+    // album snapshot are released. Only the identity of the current list is needed.
+    private var indexedList: WeakReference<List<FolderDisplayItem>>? = null
     private val headers = ArrayList<Header>()
 
     override fun getSpanSize(position: Int): Int =
@@ -31,14 +34,14 @@ internal class MediaGridSpanLookup(
     }
 
     private fun section(position: Int): Header? {
-        val list = groupedItems()
+        val list = groupedItems() ?: return null
         // AsyncListDiffer exposes a new immutable list on every commit.
-        if (indexedList !== list) {
+        if (indexedList?.get() !== list) {
             headers.clear()
-            indexedList = list
+            indexedList = WeakReference(list)
             var start = 0
             var row = 0
-            while (list != null && start < list.size) {
+            while (start < list.size) {
                 val header = list[start] as FolderDisplayItem.Header
                 headers.add(Header(start, row))
                 start += 1 + header.count
