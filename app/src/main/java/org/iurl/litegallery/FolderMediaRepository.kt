@@ -8,12 +8,16 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 
+/** Only a complete Room read under a reusable checkpoint can produce this stamp. */
+data class FolderIndexStamp(val version: String?, val generation: Long, val revision: Long)
+
 sealed class LoadEvent {
     data class FirstScreen(val items: List<MediaItemSkeleton>) : LoadEvent()
     data class Progress(
         val deltaItems: List<MediaItemSkeleton>,
         val totalLoaded: Int,
-        val isFinal: Boolean
+        val isFinal: Boolean,
+        val stamp: FolderIndexStamp? = null
     ) : LoadEvent()
     data class Failed(val error: Throwable) : LoadEvent()
 }
@@ -22,14 +26,25 @@ object FolderMediaRepository {
     private const val MAX_SNAPSHOTS = 2
     private const val SNAPSHOT_TTL_MS = 5 * 60 * 1000L
 
-    internal data class PendingViewer(val folder: String, val target: MediaItemSkeleton, val load: Job)
+    internal data class PendingViewer(
+        val folder: String, val target: MediaItemSkeleton, val load: Job,
+        val recovery: ViewerSearchRecovery? = null
+    )
     private var pendingViewer: PendingViewer? = null
+
+    // Search snapshots are per operation. A name hash can collide or point to an
+    // obsolete result after a refresh. A virtual folder must never be scanned.
+    private const val SEARCH_PREFIX = "search://"
+    internal fun newSearchKey() = SEARCH_PREFIX + java.util.UUID.randomUUID()
+    internal fun isSearchKey(path: String) = path.startsWith(SEARCH_PREFIX)
 
     /** One-shot handoff. A finished load already has a complete snapshot for the viewer. */
     @Synchronized
-    internal fun handOffWhileLoading(folder: String, target: MediaItemSkeleton, load: Job) {
+    internal fun handOffWhileLoading(
+        folder: String, target: MediaItemSkeleton, load: Job, recovery: ViewerSearchRecovery? = null
+    ) {
         snapshots.remove(folder)
-        val pending = PendingViewer(folder, target, load)
+        val pending = PendingViewer(folder, target, load, recovery)
         pendingViewer = pending
         load.invokeOnCompletion {
             synchronized(this) {
@@ -61,8 +76,13 @@ object FolderMediaRepository {
         val isComplete: Boolean,
         val sortOrder: String?,
         val groupBy: FolderGroupBy?,
-        val cachedAtMs: Long = System.currentTimeMillis()
+        val cachedAtMs: Long = System.currentTimeMillis(),
+        val stamp: FolderIndexStamp? = null
     ) {
+        internal fun reusableFor(path: String, expected: FolderIndexStamp, count: Int) =
+            folderPath == path && isComplete && sortOrder == "date_desc" &&
+                stamp == expected && items.size == count && count > 0
+
         internal fun matchesGrid(displayed: List<MediaItemSkeleton>, sort: String, group: FolderGroupBy) =
             isComplete && items === displayed && sortOrder == sort && groupBy == group
     }
@@ -106,7 +126,8 @@ object FolderMediaRepository {
         items: List<MediaItemSkeleton>,
         isComplete: Boolean = true,
         sortOrder: String? = null,
-        groupBy: FolderGroupBy? = null
+        groupBy: FolderGroupBy? = null,
+        stamp: FolderIndexStamp? = null
     ) {
         if (folderPath.isBlank()) return
         val nowMs = System.currentTimeMillis()
@@ -115,6 +136,7 @@ object FolderMediaRepository {
             folderPath = folderPath,
             items = items,
             isComplete = isComplete,
+            stamp = stamp.takeIf { isComplete && sortOrder == "date_desc" },
             sortOrder = sortOrder,
             groupBy = groupBy,
             cachedAtMs = nowMs
@@ -135,7 +157,8 @@ object FolderMediaRepository {
     ) {
         if (folderPath.isBlank()) return
         snapshots.remove(folderPath)
-        putSkeleton(folderPath, items, isComplete = true, sortOrder = sortOrder, groupBy = groupBy)
+        val stamp = getCompleteSkeleton(folderPath)?.takeIf { it.items === items }?.stamp
+        putSkeleton(folderPath, items, isComplete = true, sortOrder = sortOrder, groupBy = groupBy, stamp = stamp)
     }
 
     @Synchronized
@@ -230,6 +253,7 @@ object FolderMediaRepository {
             when {
                 index < 0 || snapshot.items.size == 1 -> skeletonSnapshots.remove(folderPath)
                 else -> skeletonSnapshots[folderPath] = snapshot.copy(
+                    stamp = null,
                     items = ArrayList(snapshot.items).apply { removeAt(index) },
                     cachedAtMs = nowMs
                 )
@@ -271,6 +295,7 @@ object FolderMediaRepository {
                     isVideo = item.isVideo
                 )
                 skeletonSnapshots[folderPath] = snapshot.copy(
+                    stamp = null,
                     items = ArrayList(snapshot.items).apply { set(index, skeleton) },
                     cachedAtMs = nowMs
                 )

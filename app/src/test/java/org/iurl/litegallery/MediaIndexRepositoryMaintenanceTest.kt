@@ -42,6 +42,21 @@ class MediaIndexRepositoryMaintenanceTest {
     }
 
     @Test
+    fun metadataUsesUniquePathIndexEvenWhenCollectionsHaveTheSameId() = runBlocking {
+        val photo = mediaEntity(9, "/a/file.jpg", "/a", "file.jpg", 100, 50, 500)
+        val video = mediaEntity(9, "/b/file.mp4", "/b", "file.mp4", 120, 500, 500)
+            .copy(mediaType = MEDIA_INDEX_TYPE_VIDEO, mimeType = "video/mp4")
+        dao.upsertMedia(listOf(photo, video))
+        assertEquals(listOf(video), dao.findByPaths(listOf(video.path)))
+        assertEquals(setOf(photo, video), dao.findByPaths(listOf(video.path, photo.path)).toSet())
+        val sql = "EXPLAIN QUERY PLAN SELECT * FROM media_items WHERE path IN (?, ?)"
+        database.openHelper.readableDatabase.query(sql, arrayOf(photo.path, video.path)).use {
+            assertTrue(it.moveToFirst())
+            assertTrue(it.getString(3).contains("index_media_items_path"))
+        }
+    }
+
+    @Test
     fun removePathRefreshesOnlyAffectedFolderAndRemovesEmptyFolder() = runBlocking {
         seedTwoFolders(initialTimestamp = 1_000L)
 
@@ -181,6 +196,7 @@ class MediaIndexRepositoryMaintenanceTest {
     fun stagingResumesWithoutPublishingPartialDataAndRollsBackInvalidBuild() = runBlocking {
         seedTwoFolders(1)
         val old = dao.getFolders()
+        val revision = repository.publishedRevision
         val initial = repository.startBuild("primary", 20, reusable = true)
         val row = mediaEntity(10, "/c/a.jpg", "/c", "a.jpg", 1, 200, initial.scanId)
         val saved = repository.stageBatch(initial, listOf(row))
@@ -200,7 +216,9 @@ class MediaIndexRepositoryMaintenanceTest {
         assertEquals(old, dao.getFolders())
         assertNull(dao.getSyncState("external"))
         assertEquals(complete, dao.getBuild())
+        assertEquals(revision, repository.publishedRevision)
         reopened.publishBuild(complete, state) { true }
+        assertEquals(revision + 1, repository.publishedRevision)
         assertEquals(2, dao.getMediaCount())
         assertEquals(1, dao.getFolders().single().videoCount)
         assertEquals(state, dao.getSyncState("external"))

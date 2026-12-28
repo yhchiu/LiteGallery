@@ -13,6 +13,23 @@ import org.robolectric.annotation.Config
 class GroupedMediaAdapterTest {
 
     @Test
+    fun releasingADestroyedGridDropsItsListAndLookupIndex() {
+        val grouped = GroupedMediaAdapter(onMediaClick = { _, _ -> })
+        val flat = MediaAdapter(onMediaClick = { _, _ -> })
+        val row = media(1, "a")
+        grouped.submitList(listOf(header("Today"), row), bypassDiff = true)
+        flat.submitList(listOf(row.skeleton))
+        assertEquals(1, grouped.positionOf(path("a"), 1))
+        assertEquals(0, flat.positionOf(path("a"), 1))
+        grouped.releaseItems()
+        flat.releaseItems()
+        assertEquals(0, grouped.itemCount)
+        assertEquals(0, flat.itemCount)
+        assertEquals(RecyclerView.NO_POSITION, grouped.positionOf(path("a"), 1))
+        assertEquals(RecyclerView.NO_POSITION, flat.positionOf(path("a"), 1))
+    }
+
+    @Test
     fun positionOfCountsHeaders() {
         val adapter = GroupedMediaAdapter(onMediaClick = { _, _ -> })
         adapter.submitList(

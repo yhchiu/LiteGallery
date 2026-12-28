@@ -9,6 +9,15 @@ import org.junit.Test
 class MediaSearchStreamEventTest {
 
     @Test
+    fun searchFirstPageDoesNotChangeOrdinaryAlbumBatchSizes() = runBlocking {
+        val row = MediaItemSkeleton(1L, "/media/a.jpg", "a.jpg", 1L, 1L, false)
+        val items = List(2 * MediaIndexRepository.SEARCH_FIRST_PAGE) { row.copy(id = it.toLong()) }
+        val events = mutableListOf<LoadEvent>()
+        MediaScanner.streamSkeletonListLoadEvents(items).collect { events.add(it) }
+        assertEquals(listOf(LoadEvent.FirstScreen(items), LoadEvent.Progress(emptyList(), items.size, true)), events)
+    }
+
+    @Test
     fun skeletonListStreamingUsesFirstScreenAndChunkEvents() = runBlocking {
         val items = (1..12_345).map { index ->
             MediaItemSkeleton(

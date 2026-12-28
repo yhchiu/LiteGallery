@@ -10,7 +10,7 @@ import android.widget.ImageView
 import androidx.recyclerview.widget.RecyclerView
 
 /** Debug timing for JPEG benchmarks. Ignore headers, vector placeholders and offscreen rows. */
-internal fun RecyclerView.timeFirstThumbnail(event: String, startedAt: Long) {
+internal fun RecyclerView.timeFirstThumbnail(event: String, startedAt: Long, homeStart: Long = 0L) {
     if (!BuildConfig.DEBUG) return
     val visible = Rect()
     viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
@@ -20,6 +20,9 @@ internal fun RecyclerView.timeFirstThumbnail(event: String, startedAt: Long) {
                 val row = getChildAt(i)
                 val image = row.findViewById<ImageView>(R.id.thumbnailImageView) ?: continue
                 if (!row.isClickable || image.drawable !is BitmapDrawable || !image.getGlobalVisibleRect(visible)) continue
+                if (homeStart > 0L) {
+                    Log.i("SearchPerf", "run=$homeStart homeThumbPreDrawMs=${now - homeStart}")
+                }
                 Log.i("IndexPerf", "$event=${now - startedAt} processMs=${now - Process.getStartElapsedRealtime()} at=$now")
                 viewTreeObserver.removeOnPreDrawListener(this)
                 return true

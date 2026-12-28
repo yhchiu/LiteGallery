@@ -1,7 +1,6 @@
 package org.iurl.litegallery
 
 import android.content.Context
-import android.content.ContentUris
 import android.database.Cursor
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
@@ -88,8 +87,12 @@ class MediaScanner(private val context: Context) {
                     val name = if (nameCol >= 0) c.getString(nameCol) else null
                     if (isTrashedMediaName(name)) continue
 
-                    val path = resolveSkeletonPath(c, dataCol, relativePathCol, name) ?: continue
-                    if (!isPathInExactFolder(path, exactFolderPath)) continue
+                    val video = mediaType == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO
+                    val path = MediaRefResolver.pathOrUri(c, dataCol, idCol, video) ?: continue
+                    if (path.startsWith("content://")) {
+                        val folder = MediaRefResolver.folder(c, path, relativePathCol) ?: continue
+                        if (exactFolderPath != null && exactFolderPath != folder) continue
+                    } else if (!isPathInExactFolder(path, exactFolderPath)) continue
                     if (isTrashedMediaPath(path)) continue
 
                     val skeleton = MediaItemSkeleton(
@@ -98,7 +101,7 @@ class MediaScanner(private val context: Context) {
                         name = name ?: File(path).name,
                         dateModified = c.getLong(dateCol) * 1000L,
                         size = c.getLong(sizeCol).coerceAtLeast(0L),
-                        isVideo = mediaType == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO
+                        isVideo = video
                     )
 
                     totalLoaded++
@@ -193,22 +196,6 @@ class MediaScanner(private val context: Context) {
             }
         }
 
-        private fun resolveSkeletonPath(
-            cursor: Cursor,
-            dataColumn: Int,
-            relativePathColumn: Int,
-            displayName: String?
-        ): String? {
-            if (dataColumn >= 0) {
-                cursor.getString(dataColumn)?.takeIf { it.isNotBlank() }?.let { return it }
-            }
-            if (relativePathColumn < 0) return null
-            val relativePath = cursor.getString(relativePathColumn)
-            if (relativePath.isNullOrBlank() || displayName.isNullOrBlank()) return null
-            val root = Environment.getExternalStorageDirectory()?.absolutePath ?: return null
-            return File(File(root, relativePath), displayName).absolutePath
-        }
-
         private fun isTrashedMediaName(fileName: String?): Boolean {
             return fileName?.startsWith(TrashBinStore.TRASH_FILE_PREFIX) == true
         }
@@ -222,6 +209,7 @@ class MediaScanner(private val context: Context) {
     
     private val fileSystemScanner = FileSystemScanner(context)
     private val mediaIndexRepository = MediaIndexRepository(context.applicationContext)
+    internal val publishedRevision get() = mediaIndexRepository.publishedRevision
     internal val folderPreviews get() = mediaIndexRepository.previews
     private val primaryExternalRootPath: String? =
         Environment.getExternalStorageDirectory()?.absolutePath
@@ -291,6 +279,11 @@ class MediaScanner(private val context: Context) {
         emptyList()
     }
 
+    internal suspend fun canFilterMetadata(path: String) = mediaIndexRepository.canFilterMetadata(path)
+
+    internal suspend fun matchingFolderIds(path: String, details: SearchDetails) =
+        mediaIndexRepository.matchingFolderIds(path, details)
+
     suspend fun getCachedMediaFolders(): List<MediaFolder> {
         return mediaIndexRepository.getCachedFolders()
     }
@@ -299,8 +292,8 @@ class MediaScanner(private val context: Context) {
         return mediaIndexRepository.searchMedia(query, limit)
     }
 
-    fun searchIndexedMediaStreamed(query: MediaSearchQuery, sortOrder: String): Flow<LoadEvent> {
-        return mediaIndexRepository.searchMediaStreamed(query, sortOrder)
+    fun searchIndexedMediaStreamed(query: MediaSearchQuery, sortOrder: String, debugRun: Long = 0L): Flow<LoadEvent> {
+        return mediaIndexRepository.searchMediaStreamed(query, sortOrder, debugRun)
     }
 
     private fun isTrashedFile(file: File): Boolean {
@@ -326,7 +319,7 @@ class MediaScanner(private val context: Context) {
             scanVideosInFolder(folderPath, items, includeDeferredMetadata, includeVideoDuration)
         }
         
-        if (mergeFileSystemFallback && canUseDeepFileSystemFallback()) {
+        if (mergeFileSystemFallback && !MediaRefResolver.isVirtualFolder(folderPath) && canUseDeepFileSystemFallback()) {
             // If MediaStore didn't find anything, try file system scan (for non-media folders)
             if (items.isEmpty()) {
                 val fileSystemItems = fileSystemScanner.scanFolderForMedia(folderPath, ignoreNomedia = true)
@@ -374,10 +367,15 @@ class MediaScanner(private val context: Context) {
         }
     }
 
-    fun scanMediaInFolderStreamed(folderPath: String, useIndex: Boolean = true): Flow<LoadEvent> = flow {
+    fun scanMediaInFolderStreamed(
+        folderPath: String,
+        useIndex: Boolean = true,
+        allowFullFallback: Boolean = true
+    ): Flow<LoadEvent> = flow {
         if (useIndex) {
             val complete = try {
-                mediaIndexRepository.streamIndexedFolder(folderPath) { emit(it) }
+                val cached = FolderMediaRepository.getCompleteSkeleton(folderPath)
+                mediaIndexRepository.streamIndexedFolder(folderPath, cached) { emit(it) }
             } catch (e: android.database.sqlite.SQLiteException) {
                 android.util.Log.w("MediaScanner", "Index unavailable, using MediaStore", e)
                 false
@@ -409,7 +407,7 @@ class MediaScanner(private val context: Context) {
 
         val cursor = context.contentResolver.query(
             externalUri,
-            projection,
+            projection.withMediaVolume(),
             selection,
             selectionArgs,
             "${MediaStore.Files.FileColumns.DATE_MODIFIED} DESC, ${MediaStore.Files.FileColumns._ID} ASC"
@@ -418,7 +416,9 @@ class MediaScanner(private val context: Context) {
         streamFilesCursorOrFallback(
             cursor = cursor,
             exactFolderPath = folderPath,
-            fallbackSkeletons = { scanSkeletonsInFolder(folderPath) }
+            // A Viewer restoring a known MediaStore row must not expand an empty or
+            // inaccessible cursor into a full album scan.
+            fallbackSkeletons = { if (allowFullFallback) scanSkeletonsInFolder(folderPath) else emptyList() }
         ).collect { event ->
             if (BuildConfig.DEBUG && event is LoadEvent.Progress && event.isFinal) {
                 android.util.Log.i("IndexPerf", "source=folderStore rows=${event.totalLoaded}")
@@ -431,8 +431,8 @@ class MediaScanner(private val context: Context) {
         return mediaIndexRepository.getCachedMediaInFolder(folderPath)
     }
 
-    suspend fun getCachedMediaByIds(ids: List<Long>): List<MediaItem> {
-        return mediaIndexRepository.getCachedMediaByIds(ids)
+    suspend fun getCachedMediaByPaths(paths: List<String>): List<MediaItem> {
+        return mediaIndexRepository.getCachedMediaByPaths(paths)
     }
 
     suspend fun removeIndexedMediaPath(path: String) {
@@ -509,7 +509,7 @@ class MediaScanner(private val context: Context) {
 
         val cursor: Cursor? = context.contentResolver.query(
             MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-            projection,
+            projection.withMediaVolume(),
             null,
             null,
             null
@@ -527,15 +527,8 @@ class MediaScanner(private val context: Context) {
                 val fileName = if (nameColumn >= 0) it.getString(nameColumn) else null
                 if (isTrashedName(fileName)) continue
 
-                val path = resolveCursorMediaPath(
-                    cursor = it,
-                    dataColumn = dataColumn,
-                    relativePathColumn = relativePathColumn,
-                    nameColumn = nameColumn,
-                    idColumn = idColumn,
-                    fallbackContentUri = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-                ) ?: continue
-                val folderPath = deriveFolderPathFromCursor(it, path, relativePathColumn) ?: continue
+                val path = MediaRefResolver.pathOrUri(it, dataColumn, idColumn, video = false) ?: continue
+                val folderPath = MediaRefResolver.folder(it, path, relativePathColumn) ?: continue
 
                 val dateModifiedMs = if (dateColumn >= 0) it.getLong(dateColumn) * 1000 else 0L
                 val sizeBytes = if (sizeColumn >= 0) it.getLong(sizeColumn).coerceAtLeast(0L) else 0L
@@ -556,7 +549,7 @@ class MediaScanner(private val context: Context) {
 
         val cursor: Cursor? = context.contentResolver.query(
             MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-            projection,
+            projection.withMediaVolume(),
             null,
             null,
             null
@@ -574,15 +567,8 @@ class MediaScanner(private val context: Context) {
                 val fileName = if (nameColumn >= 0) it.getString(nameColumn) else null
                 if (isTrashedName(fileName)) continue
 
-                val path = resolveCursorMediaPath(
-                    cursor = it,
-                    dataColumn = dataColumn,
-                    relativePathColumn = relativePathColumn,
-                    nameColumn = nameColumn,
-                    idColumn = idColumn,
-                    fallbackContentUri = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-                ) ?: continue
-                val folderPath = deriveFolderPathFromCursor(it, path, relativePathColumn) ?: continue
+                val path = MediaRefResolver.pathOrUri(it, dataColumn, idColumn, video = true) ?: continue
+                val folderPath = MediaRefResolver.folder(it, path, relativePathColumn) ?: continue
 
                 val dateModifiedMs = if (dateColumn >= 0) it.getLong(dateColumn) * 1000 else 0L
                 val sizeBytes = if (sizeColumn >= 0) it.getLong(sizeColumn).coerceAtLeast(0L) else 0L
@@ -613,6 +599,12 @@ class MediaScanner(private val context: Context) {
         dataColumn: String,
         relativePathColumn: String
     ): FolderQuery {
+        MediaRefResolver.splitFolder(folderPath)?.let { (volume, relative) ->
+            return FolderQuery(
+                selection = "${MediaStore.MediaColumns.VOLUME_NAME} = ? AND $relativePathColumn = ?",
+                selectionArgs = arrayOf(volume, relative)
+            )
+        }
         val relativePath = resolveRelativePathFromFolder(folderPath)
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !relativePath.isNullOrBlank()) {
             FolderQuery(
@@ -641,55 +633,7 @@ class MediaScanner(private val context: Context) {
 
     private fun canUseDeepFileSystemFallback(): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return true
-        return Environment.isExternalStorageManager()
-    }
-
-    private fun resolveAbsolutePathFromRelative(relativePath: String?, displayName: String?): String? {
-        if (relativePath.isNullOrBlank() || displayName.isNullOrBlank()) return null
-        val root = primaryExternalRootPath ?: return null
-        return File(File(root, relativePath), displayName).absolutePath
-    }
-
-    private fun resolveCursorMediaPath(
-        cursor: Cursor,
-        dataColumn: Int,
-        relativePathColumn: Int,
-        nameColumn: Int,
-        idColumn: Int,
-        fallbackContentUri: Uri
-    ): String? {
-        if (dataColumn >= 0) {
-            val dataPath = cursor.getString(dataColumn)
-            if (!dataPath.isNullOrBlank()) return dataPath
-        }
-
-        val relativePath = if (relativePathColumn >= 0) cursor.getString(relativePathColumn) else null
-        val displayName = if (nameColumn >= 0) cursor.getString(nameColumn) else null
-        resolveAbsolutePathFromRelative(relativePath, displayName)?.let { return it }
-
-        if (idColumn >= 0) {
-            val id = cursor.getLong(idColumn)
-            if (id > 0L) {
-                return ContentUris.withAppendedId(fallbackContentUri, id).toString()
-            }
-        }
-
-        return null
-    }
-
-    private fun deriveFolderPathFromCursor(
-        cursor: Cursor,
-        mediaPath: String,
-        relativePathColumn: Int
-    ): String? {
-        if (!mediaPath.startsWith("content://")) {
-            return File(mediaPath).parent
-        }
-
-        if (relativePathColumn < 0) return null
-        val relativePath = cursor.getString(relativePathColumn) ?: return null
-        val root = primaryExternalRootPath ?: return null
-        return File(root, relativePath).absolutePath.trimEnd(File.separatorChar)
+        return LocalMediaAccess.hasAllFilesAccess()
     }
 
     private fun isTrashedName(fileName: String?): Boolean {
@@ -711,7 +655,7 @@ class MediaScanner(private val context: Context) {
         
         val cursor: Cursor? = context.contentResolver.query(
             MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-            projection,
+            projection.withMediaVolume(),
             folderQuery.selection,
             folderQuery.selectionArgs,
             MediaStore.Images.Media.DATE_MODIFIED + " DESC"
@@ -740,19 +684,10 @@ class MediaScanner(private val context: Context) {
                 val fileName = if (nameColumn >= 0) it.getString(nameColumn) else null
                 if (isTrashedName(fileName)) continue
 
-                val path = resolveCursorMediaPath(
-                    cursor = it,
-                    dataColumn = dataColumn,
-                    relativePathColumn = relativePathColumn,
-                    nameColumn = nameColumn,
-                    idColumn = idColumn,
-                    fallbackContentUri = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-                ) ?: continue
+                val path = MediaRefResolver.pathOrUri(it, dataColumn, idColumn, video = false) ?: continue
 
-                if (!path.startsWith("content://")) {
-                    val file = File(path)
-                    if (file.parent != folderPath || isTrashedFile(file)) continue
-                }
+                if (MediaRefResolver.folder(it, path, relativePathColumn) != folderPath) continue
+                if (isTrashedMediaPath(path)) continue
 
                 val mediaItem = MediaItem(
                     id = if (idColumn >= 0) it.getLong(idColumn) else MediaItem.NO_MEDIASTORE_ID,
@@ -789,7 +724,7 @@ class MediaScanner(private val context: Context) {
         
         val cursor: Cursor? = context.contentResolver.query(
             MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-            projection,
+            projection.withMediaVolume(),
             folderQuery.selection,
             folderQuery.selectionArgs,
             MediaStore.Video.Media.DATE_MODIFIED + " DESC"
@@ -823,19 +758,10 @@ class MediaScanner(private val context: Context) {
                 val fileName = if (nameColumn >= 0) it.getString(nameColumn) else null
                 if (isTrashedName(fileName)) continue
 
-                val path = resolveCursorMediaPath(
-                    cursor = it,
-                    dataColumn = dataColumn,
-                    relativePathColumn = relativePathColumn,
-                    nameColumn = nameColumn,
-                    idColumn = idColumn,
-                    fallbackContentUri = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-                ) ?: continue
+                val path = MediaRefResolver.pathOrUri(it, dataColumn, idColumn, video = true) ?: continue
 
-                if (!path.startsWith("content://")) {
-                    val file = File(path)
-                    if (file.parent != folderPath || isTrashedFile(file)) continue
-                }
+                if (MediaRefResolver.folder(it, path, relativePathColumn) != folderPath) continue
+                if (isTrashedMediaPath(path)) continue
 
                 val mediaItem = MediaItem(
                     id = if (idColumn >= 0) it.getLong(idColumn) else MediaItem.NO_MEDIASTORE_ID,
@@ -881,7 +807,7 @@ class MediaScanner(private val context: Context) {
         var changed = false
         val cursor: Cursor? = context.contentResolver.query(
             MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-            projection,
+            projection.withMediaVolume(),
             folderQuery.selection,
             folderQuery.selectionArgs,
             null
@@ -900,14 +826,7 @@ class MediaScanner(private val context: Context) {
                 val fileName = if (nameColumn >= 0) it.getString(nameColumn) else null
                 if (isTrashedName(fileName)) continue
 
-                val path = resolveCursorMediaPath(
-                    cursor = it,
-                    dataColumn = dataColumn,
-                    relativePathColumn = relativePathColumn,
-                    nameColumn = nameColumn,
-                    idColumn = idColumn,
-                    fallbackContentUri = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-                ) ?: continue
+                val path = MediaRefResolver.pathOrUri(it, dataColumn, idColumn, video = false) ?: continue
                 if (path.startsWith("content://")) continue
 
                 val file = File(path)
@@ -957,7 +876,7 @@ class MediaScanner(private val context: Context) {
         var changed = false
         val cursor: Cursor? = context.contentResolver.query(
             MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-            projection,
+            projection.withMediaVolume(),
             folderQuery.selection,
             folderQuery.selectionArgs,
             null
@@ -977,14 +896,7 @@ class MediaScanner(private val context: Context) {
                 val fileName = if (nameColumn >= 0) it.getString(nameColumn) else null
                 if (isTrashedName(fileName)) continue
 
-                val path = resolveCursorMediaPath(
-                    cursor = it,
-                    dataColumn = dataColumn,
-                    relativePathColumn = relativePathColumn,
-                    nameColumn = nameColumn,
-                    idColumn = idColumn,
-                    fallbackContentUri = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-                ) ?: continue
+                val path = MediaRefResolver.pathOrUri(it, dataColumn, idColumn, video = true) ?: continue
                 if (path.startsWith("content://")) continue
 
                 val file = File(path)
@@ -1014,9 +926,8 @@ class MediaScanner(private val context: Context) {
     private fun enrichItemFromMediaStore(item: MediaItem): MediaItem {
         if (item.path.startsWith("content://")) return item
 
-        val itemFile = File(item.path)
-        val itemFolderPath = itemFile.parent
-        val itemName = itemFile.name
+        val selection = "${MediaStore.MediaColumns.DATA} = ?"
+        val selectionArgs = arrayOf(item.path)
 
         return if (item.isVideo) {
             val projection = arrayOf(
@@ -1025,18 +936,6 @@ class MediaScanner(private val context: Context) {
                 MediaStore.Video.Media.HEIGHT,
                 MediaStore.Video.Media.DURATION
             )
-            val relativeFolderPath = itemFolderPath?.let { resolveRelativePathFromFolder(it) }
-            val usesScopedSelection = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !relativeFolderPath.isNullOrBlank()
-            val selection = if (usesScopedSelection) {
-                "${MediaStore.Video.Media.RELATIVE_PATH} = ? AND ${MediaStore.Video.Media.DISPLAY_NAME} = ?"
-            } else {
-                "${MediaStore.Video.Media.DATA} = ?"
-            }
-            val selectionArgs = if (usesScopedSelection) {
-                arrayOf(relativeFolderPath!!, itemName)
-            } else {
-                arrayOf(item.path)
-            }
             val cursor: Cursor? = context.contentResolver.query(
                 MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
                 projection,
@@ -1046,7 +945,7 @@ class MediaScanner(private val context: Context) {
             )
 
             cursor?.use {
-                if (!it.moveToFirst()) return@use item
+                if (!it.moveToFirst() || it.count != 1) return@use item
                 val sizeColumn = it.getColumnIndexOrThrow(MediaStore.Video.Media.SIZE)
                 val widthColumn = it.getColumnIndexOrThrow(MediaStore.Video.Media.WIDTH)
                 val heightColumn = it.getColumnIndexOrThrow(MediaStore.Video.Media.HEIGHT)
@@ -1065,18 +964,6 @@ class MediaScanner(private val context: Context) {
                 MediaStore.Images.Media.WIDTH,
                 MediaStore.Images.Media.HEIGHT
             )
-            val relativeFolderPath = itemFolderPath?.let { resolveRelativePathFromFolder(it) }
-            val usesScopedSelection = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !relativeFolderPath.isNullOrBlank()
-            val selection = if (usesScopedSelection) {
-                "${MediaStore.Images.Media.RELATIVE_PATH} = ? AND ${MediaStore.Images.Media.DISPLAY_NAME} = ?"
-            } else {
-                "${MediaStore.Images.Media.DATA} = ?"
-            }
-            val selectionArgs = if (usesScopedSelection) {
-                arrayOf(relativeFolderPath!!, itemName)
-            } else {
-                arrayOf(item.path)
-            }
             val cursor: Cursor? = context.contentResolver.query(
                 MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
                 projection,
@@ -1086,7 +973,7 @@ class MediaScanner(private val context: Context) {
             )
 
             cursor?.use {
-                if (!it.moveToFirst()) return@use item
+                if (!it.moveToFirst() || it.count != 1) return@use item
                 val sizeColumn = it.getColumnIndexOrThrow(MediaStore.Images.Media.SIZE)
                 val widthColumn = it.getColumnIndexOrThrow(MediaStore.Images.Media.WIDTH)
                 val heightColumn = it.getColumnIndexOrThrow(MediaStore.Images.Media.HEIGHT)

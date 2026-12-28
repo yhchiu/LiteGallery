@@ -77,16 +77,40 @@ class FolderViewActivity : AppCompatActivity() {
     private var hasCompleteFolder = false
     private var lastSwipeRefreshAtMs = 0L
     private var folderLoadJob: Job? = null
+    private var volumesChanged = false
     private var localAccess: LocalMediaAccess? = null
     private var fastScrollStartedAt = 0L
     private var transformJob: Job? = null
-    private var viewerLaunchJob: Job? = null
+    private var liveFilterJob: Job? = null
+    private var deferGridForSearch = false
+    private var filteredViewerKey: String? = null
+    private var savedListState: android.os.Parcelable? = null
+    private val moreFilters by lazy(LazyThreadSafetyMode.NONE) {
+        SearchFilterUi.insertChip(binding.searchDateChip) {
+            lifecycleScope.launch {
+                val available = try {
+                    mediaScanner.canFilterMetadata(folderPath)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    false
+                }
+                SearchFilterUi.showDetails(this@FolderViewActivity, currentSearchFilters.details,
+                    metadataAvailable = available) {
+                    currentSearchFilters = currentSearchFilters.withDetails(it)
+                    applyFolderSearchNow(scrollToTop = true)
+                }
+            }
+        }
+    }
     private var mediaIndexSyncJob: Job? = null
     private var displayGeneration = 0
     private var fastScrollSections: List<FastScrollSection> = emptyList()
     private var lockedFastScrollRange = 0
     private var swipeRefreshEnabledBeforeFastScroll = true
-    private val pendingMetadataIds = mutableSetOf<Long>()
+    private val metadataRequests by lazy(LazyThreadSafetyMode.NONE) {
+        MediaMetadataRequests(lifecycleScope, mediaScanner::getCachedMediaByPaths, ::notifyMetadataLoaded)
+    }
     private var deferFastScrollerUntilFinalLoad = false
     private var suppressSearchEvents = false
     private var currentSearchName = ""
@@ -96,26 +120,21 @@ class FolderViewActivity : AppCompatActivity() {
     private val emptySearchKey = SearchQueryKey("", SearchFilterState())
     private var lastAppliedSearchKey = emptySearchKey
 
-    private data class SearchFilterState(
-        val typeFilter: MediaTypeFilter = MediaTypeFilter.ALL,
-        val dateRange: TimeRange? = null,
-        val sizeRangeBytes: LongRange? = null
-    )
-
-    private data class SearchQueryKey(
-        val normalizedNameQuery: String,
-        val filters: SearchFilterState
-    )
-
     private val mediaViewerLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
+        val searchKey = filteredViewerKey
+        FolderMediaRepository.invalidate(searchKey)
+        filteredViewerKey = null
         val data = result.data
         val hasMediaChanged = result.resultCode == RESULT_OK &&
             data?.getBooleanExtra(MediaViewerActivity.RESULT_MEDIA_CHANGED, false) == true
         if (!hasMediaChanged) return@registerForActivityResult
 
-        val changedFolderPath = data?.getStringExtra(MediaViewerActivity.RESULT_FOLDER_PATH)
+        val reported = data?.getStringExtra(MediaViewerActivity.RESULT_FOLDER_PATH)
+        val fromSearch = reported != null && FolderMediaRepository.isSearchKey(reported)
+        val changedFolderPath = if (fromSearch) folderPath else reported
+        if (fromSearch) FolderMediaRepository.invalidate(folderPath)
         if (changedFolderPath.isNullOrEmpty() || changedFolderPath == folderPath) {
             if (isLoadingMediaItems || !applyViewerResultDeltas(data)) {
                 // A scan opened before an edit can still contain the old rows.
@@ -160,6 +179,14 @@ class FolderViewActivity : AppCompatActivity() {
 
         folderPath = intent.getStringExtra(EXTRA_FOLDER_PATH) ?: ""
         folderName = intent.getStringExtra(EXTRA_FOLDER_NAME) ?: ""
+        if (savedInstanceState != null) {
+            currentSearchName = savedInstanceState.getString("searchText").orEmpty()
+            currentSearchFilters = SearchFilterState.restore(savedInstanceState.getBundle("filters"))
+            val name = NameMatcher.normalizePattern(currentSearchName)
+            lastAppliedSearchKey = SearchQueryKey(name, currentSearchFilters)
+            currentSearchQuery = buildFolderSearchQueryOrNull(name)
+            appliedSearchTitle = currentSearchName.trim()
+        }
         
         // Track current pack so onResume can detect changes from Settings/Picker
         currentPackKey = ThemeHelper.getCurrentPack(this).key
@@ -180,14 +207,37 @@ class FolderViewActivity : AppCompatActivity() {
         binding.root.post { applyFolderHeroGradientAccent() }
 
         mediaScanner = MediaScanner(this)
+        if (!MediaSourceRegistry.isManaged(folderPath)) {
+            LocalVolumeChanges.observe(this) { root, _, resumed ->
+                if (LocalVolumeChanges.contains(root, folderPath)) {
+                    discardSource()
+                    volumesChanged = !resumed
+                    if (resumed) loadMediaItems()
+                }
+            }
+        }
         loadMediaItems()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("searchText", currentSearchName)
+        outState.putBundle("filters", currentSearchFilters.save())
+        super.onSaveInstanceState(outState)
     }
 
     override fun onDestroy() {
         transformJob?.cancel()
-        viewerLaunchJob?.cancel()
+        liveFilterJob?.cancel()
+        FolderMediaRepository.invalidate(filteredViewerKey)
         mediaIndexSyncJob?.cancel()
-        resetDetailedMetadataRequests()
+        metadataRequests.clear()
+        // Framework callbacks may still hold the stopped view hierarchy after destruction.
+        binding.recyclerView.adapter = null
+        mediaAdapter.releaseItems()
+        groupedMediaAdapter.releaseItems()
+        unfilteredMediaItems = emptyList()
+        mediaItems = emptyList()
+        fastScrollSections = emptyList()
         super.onDestroy()
     }
     
@@ -210,15 +260,13 @@ class FolderViewActivity : AppCompatActivity() {
             val previous = localAccess
             localAccess = scope
             // A selected-only grant can change without advancing MediaStore's generation.
-            if (previous != null && (scope != previous || scope == LocalMediaAccess.LIMITED)) {
-                folderLoadJob?.cancel()
-                isLoadingMediaItems = false
-                hasCompleteFolder = false
-                mediaItems = emptyList()
-                unfilteredMediaItems = emptyList()
-                FolderMediaRepository.invalidate(folderPath)
-                MediaMetadataCache.clear()
-                clearDisplayedItems()
+            if (volumesChanged || scope == LocalMediaAccess.NONE || previous != null && (scope != previous || scope.mustRefresh)) {
+                volumesChanged = false
+                discardSource()
+                if (scope == LocalMediaAccess.NONE) {
+                    finish()
+                    return
+                }
                 loadMediaItems()
                 return
             }
@@ -226,11 +274,35 @@ class FolderViewActivity : AppCompatActivity() {
         synchronizeMediaIndexInBackground()
     }
 
+    private fun discardSource() {
+        binding.recyclerView.visibility = View.GONE
+        ++displayGeneration
+        transformJob?.cancel()
+        mediaIndexSyncJob?.cancel()
+        FolderMediaRepository.invalidate(filteredViewerKey)
+        filteredViewerKey = null
+        folderLoadJob?.cancel()
+        isLoadingMediaItems = false
+        hasCompleteFolder = false
+        mediaItems = emptyList()
+        unfilteredMediaItems = emptyList()
+        FolderMediaRepository.invalidate(folderPath)
+        MediaMetadataCache.clear()
+        clearDisplayedItems()
+    }
+
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
         menuInflater.inflate(R.menu.folder_view_menu, menu)
         sortMenuItem = menu.findItem(R.id.action_sort)
         searchMenuItem = menu.findItem(R.id.action_search)
         setupSearchMenuItem(searchMenuItem)
+        if (hasAnySearchInput()) {
+            suppressSearchEvents = true
+            searchMenuItem?.expandActionView()
+            searchView?.setQuery(currentSearchName, false)
+            searchView?.clearFocus()
+            suppressSearchEvents = false
+        }
         updateSortIndicator()
         return true
     }
@@ -333,11 +405,11 @@ class FolderViewActivity : AppCompatActivity() {
     private fun setupRecyclerView() {
         mediaAdapter = MediaAdapter(
             onMediaClick = { mediaItem, position -> openMediaViewer(mediaItem, position) },
-            onDetailedMetadataNeeded = ::requestDetailedMetadataForVisibleItem
+            onDetailedMetadataNeeded = { metadataRequests.request(it) }
         )
         groupedMediaAdapter = GroupedMediaAdapter(
             onMediaClick = { mediaItem, mediaIndex -> openMediaViewer(mediaItem, mediaIndex) },
-            onDetailedMetadataNeeded = ::requestDetailedMetadataForVisibleItem
+            onDetailedMetadataNeeded = { metadataRequests.request(it) }
         )
 
         binding.recyclerView.apply {
@@ -378,10 +450,16 @@ class FolderViewActivity : AppCompatActivity() {
         }
 
     private fun openMediaViewer(skeleton: MediaItemSkeleton, position: Int) {
+        if (transformJob?.isActive == true && savedListState != null) return
         val intent = Intent(this, MediaViewerActivity::class.java).apply {
             putExtra(MediaViewerActivity.EXTRA_MEDIA_PATH, skeleton.path)
             putExtra(MediaViewerActivity.EXTRA_FOLDER_PATH, folderPath)
             putExtra(MediaViewerActivity.EXTRA_CURRENT_POSITION, position)
+            if (!skeleton.isRemote && skeleton.id > MediaItem.NO_MEDIASTORE_ID) {
+                putExtra(MediaViewerActivity.EXTRA_TARGET_ID, skeleton.id)
+                putExtra(MediaViewerActivity.EXTRA_TARGET_VIDEO, skeleton.isVideo)
+                putExtra(MediaViewerActivity.EXTRA_FOLDER_SORT, currentSortOrder)
+            }
         }
 
         // During a local first load the tapped item can be drawn before its neighbors are ready.
@@ -394,37 +472,23 @@ class FolderViewActivity : AppCompatActivity() {
             mediaViewerLauncher.launch(intent)
             return
         }
-        if (currentSearchQuery == null) {
-            FolderMediaRepository.handOffToViewer(folderPath, mediaItems, currentSortOrder, currentGroupBy)
-            mediaViewerLauncher.launch(intent)
-            return
+        // The viewer should page through exactly the displayed results. Keep the
+        // complete album snapshot separate so clearing a search never requires a scan.
+        if (mediaItems.getOrNull(position)?.path != skeleton.path) return
+        val key = if (currentSearchQuery == null) folderPath else {
+            FolderMediaRepository.newSearchKey().also { filteredViewerKey = it }
         }
-
-        // A search shows only part of the folder: sort the whole folder in the current order
-        // off the main thread without building unused group headers or fast-scroll sections.
-        if (viewerLaunchJob?.isActive == true) return
-        val sourceItems = unfilteredMediaItems
-        val sortOrderSnapshot = currentSortOrder
-        val groupBySnapshot = currentGroupBy
-        viewerLaunchJob = lifecycleScope.launch {
-            val (folderItems, fullPosition) = withContext(Dispatchers.Default) {
-                coroutineContext.ensureActive()
-                val sorted = FolderDisplayBuilder.sortMediaItems(sourceItems, sortOrderSnapshot)
-                coroutineContext.ensureActive()
-                val resolved = sorted.indexOfFirst { it.path == skeleton.path }
-                    .takeIf { it >= 0 } ?: position
-                sorted to resolved
-            }
-            intent.putExtra(MediaViewerActivity.EXTRA_CURRENT_POSITION, fullPosition)
-            FolderMediaRepository.handOffToViewer(folderPath, folderItems, sortOrderSnapshot, groupBySnapshot)
-            mediaViewerLauncher.launch(intent)
-        }
+        intent.putExtra(MediaViewerActivity.EXTRA_FOLDER_PATH, key)
+        FolderMediaRepository.handOffToViewer(key, mediaItems, currentSortOrder, currentGroupBy)
+        mediaViewerLauncher.launch(intent)
     }
 
     private fun cacheCurrentFolderMedia(
         items: List<MediaItemSkeleton> = mediaItems,
-        isComplete: Boolean
+        isComplete: Boolean,
+        stamp: FolderIndexStamp? = null
     ) {
+        if (currentSearchQuery != null) return
         if (items.isEmpty()) {
             FolderMediaRepository.invalidate(folderPath)
             return
@@ -433,30 +497,10 @@ class FolderViewActivity : AppCompatActivity() {
             folderPath = folderPath,
             items = items,
             isComplete = isComplete,
+            stamp = stamp,
             sortOrder = currentSortOrder,
             groupBy = currentGroupBy
         )
-    }
-
-    private fun requestDetailedMetadataForVisibleItem(skeleton: MediaItemSkeleton) {
-        if (skeleton.id <= MediaItem.NO_MEDIASTORE_ID) return
-        if (skeleton.isRemote || skeleton.path.isBlank()) return
-        if (MediaMetadataCache.get(skeleton) != null) return
-        if (!pendingMetadataIds.add(skeleton.id)) return
-
-        lifecycleScope.launch {
-            try {
-                val cachedItems = mediaScanner.getCachedMediaByIds(listOf(skeleton.id))
-                val item = cachedItems.firstOrNull() ?: return@launch
-                MediaMetadataCache.put(item)
-                notifyMetadataLoaded(item)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-            } finally {
-                pendingMetadataIds.remove(skeleton.id)
-            }
-        }
     }
 
     private fun applyViewerResultDeltas(data: Intent?): Boolean {
@@ -472,12 +516,13 @@ class FolderViewActivity : AppCompatActivity() {
 
         if (deletedPaths.isEmpty() && renamedOldPaths.isEmpty()) return false
 
+        metadataRequests.clear()
         val updatedItems = unfilteredMediaItems.toMutableList()
         var changed = false
 
         for (index in updatedItems.indices.reversed()) {
             if (updatedItems[index].path in deletedPaths) {
-                MediaMetadataCache.remove(updatedItems[index].id)
+                MediaMetadataCache.remove(updatedItems[index])
                 updatedItems.removeAt(index)
                 changed = true
             }
@@ -499,10 +544,7 @@ class FolderViewActivity : AppCompatActivity() {
                 name = renamedNewNames[renameIndex]
             )
             updatedItems[itemIndex] = updated
-            MediaMetadataCache.get(current.id)?.let { cached ->
-                if (current.id != updatedId) MediaMetadataCache.remove(current.id)
-                MediaMetadataCache.updatePath(updatedId, cached.copy(id = updatedId, name = updated.name, path = updated.path))
-            }
+            MediaMetadataCache.rename(current, updated)
             changed = true
         }
 
@@ -547,7 +589,6 @@ class FolderViewActivity : AppCompatActivity() {
         val from = (first - 20).coerceAtLeast(0)
         val to = (last + 50).coerceAtMost(displayedItemCount - 1)
 
-        val skeletonsToFetch = mutableListOf<MediaItemSkeleton>()
         val isGrouped = binding.recyclerView.adapter == groupedMediaAdapter
         
         for (i in from..to) {
@@ -557,46 +598,10 @@ class FolderViewActivity : AppCompatActivity() {
             } else {
                 mediaAdapter.getItem(i)
             }
-            if (
-                skeleton != null &&
-                MediaMetadataPolicy.needsPrefetch(skeleton, currentViewMode) &&
-                skeleton.id > MediaItem.NO_MEDIASTORE_ID &&
-                !skeleton.isRemote &&
-                MediaMetadataCache.get(skeleton) == null &&
-                skeleton.id !in pendingMetadataIds
-            ) {
-                skeletonsToFetch.add(skeleton)
+            if (skeleton != null && MediaMetadataPolicy.needsPrefetch(skeleton, currentViewMode)) {
+                metadataRequests.request(skeleton)
             }
         }
-
-        if (skeletonsToFetch.isEmpty()) return
-
-        val idsToFetch = skeletonsToFetch.map { it.id }.distinct()
-        pendingMetadataIds.addAll(idsToFetch)
-
-        lifecycleScope.launch {
-            try {
-                val cachedItems = mediaScanner.getCachedMediaByIds(idsToFetch)
-                if (cachedItems.isEmpty()) return@launch
-
-                cachedItems.forEach { item ->
-                    MediaMetadataCache.put(item)
-                }
-
-                cachedItems.forEach { item ->
-                    notifyMetadataLoaded(item)
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-            } finally {
-                idsToFetch.forEach { pendingMetadataIds.remove(it) }
-            }
-        }
-    }
-
-    private fun resetDetailedMetadataRequests() {
-        pendingMetadataIds.clear()
     }
 
     private fun setupSearchMenuItem(item: MenuItem?) {
@@ -621,6 +626,20 @@ class FolderViewActivity : AppCompatActivity() {
                 if (suppressSearchEvents) return true
                 currentSearchName = newText.orEmpty()
                 updateSearchFilterChips()
+                liveFilterJob?.cancel()
+                if (currentSearchName.isBlank()) {
+                    applyFolderSearchNow(scrollToTop = true)
+                } else if (hasCompleteFolder && unfilteredMediaItems.size <= 5_000) {
+                    liveFilterJob = lifecycleScope.launch {
+                        kotlinx.coroutines.delay(200)
+                        val editable = view.findViewById<android.widget.EditText>(
+                            androidx.appcompat.R.id.search_src_text
+                        )?.text ?: return@launch
+                        if (android.view.inputmethod.BaseInputConnection.getComposingSpanStart(editable) < 0) {
+                            applyFolderSearchNow(scrollToTop = true)
+                        }
+                    }
+                }
                 return true
             }
         })
@@ -661,7 +680,7 @@ class FolderViewActivity : AppCompatActivity() {
                 MediaTypeFilter.IMAGES -> MediaTypeFilter.VIDEOS
                 MediaTypeFilter.VIDEOS -> MediaTypeFilter.ALL
             }
-            currentSearchFilters = currentSearchFilters.copy(typeFilter = nextType)
+            currentSearchFilters = currentSearchFilters.withType(nextType)
             applyFolderSearchNow(scrollToTop = true)
         }
         binding.searchDateChip.setOnClickListener {
@@ -693,17 +712,21 @@ class FolderViewActivity : AppCompatActivity() {
         searchView?.clearFocus()
         suppressSearchEvents = false
 
-        applyFolderSearchNow(scrollToTop = true, force = true)
+        applyFolderSearchNow(scrollToTop = false)
         if (collapseSearchView) {
             searchMenuItem?.collapseActionView()
         }
     }
 
-    private fun applyFolderSearchNow(scrollToTop: Boolean, force: Boolean = false) {
+    private fun applyFolderSearchNow(scrollToTop: Boolean) {
+        liveFilterJob?.cancel()
         val normalizedName = NameMatcher.normalizePattern(currentSearchName)
         val key = SearchQueryKey(normalizedName, currentSearchFilters)
         val nextSearchQuery = buildFolderSearchQueryOrNull(normalizedName)
-        if (!force && key == lastAppliedSearchKey) {
+        if (hasCompleteFolder && currentSearchQuery == null && nextSearchQuery != null && savedListState == null) {
+            savedListState = binding.recyclerView.layoutManager?.onSaveInstanceState()
+        }
+        if (key == lastAppliedSearchKey) {
             currentSearchQuery = nextSearchQuery
             appliedSearchTitle = if (nextSearchQuery != null) currentSearchName.trim() else ""
             bindFolderHeroTitle()
@@ -716,7 +739,7 @@ class FolderViewActivity : AppCompatActivity() {
         appliedSearchTitle = if (nextSearchQuery != null) currentSearchName.trim() else ""
         bindFolderHeroTitle()
         updateSearchFilterChips()
-        applyDisplayTransform(scrollToTop = scrollToTop, bypassDiff = true)
+        applyDisplayTransform(scrollToTop = scrollToTop && nextSearchQuery != null, bypassDiff = true)
     }
 
     private fun buildFolderSearchQueryOrNull(normalizedName: String): MediaSearchQuery? {
@@ -725,12 +748,16 @@ class FolderViewActivity : AppCompatActivity() {
             nameMatcher = NameMatcher.compile(normalizedName),
             typeFilter = currentSearchFilters.typeFilter,
             dateRange = currentSearchFilters.dateRange,
-            sizeRangeBytes = currentSearchFilters.sizeRangeBytes
+            sizeRangeBytes = currentSearchFilters.sizeRangeBytes,
+            details = currentSearchFilters.details
         )
         return query.takeUnless { it.isEmpty }
     }
 
     private fun updateSearchFilterChips() {
+        if (binding.searchFilterRow.visibility == View.VISIBLE) {
+            moreFilters.text = SearchFilterUi.moreLabel(this, currentSearchFilters.details)
+        }
         binding.searchTypeChip.text = when (currentSearchFilters.typeFilter) {
             MediaTypeFilter.ALL -> getString(R.string.search_chip_type_all)
             MediaTypeFilter.IMAGES -> getString(R.string.search_chip_type_images)
@@ -1112,8 +1139,17 @@ class FolderViewActivity : AppCompatActivity() {
 
     private fun applyDisplayTransform(scrollToTop: Boolean, bypassDiff: Boolean = false) {
         transformJob?.cancel()
-        viewerLaunchJob?.cancel()
-        if (isLoadingMediaItems) return
+
+        if (isLoadingMediaItems) {
+            if (currentSearchQuery != null) {
+                // A partial album is not a valid filtered viewer snapshot.
+                deferGridForSearch = true
+                binding.recyclerView.visibility = View.GONE
+                binding.emptyView.visibility = View.GONE
+                binding.progressBar.visibility = View.VISIBLE
+            }
+            return
+        }
         if (unfilteredMediaItems.isEmpty()) {
             mediaItems = emptyList()
             FolderMediaRepository.invalidate(folderPath)
@@ -1124,22 +1160,8 @@ class FolderViewActivity : AppCompatActivity() {
 
         val generation = ++displayGeneration
         val sourceItems = unfilteredMediaItems
-        val sortOrderSnapshot = currentSortOrder
-        val groupBySnapshot = currentGroupBy
-        val searchQuerySnapshot = currentSearchQuery
-        val labels = folderDisplayLabels()
-
         transformJob = lifecycleScope.launch {
-            val result = withContext(Dispatchers.Default) {
-                FolderDisplayBuilder.build(
-                    items = sourceItems,
-                    sortOrder = sortOrderSnapshot,
-                    groupBy = groupBySnapshot,
-                    labels = labels,
-                    searchQuery = searchQuerySnapshot,
-                    ensureActive = { coroutineContext.ensureActive() }
-                )
-            }
+            val result = buildDisplayResultForCurrentState(sourceItems)
             if (generation != displayGeneration) return@launch
 
             mediaItems = result.sortedMediaItems
@@ -1155,6 +1177,7 @@ class FolderViewActivity : AppCompatActivity() {
         bypassDiff: Boolean = false
     ) {
         disableFastScrollerForListMutation()
+        val restore = if (currentSearchQuery == null) savedListState.also { savedListState = null } else null
         bindFolderStats(result.stats)
         if (result.isGrouped) {
             if (binding.recyclerView.adapter != groupedMediaAdapter) {
@@ -1164,7 +1187,8 @@ class FolderViewActivity : AppCompatActivity() {
             }
             groupedMediaAdapter.viewMode = currentViewMode
             groupedMediaAdapter.submitList(result.displayItems, bypassDiff = bypassDiff) {
-                if (scrollToTop) binding.recyclerView.scrollToPosition(0)
+                if (restore != null) binding.recyclerView.layoutManager?.onRestoreInstanceState(restore)
+                else if (scrollToTop) binding.recyclerView.scrollToPosition(0)
                 applyFastScrollSectionsAfterCommit(result.fastScrollSections)
             }
         } else {
@@ -1173,7 +1197,8 @@ class FolderViewActivity : AppCompatActivity() {
             }
             mediaAdapter.viewMode = currentViewMode
             mediaAdapter.submitList(result.sortedMediaItems, bypassDiff = bypassDiff) {
-                if (scrollToTop) binding.recyclerView.scrollToPosition(0)
+                if (restore != null) binding.recyclerView.layoutManager?.onRestoreInstanceState(restore)
+                else if (scrollToTop) binding.recyclerView.scrollToPosition(0)
                 applyFastScrollSectionsAfterCommit(result.fastScrollSections)
             }
         }
@@ -1246,6 +1271,27 @@ class FolderViewActivity : AppCompatActivity() {
             val groupBySnapshot = currentGroupBy
             val searchQuerySnapshot = currentSearchQuery
             val searchKeySnapshot = lastAppliedSearchKey
+            val details = searchQuerySnapshot?.details
+            val ids = if (details?.needsDimensionsOrDuration == true) {
+                val matches = try {
+                    mediaScanner.matchingFolderIds(folderPath, details)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+                if (searchKeySnapshot != lastAppliedSearchKey) continue
+                if (matches == null) {
+                    currentSearchFilters = currentSearchFilters.copy(details = SearchDetails(extension = details.extension))
+                    lastAppliedSearchKey = searchKeySnapshot.copy(filters = currentSearchFilters)
+                    currentSearchQuery = buildFolderSearchQueryOrNull(searchKeySnapshot.normalizedNameQuery)
+                    bindFolderHeroTitle()
+                    updateSearchFilterChips()
+                    android.widget.Toast.makeText(this, R.string.search_reset_metadata, android.widget.Toast.LENGTH_LONG).show()
+                    continue
+                }
+                matches
+            } else null
             val labels = folderDisplayLabels()
             val result = withContext(Dispatchers.Default) {
                 FolderDisplayBuilder.build(
@@ -1254,6 +1300,7 @@ class FolderViewActivity : AppCompatActivity() {
                     groupBy = groupBySnapshot,
                     labels = labels,
                     searchQuery = searchQuerySnapshot,
+                    matchingIds = ids,
                     ensureActive = { coroutineContext.ensureActive() }
                 )
             }
@@ -1291,9 +1338,10 @@ class FolderViewActivity : AppCompatActivity() {
         val keepGrid = fromSwipeRefresh && hasCompleteFolder && mediaItems.isNotEmpty()
         val previousGrid = if (keepGrid && currentSearchQuery == null &&
             currentViewMode == MediaAdapter.ViewMode.GRID && !MediaSourceRegistry.isManaged(folderPath) &&
-            LocalMediaAccess.scope(this) != LocalMediaAccess.LIMITED
+            !LocalMediaAccess.scope(this).mustRefresh
         ) FolderMediaRepository.getCompleteSkeleton(folderPath) else null
         hasCompleteFolder = keepGrid
+        deferGridForSearch = currentSearchQuery != null
         isLoadingMediaItems = true
         deferFastScrollerUntilFinalLoad = true
         
@@ -1304,8 +1352,8 @@ class FolderViewActivity : AppCompatActivity() {
             var firstBatchMs = -1L
             try {
                 transformJob?.cancel()
-                viewerLaunchJob?.cancel()
-                resetDetailedMetadataRequests()
+
+                metadataRequests.clear()
 
                 if (fromSwipeRefresh && !MediaSourceRegistry.isManaged(folderPath)) {
                     mediaScanner.synchronizeMediaIndexIfNeeded()
@@ -1318,7 +1366,7 @@ class FolderViewActivity : AppCompatActivity() {
                                 ++displayGeneration
                                 loadedSkeletons.clear()
                                 loadedSkeletons.addAll(event.items)
-                                if (keepGrid) {
+                                if (keepGrid || deferGridForSearch) {
                                     firstBatchMs = SystemClock.elapsedRealtime() - started
                                     return@collect
                                 }
@@ -1342,9 +1390,11 @@ class FolderViewActivity : AppCompatActivity() {
                                     loadedSkeletons.addAll(event.deltaItems)
                                     // Keep the initial incomplete snapshot until the last batch.
                                     // Copying every prefix on the UI thread is quadratic.
-                                    if (!keepGrid) mediaAdapter.appendSkeletons(event.deltaItems)
-                                    binding.emptyView.visibility = View.GONE
-                                    binding.recyclerView.visibility = View.VISIBLE
+                                    if (!event.isFinal && !keepGrid && !deferGridForSearch) {
+                                        mediaAdapter.appendSkeletons(event.deltaItems)
+                                        binding.emptyView.visibility = View.GONE
+                                        binding.recyclerView.visibility = View.VISIBLE
+                                    }
                                 }
 
                                 if (event.isFinal) {
@@ -1368,7 +1418,8 @@ class FolderViewActivity : AppCompatActivity() {
                                         mediaItems = displayResult.sortedMediaItems
                                         submitDisplayResult(displayResult, bypassDiff = true)
                                     }
-                                    cacheCurrentFolderMedia(mediaItems, isComplete = currentSearchQuery == null)
+                                    cacheCurrentFolderMedia(mediaItems, isComplete = currentSearchQuery == null,
+                                        stamp = event.stamp)
                                     if (BuildConfig.DEBUG) {
                                         android.util.Log.i(
                                             "FolderPerf",

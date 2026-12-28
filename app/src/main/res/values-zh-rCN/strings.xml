@@ -525,7 +525,6 @@
     <string name="search_global_media_prompt_subtitle">输入名称或选择筛选条件，搜索已索引的照片与视频。</string>
     <string name="search_global_media_error">无法搜索已索引媒体</string>
     <string name="search_result_folder_content_description">文件夹：%1$s</string>
-    <string name="search_wait_until_loaded">请等待搜索结果加载完成后再打开媒体。</string>
     <!-- QR Code Scanner -->
     <string name="scan_qr_code">识别二维码</string>
     <string name="qr_code_action">二维码</string>
@@ -539,4 +538,26 @@
     <string name="qr_code_copy_all">全部复制</string>
     <string name="qr_code_open_link">打开链接</string>
     <string name="qr_code_open_link_failed">找不到可打开此链接的应用</string>
+    <string name="search_indexing">正在建立媒体索引…</string>
+    <string name="search_scope_folders">文件夹</string>
+    <string name="search_folders_hint">搜索文件夹名称</string>
+    <string name="search_more">更多条件</string>
+    <string name="search_more_count">更多条件（%1$d）</string>
+    <string name="search_folder_scope">指定文件夹</string>
+    <string name="search_all_folders">所有文件夹</string>
+    <string name="search_extension">扩展名</string>
+    <string name="search_extension_hint">例如 jpg、png 或 mp4</string>
+    <string name="search_bad_extension">请输入单个扩展名，例如 jpg</string>
+    <string name="search_video_length">视频时长（仅限视频）</string>
+    <string name="search_video_short">少于 1 分钟</string>
+    <string name="search_video_medium">1 分钟以上，不满 5 分钟</string>
+    <string name="search_video_long">5 分钟以上</string>
+    <string name="search_any">不限</string>
+    <string name="search_min_resolution">最低分辨率（按索引尺寸）</string>
+    <string name="search_orientation">方向（按索引尺寸）</string>
+    <string name="search_landscape">横向</string>
+    <string name="search_portrait">纵向</string>
+    <string name="search_square">正方形</string>
+    <string name="search_unverified">视频时长与尺寸筛选需要完整访问权限及最新的本地文件夹索引。</string>
+    <string name="search_reset_metadata">无法验证文件夹索引，已清除视频时长与尺寸条件。</string>
 </resources>

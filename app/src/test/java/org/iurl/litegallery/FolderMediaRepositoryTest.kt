@@ -29,6 +29,45 @@ class FolderMediaRepositoryTest {
     }
 
     @Test
+    fun onlyUnmodifiedCompleteSnapshotsFromTheSamePublishedSourceAreReusable() {
+        val stamp = FolderIndexStamp("MEDIA:same", 12, 6)
+        val grid = listOf(skeleton(), skeleton(2, "b.jpg", "/photos/b.jpg"))
+        val current = FolderMediaRepository.SkeletonSnapshot("/photos", grid, true, "date_desc",
+            FolderGroupBy.DATE, stamp = stamp)
+        assertTrue(current.reusableFor("/photos", stamp, 2))
+        assertFalse(current.reusableFor("/other", stamp, 2))
+        assertFalse(current.reusableFor("/photos", stamp, 1))
+        assertFalse(current.reusableFor("/photos", stamp.copy(version = "IMAGES:same"), 2))
+        assertFalse(current.reusableFor("/photos", stamp.copy(generation = 13), 2))
+        assertFalse(current.reusableFor("/photos", stamp.copy(revision = 7), 2))
+        assertFalse(current.copy(isComplete = false).reusableFor("/photos", stamp, 2))
+        assertFalse(current.copy(sortOrder = "name_asc").reusableFor("/photos", stamp, 2))
+        assertFalse(current.copy(stamp = null).reusableFor("/photos", stamp, 2))
+    }
+
+    @Test
+    fun viewerHandoffCanPreserveAStampButLocalEditsAndReplacementsCannot() {
+        val stamp = FolderIndexStamp("MEDIA:same", 12, 6)
+        val grid = listOf(skeleton(), skeleton(2, "b.jpg", "/photos/b.jpg"))
+        fun save() = FolderMediaRepository.putSkeleton("/photos", grid, sortOrder = "date_desc", stamp = stamp)
+        fun read() = checkNotNull(FolderMediaRepository.getCompleteSkeleton("/photos")).stamp
+        save()
+        FolderMediaRepository.handOffToViewer("/photos", grid, "date_desc")
+        assertEquals(stamp, read())
+        FolderMediaRepository.handOffToViewer("/photos", grid.toList(), "date_desc")
+        assertNull(read())
+        save()
+        FolderMediaRepository.removeItem("/photos", grid.first().path)
+        assertNull(read())
+        save()
+        FolderMediaRepository.replaceItem("/photos", grid.first().path, item())
+        assertNull(read())
+        save()
+        FolderMediaRepository.replaceSkeletonItems("/photos", grid)
+        assertNull(read())
+    }
+
+    @Test
     fun viewerGetsTheSelectedItemBeforeLoadCompletesWithoutPublishingPartialResults() {
         val load = Job()
         val target = skeleton()
@@ -47,6 +86,20 @@ class FolderMediaRepositoryTest {
         FolderMediaRepository.handOffWhileLoading("/photos", target, canceled)
         canceled.cancel()
         assertNull(FolderMediaRepository.takePendingViewer("/photos", target.path))
+    }
+
+    @Test
+    fun filteredViewerDoesNotOverwriteAlbumOrReuseAnotherSearch() {
+        val grid = listOf(skeleton(), skeleton(2, "b.jpg", "/photos/b.jpg"))
+        val key = FolderMediaRepository.newSearchKey()
+        assertTrue(FolderMediaRepository.isSearchKey(key))
+        assertFalse(FolderMediaRepository.isSearchKey("/photos"))
+        FolderMediaRepository.handOffToViewer("/photos", grid)
+        FolderMediaRepository.handOffToViewer(key, grid.takeLast(1))
+        assertNull(FolderMediaRepository.getCompleteSkeleton(FolderMediaRepository.newSearchKey()))
+        assertEquals(grid.last(), FolderMediaRepository.getCompleteSkeleton(key)?.items?.single())
+        FolderMediaRepository.invalidate(key)
+        assertSame(grid, FolderMediaRepository.getCompleteSkeleton("/photos")?.items)
     }
 
     @Test

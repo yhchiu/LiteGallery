@@ -25,6 +25,10 @@ abstract class MediaIndexDatabase : RoomDatabase() {
 
     internal val previews = MutableStateFlow<List<MediaFolder>>(emptyList())
 
+    // Local edits can change search results without moving the MediaStore watermark.
+    // This counter belongs to this database instance and never touches disk.
+    internal val publishedRevision = java.util.concurrent.atomic.AtomicLong()
+
     companion object {
         private const val DATABASE_NAME = "media_index.db"
 

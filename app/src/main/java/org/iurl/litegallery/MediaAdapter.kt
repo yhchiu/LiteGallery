@@ -23,7 +23,14 @@ class MediaAdapter(
     private val onDetailedMetadataNeeded: ((MediaItemSkeleton) -> Unit)? = null
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
-    private val items = mutableListOf<MediaItemSkeleton>()
+    private var items = mutableListOf<MediaItemSkeleton>()
+
+    /** Called only after detaching a destroyed screen. Drop the entire backing array. */
+    internal fun releaseItems() {
+        items = mutableListOf()
+        pathIndex = null
+    }
+
     // Materialize only for selections, edits and metadata updates. The temporary
     // grid shown during a photo scan usually never needs a path lookup.
     private var pathIndex: MutableMap<String, Int>? = null
@@ -115,14 +122,6 @@ class MediaAdapter(
     }
 
     override fun getItemCount(): Int = items.size
-
-    fun putCachedMetadata(item: MediaItem) {
-        MediaMetadataCache.put(item)
-    }
-
-    fun getCachedMetadata(id: Long): MediaItem? {
-        return MediaMetadataCache.get(id)
-    }
 
     override fun getItemViewType(position: Int): Int {
         return when (viewMode) {

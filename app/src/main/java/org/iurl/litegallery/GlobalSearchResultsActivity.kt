@@ -28,6 +28,11 @@ import com.bumptech.glide.integration.recyclerview.RecyclerViewPreloader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.flow.consumeAsFlow
+import kotlinx.coroutines.flow.produceIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.iurl.litegallery.databinding.ActivityFolderViewBinding
@@ -62,37 +67,53 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
     private var suppressSearchEvents = false
     private var expandSearchWithoutFocus = false
     private var isLoadingMediaItems = false
+    private var canOpenPartialResults = false
+    private var hasCompletedSearch = false
     private var lastSwipeRefreshAtMs = 0L
     private var loadJob: Job? = null
     private var transformJob: Job? = null
-    private var mediaIndexSyncJob: Job? = null
+    private val moreFilters by lazy(LazyThreadSafetyMode.NONE) {
+        SearchFilterUi.insertChip(binding.searchDateChip) {
+            lifecycleScope.launch {
+                val folders = try {
+                    mediaScanner.getCachedMediaFolders()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    emptyList()
+                }
+                SearchFilterUi.showDetails(this@GlobalSearchResultsActivity, currentSearchFilters.details, folders) {
+                    currentSearchFilters = currentSearchFilters.withDetails(it)
+                    submitGlobalSearch(scrollToTop = true)
+                }
+            }
+        }
+    }
+    private var resumeCheck: Job? = null
+    private var loadedRevision = -1L
+    private var volumesChanged = false
+    private var accessScope: LocalMediaAccess? = null
+    private var snapshotKey = FolderMediaRepository.newSearchKey()
+    private var viewerRecovery: ViewerSearchRecovery? = null
     private var displayGeneration = 0
     private var fastScrollSections: List<FastScrollSection> = emptyList()
     private var lockedFastScrollRange = 0
     private var swipeRefreshEnabledBeforeFastScroll = true
     private var deferFastScrollerUntilFinalLoad = false
-    private val pendingMetadataIds = mutableSetOf<Long>()
-
-    private data class SearchFilterState(
-        val typeFilter: MediaTypeFilter = MediaTypeFilter.ALL,
-        val dateRange: TimeRange? = null,
-        val sizeRangeBytes: LongRange? = null
-    )
-
-    private data class SearchQueryKey(
-        val normalizedNameQuery: String,
-        val filters: SearchFilterState
-    )
+    private val metadataRequests by lazy(LazyThreadSafetyMode.NONE) {
+        MediaMetadataRequests(lifecycleScope, mediaScanner::getCachedMediaByPaths, ::notifyMetadataLoaded)
+    }
 
     private val mediaViewerLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
+        viewerRecovery = null
         val data = result.data
         val hasMediaChanged = result.resultCode == RESULT_OK &&
             data?.getBooleanExtra(MediaViewerActivity.RESULT_MEDIA_CHANGED, false) == true
         if (!hasMediaChanged) return@registerForActivityResult
 
-        FolderMediaRepository.invalidate(currentSearchFolderKey())
+        FolderMediaRepository.invalidate(snapshotKey)
         setResult(
             RESULT_OK,
             Intent().apply {
@@ -103,13 +124,33 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val creatingAt = if (BuildConfig.DEBUG) SystemClock.elapsedRealtime() else 0L
         ThemeHelper.applyTheme(this)
         ThemeHelper.applyPackTheme(this, ThemeVariant.NoActionBar)
 
         super.onCreate(savedInstanceState)
         ThemeHelper.captureCustomThemeGeneration(this)
+        if (BuildConfig.DEBUG && savedInstanceState != null) intent.removeExtra(DEBUG_HOME_START)
+        currentSearchName = savedInstanceState?.getString(EXTRA_NAME_QUERY)
+            ?: intent.getStringExtra(EXTRA_NAME_QUERY).orEmpty()
+        appliedSearchTitle = currentSearchName.trim()
+        indexedMediaTotalCount = intent.getIntExtra(EXTRA_INDEXED_MEDIA_TOTAL_COUNT, 0)
+        currentSearchFilters = SearchFilterState.restore(
+            savedInstanceState?.getBundle(EXTRA_FILTERS) ?: intent.getBundleExtra(EXTRA_FILTERS)
+        )
+        currentPackKey = ThemeHelper.getCurrentPack(this).key
+
+        mediaScanner = MediaScanner(this)
+        loadViewModePreference()
+        loadSortOrderPreference()
+        loadGroupByPreference()
+        savedInstanceState?.getString("sort")?.let { currentSortOrder = parseSortOrderPreference(it) }
+        savedInstanceState?.getString("group")?.let { currentGroupBy = FolderGroupBy.fromPreference(it) }
+
+        val initial = if (savedInstanceState == null) startInitialSearch() else null
         binding = ActivityFolderViewBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        val inflatedAt = if (BuildConfig.DEBUG) SystemClock.elapsedRealtime() else 0L
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 finish()
@@ -126,17 +167,6 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
             insets
         }
 
-        currentSearchName = intent.getStringExtra(EXTRA_NAME_QUERY).orEmpty()
-        appliedSearchTitle = currentSearchName.trim()
-        indexedMediaTotalCount = intent.getIntExtra(EXTRA_INDEXED_MEDIA_TOTAL_COUNT, 0)
-        currentSearchFilters = readSearchFilters(intent)
-        currentPackKey = ThemeHelper.getCurrentPack(this).key
-
-        mediaScanner = MediaScanner(this)
-        loadViewModePreference()
-        loadSortOrderPreference()
-        loadGroupByPreference()
-
         setupToolbar()
         setupRecyclerView()
         setupSwipeRefresh()
@@ -146,20 +176,47 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
         applyFolderHeroGradientAccent()
         binding.root.post { applyFolderHeroGradientAccent() }
 
-        binding.root.post {
-            if (hasAnySearchInput()) {
-                submitGlobalSearch(scrollToTop = true)
-            } else {
-                showSearchPrompt()
-            }
+        if (BuildConfig.DEBUG && savedInstanceState == null) {
+            val homeStart = intent.getLongExtra(DEBUG_HOME_START, 0L)
+            if (homeStart > 0) android.util.Log.i("SearchPerf",
+                "run=$homeStart createMs=${creatingAt - homeStart} contentMs=${inflatedAt - homeStart} " +
+                    "setupMs=${SystemClock.elapsedRealtime() - homeStart}")
+        }
+        LocalVolumeChanges.observe(this) { _, _, resumed ->
+            resumeCheck?.cancel()
+            clearDisplayedItems()
+            indexedMediaTotalCount = 0
+            volumesChanged = !resumed
+            if (resumed) appliedSearchQuery?.let { loadSearchResults(it, true, true) }
+        }
+        if (hasAnySearchInput()) {
+            submitGlobalSearch(scrollToTop = true, initial = initial)
+        } else {
+            showSearchPrompt()
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("sort", currentSortOrder)
+        outState.putString("group", currentGroupBy.preferenceValue)
+        outState.putString(EXTRA_NAME_QUERY, currentSearchName)
+        outState.putBundle(EXTRA_FILTERS, currentSearchFilters.save())
+        super.onSaveInstanceState(outState)
+    }
+
     override fun onDestroy() {
+        if (!isFinishing && !isChangingConfigurations) viewerRecovery?.ownerDestroyed()
         loadJob?.cancel()
         transformJob?.cancel()
-        mediaIndexSyncJob?.cancel()
-        pendingMetadataIds.clear()
+        FolderMediaRepository.invalidate(snapshotKey)
+        metadataRequests.clear()
+        // Framework callbacks may still hold the stopped view hierarchy after destruction.
+        binding.recyclerView.adapter = null
+        mediaAdapter.releaseItems()
+        groupedMediaAdapter.releaseItems()
+        unfilteredMediaItems = emptyList()
+        mediaItems = emptyList()
+        fastScrollSections = emptyList()
         super.onDestroy()
     }
 
@@ -174,7 +231,43 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
         currentPackKey = newPackKey
         if (ThemeHelper.checkAndRecreateForCustomThemeChange(this)) return
         applyFolderHeroGradientAccent()
-        synchronizeMediaIndexInBackground()
+        // The search itself waits for synchronization. Do not also start it on
+        // first resume, especially for a selected-only grant with no reusable watermark.
+        val previous = accessScope
+        val scope = LocalMediaAccess.scope(this)
+        accessScope = scope
+        if (scope == LocalMediaAccess.NONE) {
+            clearDisplayedItems()
+            MediaMetadataCache.clear()
+            finish()
+            return
+        }
+        if (volumesChanged || previous != null && (scope != previous || scope.mustRefresh)) {
+            volumesChanged = false
+            val query = appliedSearchQuery
+            indexedMediaTotalCount = 0
+            MediaMetadataCache.clear()
+            clearDisplayedItems()
+            query?.let { loadSearchResults(it, showBlockingLoading = true, scrollToTop = true) }
+        } else if (previous != null && !isLoadingMediaItems && appliedSearchQuery != null) {
+            val version = displayGeneration
+            resumeCheck?.cancel()
+            resumeCheck = lifecycleScope.launch {
+                try {
+                    mediaScanner.synchronizeMediaIndexIfNeeded()
+                    if (version == displayGeneration && loadedRevision != mediaScanner.publishedRevision) {
+                        indexedMediaTotalCount = 0
+                        appliedSearchQuery?.let { loadSearchResults(it, showBlockingLoading = false) }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    if (version == displayGeneration) {
+                        showSearchError()
+                    }
+                }
+            }
+        }
     }
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
@@ -183,19 +276,19 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
         searchMenuItem = menu.findItem(R.id.action_search)
         setupSearchMenuItem(searchMenuItem)
         updateSortIndicator()
-        val initialSearchName = currentSearchName
         if (hasAnySearchInput()) {
+            // Expansion clears the editor synchronously. Restore it in the same turn.
+            // A posted write can discard a new submit after Android recreates the grid.
             suppressSearchEvents = true
-            expandSearchWithoutFocus = true
-            searchMenuItem?.expandActionView()
-            searchView?.post {
-                currentSearchName = initialSearchName
-                searchView?.setQuery(initialSearchName, false)
+            try {
+                expandSearchWithoutFocus = true
+                searchMenuItem?.expandActionView()
+                searchView?.setQuery(currentSearchName, false)
                 searchView?.clearFocus()
-                hideSearchKeyboard(searchView ?: binding.root)
+            } finally {
                 suppressSearchEvents = false
-                updateSearchFilterChips()
             }
+            updateSearchFilterChips()
         }
         return true
     }
@@ -263,11 +356,11 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
             sourceBadgeContentDescriptionProvider = { skeleton ->
                 sourceFolderLabel(skeleton)?.let { getString(R.string.search_result_folder_content_description, it) }
             },
-            onDetailedMetadataNeeded = ::requestDetailedMetadataForVisibleItem
+            onDetailedMetadataNeeded = { metadataRequests.request(it) }
         )
         groupedMediaAdapter = GroupedMediaAdapter(
             onMediaClick = { skeleton, mediaIndex -> openMediaViewer(skeleton, mediaIndex) },
-            onDetailedMetadataNeeded = ::requestDetailedMetadataForVisibleItem
+            onDetailedMetadataNeeded = { metadataRequests.request(it) }
         )
 
         binding.recyclerView.apply {
@@ -336,7 +429,7 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
                 if (suppressSearchEvents) return true
                 currentSearchName = newText.orEmpty()
                 if (currentSearchName.isEmpty()) {
-                    clearResultsForEmptySearchText()
+                    submitGlobalSearch(scrollToTop = true)
                     return true
                 }
                 updateSearchFilterChips()
@@ -355,19 +448,13 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
             override fun onMenuItemActionExpand(item: MenuItem): Boolean {
                 binding.searchFilterRow.visibility = View.VISIBLE
                 updateSearchFilterChips()
-                val searchNameSnapshot = currentSearchName
                 val shouldFocusSearch = !expandSearchWithoutFocus
                 expandSearchWithoutFocus = false
                 if (!shouldFocusSearch) {
                     view.clearFocus()
                 }
                 view.post {
-                    if (!suppressSearchEvents) {
-                        suppressSearchEvents = true
-                        currentSearchName = searchNameSnapshot
-                        view.setQuery(searchNameSnapshot, false)
-                        suppressSearchEvents = false
-                    }
+                    if (searchView !== view || !item.isActionViewExpanded) return@post
                     if (shouldFocusSearch) {
                         view.requestFocus()
                         val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
@@ -405,7 +492,8 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
                 MediaTypeFilter.IMAGES -> MediaTypeFilter.VIDEOS
                 MediaTypeFilter.VIDEOS -> MediaTypeFilter.ALL
             }
-            currentSearchFilters = currentSearchFilters.copy(typeFilter = nextType)
+            currentSearchFilters = currentSearchFilters.withType(nextType)
+            updateSearchFilterChips()
             submitGlobalSearch(scrollToTop = true)
         }
         binding.searchDateChip.setOnClickListener {
@@ -421,24 +509,49 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
             }
         }
         binding.searchClearChip.setOnClickListener {
-            clearGlobalSearch(collapseSearchView = false)
+            clearGlobalSearch()
         }
         binding.folderClearFiltersButton.setOnClickListener {
-            clearGlobalSearch(collapseSearchView = false)
+            clearGlobalSearch()
         }
         updateSearchFilterChips()
     }
 
-    private fun submitGlobalSearch(scrollToTop: Boolean) {
-        val normalizedName = NameMatcher.normalizePattern(currentSearchName)
-        val query = HomeSearchQueryFactory.buildGlobalMediaQuery(
-            normalizedName = normalizedName,
+    private fun buildQuery(): MediaSearchQuery? =
+        HomeSearchQueryFactory.buildGlobalMediaQuery(
+            normalizedName = NameMatcher.normalizePattern(currentSearchName),
             typeFilter = currentSearchFilters.typeFilter,
             dateRange = currentSearchFilters.dateRange,
-            sizeRangeBytes = currentSearchFilters.sizeRangeBytes
+            sizeRangeBytes = currentSearchFilters.sizeRangeBytes,
+            details = currentSearchFilters.details
         )
 
+    private class InitialSearch(
+        val query: MediaSearchQuery,
+        val scope: LocalMediaAccess,
+        val startedAt: Long,
+        val pages: ReceiveChannel<LoadEvent>
+    )
+
+    // Only after an explicit launch. Run the same verified query while inflating the screen.
+    // Bound read-ahead while the main thread lays out the first frame. Waiting for each
+    // batch to be consumed stalled the rest of the query on large albums.
+    private fun startInitialSearch(): InitialSearch? {
+        if (!hasAnySearchInput()) return null
+        val query = buildQuery() ?: return null
+        val scope = LocalMediaAccess.scope(this)
+        if (scope.mustRefresh) return null
+        val run = if (BuildConfig.DEBUG) intent.getLongExtra(DEBUG_HOME_START, 0L) else 0L
+        val startedAt = SystemClock.elapsedRealtime()
+        val pages = mediaScanner.searchIndexedMediaStreamed(query, currentSortOrder, run)
+            .buffer(INITIAL_BUFFER_PAGES).produceIn(lifecycleScope)
+        return InitialSearch(query, scope, startedAt, pages)
+    }
+
+    private fun submitGlobalSearch(scrollToTop: Boolean, initial: InitialSearch? = null) {
+        val query = initial?.query ?: buildQuery()
         if (query == null) {
+            updateSearchFilterChips()
             appliedSearchQuery = null
             appliedSearchKey = null
             appliedSearchTitle = ""
@@ -448,58 +561,24 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
             return
         }
 
+        val key = SearchQueryKey(query.normalizedNameQuery, currentSearchFilters)
+        if (key == appliedSearchKey && (isLoadingMediaItems || hasCompletedSearch)) return
         appliedSearchQuery = query
-        appliedSearchKey = SearchQueryKey(normalizedName, currentSearchFilters)
+        appliedSearchKey = key
         appliedSearchTitle = currentSearchName.trim()
         bindSearchTitle()
         updateSearchFilterChips()
-        loadSearchResults(query, showBlockingLoading = true, scrollToTop = scrollToTop)
+        loadSearchResults(query, showBlockingLoading = true, scrollToTop = scrollToTop, initial = initial)
     }
 
-    private fun clearGlobalSearch(
-        collapseSearchView: Boolean,
-        clearSearchViewText: Boolean = true
-    ) {
-        val folderKeyToInvalidate = currentSearchFolderKey()
-        loadJob?.cancel()
-        transformJob?.cancel()
+    private fun clearGlobalSearch() {
         currentSearchName = ""
         currentSearchFilters = SearchFilterState()
-        appliedSearchQuery = null
-        appliedSearchKey = null
-        appliedSearchTitle = ""
-        unfilteredMediaItems = emptyList()
-        mediaItems = emptyList()
-
-        if (clearSearchViewText) {
-            suppressSearchEvents = true
-            searchView?.setQuery("", false)
-            searchView?.clearFocus()
-            suppressSearchEvents = false
-        }
-
-        clearDisplayedItems(folderKeyToInvalidate)
-        bindSearchTitle()
-        showSearchPrompt()
-        updateSearchFilterChips()
-        if (collapseSearchView) {
-            searchMenuItem?.collapseActionView()
-        }
-    }
-
-    private fun clearResultsForEmptySearchText() {
-        val folderKeyToInvalidate = currentSearchFolderKey()
-        loadJob?.cancel()
-        transformJob?.cancel()
-        appliedSearchQuery = null
-        appliedSearchKey = null
-        appliedSearchTitle = ""
-        unfilteredMediaItems = emptyList()
-        mediaItems = emptyList()
-        clearDisplayedItems(folderKeyToInvalidate)
-        bindSearchTitle()
-        showSearchPrompt()
-        updateSearchFilterChips()
+        suppressSearchEvents = true
+        searchView?.setQuery("", false)
+        searchView?.clearFocus()
+        suppressSearchEvents = false
+        submitGlobalSearch(scrollToTop = true)
     }
 
     private fun bindSearchTitle() {
@@ -508,6 +587,9 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
     }
 
     private fun updateSearchFilterChips() {
+        if (binding.searchFilterRow.visibility == View.VISIBLE) {
+            moreFilters.text = SearchFilterUi.moreLabel(this, currentSearchFilters.details)
+        }
         binding.searchTypeChip.text = when (currentSearchFilters.typeFilter) {
             MediaTypeFilter.ALL -> getString(R.string.search_chip_type_all)
             MediaTypeFilter.IMAGES -> getString(R.string.search_chip_type_images)
@@ -524,13 +606,30 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
     private fun loadSearchResults(
         query: MediaSearchQuery,
         showBlockingLoading: Boolean,
-        scrollToTop: Boolean = false
+        scrollToTop: Boolean = false,
+        initial: InitialSearch? = null
     ) {
+        resumeCheck?.cancel()
         val generation = ++displayGeneration
+        // If the grant changed during inflation, discard the private page before any bind.
+        val prepared = initial?.takeIf { it.scope == LocalMediaAccess.scope(this) }
+        if (prepared == null) initial?.pages?.cancel() else accessScope = prepared.scope
+        val startedAt = prepared?.startedAt ?: SystemClock.elapsedRealtime()
+        // One monotonic timestamp also identifies the run. Never reuse it on edits or retries.
+        val homeStart = if (BuildConfig.DEBUG) intent.getLongExtra(DEBUG_HOME_START, 0L) else 0L
+        if (BuildConfig.DEBUG && homeStart > 0L) {
+            intent.removeExtra(DEBUG_HOME_START)
+            android.util.Log.i("SearchPerf", "run=$homeStart queryMs=${startedAt - homeStart}")
+        }
+        FolderMediaRepository.invalidate(snapshotKey)
+        snapshotKey = FolderMediaRepository.newSearchKey()
+        viewerRecovery = null
         loadJob?.cancel()
         transformJob?.cancel()
-        pendingMetadataIds.clear()
+        metadataRequests.clear()
         isLoadingMediaItems = true
+        canOpenPartialResults = false
+        hasCompletedSearch = false
         deferFastScrollerUntilFinalLoad = true
 
         if (showBlockingLoading) {
@@ -542,21 +641,41 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
         }
 
         loadJob = lifecycleScope.launch {
+            val indexing = launch {
+                mediaScanner.folderPreviews.collect { folders ->
+                    if (folders.isNotEmpty() && generation == displayGeneration) {
+                        binding.folderEyebrowTextView.setText(R.string.search_indexing)
+                    }
+                }
+            }
             val loadedSkeletons = ArrayList<MediaItemSkeleton>()
             try {
-                mediaScanner.searchIndexedMediaStreamed(query, currentSortOrder)
+                val events = prepared?.pages?.consumeAsFlow()
+                    ?: mediaScanner.searchIndexedMediaStreamed(query, currentSortOrder, homeStart)
+                events
                     .collect { event ->
                         when (event) {
                             is LoadEvent.FirstScreen -> {
                                 if (generation != displayGeneration) return@collect
+                                indexing.cancel()
+                                binding.folderEyebrowTextView.setText(R.string.global_search_eyebrow)
+                                if (BuildConfig.DEBUG && event.items.isNotEmpty()) {
+                                    binding.recyclerView.timeFirstThumbnail("searchThumbMs", startedAt, homeStart)
+                                }
                                 loadedSkeletons.clear()
                                 loadedSkeletons.addAll(event.items)
-                                unfilteredMediaItems = loadedSkeletons.toList()
-                                mediaItems = unfilteredMediaItems
-                                cacheCurrentSearchMedia(mediaItems, isComplete = false)
-                                submitLoadingSkeletons(mediaItems, replace = true)
-                                binding.progressBar.visibility = if (mediaItems.isEmpty()) View.VISIBLE else View.GONE
-                                if (mediaItems.isNotEmpty()) {
+                                unfilteredMediaItems = emptyList()
+                                mediaItems = emptyList()
+                                submitLoadingSkeletons(event.items, scrollToTop)
+                                canOpenPartialResults = true
+                                if (BuildConfig.DEBUG) {
+                                    val at = SystemClock.elapsedRealtime()
+                                    val home = if (homeStart > 0L) " run=$homeStart homeFirstMs=${at - homeStart}" else ""
+                                    android.util.Log.i("SearchPerf",
+                                        "firstMs=${at - startedAt} firstRows=${event.items.size}$home")
+                                }
+                                binding.progressBar.visibility = if (event.items.isEmpty()) View.VISIBLE else View.GONE
+                                if (event.items.isNotEmpty()) {
                                     binding.emptyView.visibility = View.GONE
                                     binding.recyclerView.visibility = View.VISIBLE
                                 }
@@ -565,37 +684,49 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
                                 if (generation != displayGeneration) return@collect
                                 if (event.deltaItems.isNotEmpty()) {
                                     loadedSkeletons.addAll(event.deltaItems)
-                                    unfilteredMediaItems = loadedSkeletons.toList()
-                                    mediaItems = unfilteredMediaItems
-                                    cacheCurrentSearchMedia(mediaItems, isComplete = false)
-                                    submitLoadingSkeletons(mediaItems, event.deltaItems, replace = false)
+                                    mediaAdapter.appendSkeletons(event.deltaItems)
                                     binding.progressBar.visibility = View.GONE
                                     binding.emptyView.visibility = View.GONE
                                     binding.recyclerView.visibility = View.VISIBLE
                                 }
 
                                 if (event.isFinal) {
-                                    val displayResult = buildDisplayResultForCurrentState(loadedSkeletons.toList())
+                                    loadedRevision = mediaScanner.publishedRevision
+                                    val readMs = SystemClock.elapsedRealtime() - startedAt
+                                    val displayResult = buildDisplayResultForCurrentState(loadedSkeletons)
                                     if (generation != displayGeneration) return@collect
                                     deferFastScrollerUntilFinalLoad = false
-                                    unfilteredMediaItems = loadedSkeletons.toList()
+                                    unfilteredMediaItems = loadedSkeletons
                                     mediaItems = displayResult.sortedMediaItems
-                                    cacheCurrentSearchMedia(mediaItems, isComplete = true)
-                                    submitDisplayResult(displayResult, scrollToTop = scrollToTop, bypassDiff = true)
+                                    cacheCurrentSearchMedia()
+                                    // The flat adapter already contains every delta in this order.
+                                    if (!displayResult.isGrouped && mediaItems === loadedSkeletons) {
+                                        bindSearchStats(displayResult.stats)
+                                        applyFastScrollSectionsAfterCommit(displayResult.fastScrollSections)
+                                    } else {
+                                        submitDisplayResult(displayResult, scrollToTop = false, bypassDiff = true)
+                                    }
                                     bindContentVisibility()
+                                    if (BuildConfig.DEBUG) android.util.Log.i("SearchPerf",
+                                        "readMs=$readMs readyMs=${SystemClock.elapsedRealtime() - startedAt} rows=${mediaItems.size} run=$homeStart")
+                                    hasCompletedSearch = true
                                     isLoadingMediaItems = false
                                     binding.swipeRefresh.isRefreshing = false
                                     binding.progressBar.visibility = View.GONE
                                     binding.recyclerView.post {
+                                        if (generation != displayGeneration) return@post
                                         syncFastScrollerFromRecyclerView(showForScroll = false)
+                                        if (BuildConfig.DEBUG && homeStart > 0L) {
+                                            val stage = if (mediaItems.isEmpty()) "emptyBoundMs" else "scrollSyncedMs"
+                                            android.util.Log.i("SearchPerf",
+                                                "run=$homeStart $stage=${SystemClock.elapsedRealtime() - homeStart}")
+                                        }
                                     }
                                 }
                             }
                             is LoadEvent.Failed -> {
                                 if (generation != displayGeneration) return@collect
                                 showSearchError()
-                                isLoadingMediaItems = false
-                                binding.swipeRefresh.isRefreshing = false
                             }
                         }
                     }
@@ -604,10 +735,12 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
             } catch (_: Exception) {
                 if (generation == displayGeneration) {
                     showSearchError()
-                    isLoadingMediaItems = false
-                    binding.swipeRefresh.isRefreshing = false
                 }
             } finally {
+                indexing.cancel()
+                if (generation == displayGeneration) {
+                    binding.folderEyebrowTextView.setText(R.string.global_search_eyebrow)
+                }
                 if (generation == displayGeneration && !isLoadingMediaItems) {
                     binding.progressBar.visibility = View.GONE
                     binding.swipeRefresh.isRefreshing = false
@@ -627,7 +760,7 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
                     sortOrder = sortOrderSnapshot,
                     groupBy = groupBySnapshot,
                     labels = labels,
-                    searchQuery = null
+                    ensureActive = { coroutineContext.ensureActive() }
                 )
             }
             if (sortOrderSnapshot == currentSortOrder && groupBySnapshot == currentGroupBy) {
@@ -663,12 +796,12 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
                     sortOrder = sortOrderSnapshot,
                     groupBy = groupBySnapshot,
                     labels = labels,
-                    searchQuery = null
+                    ensureActive = { coroutineContext.ensureActive() }
                 )
             }
             if (generation != displayGeneration) return@launch
             mediaItems = result.sortedMediaItems
-            cacheCurrentSearchMedia(mediaItems, isComplete = true)
+            cacheCurrentSearchMedia()
             submitDisplayResult(result, scrollToTop, bypassDiff)
             bindContentVisibility()
         }
@@ -684,6 +817,7 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
         if (result.isGrouped) {
             if (binding.recyclerView.adapter != groupedMediaAdapter) {
                 binding.recyclerView.adapter = groupedMediaAdapter
+                mediaAdapter.submitList(emptyList())
             }
             groupedMediaAdapter.viewMode = currentViewMode
             groupedMediaAdapter.submitList(result.displayItems, bypassDiff = bypassDiff) {
@@ -702,25 +836,27 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
         }
     }
 
-    private fun submitLoadingSkeletons(
-        items: List<MediaItemSkeleton>,
-        deltaItems: List<MediaItemSkeleton> = emptyList(),
-        replace: Boolean
-    ) {
+    private fun submitLoadingSkeletons(items: List<MediaItemSkeleton>, scrollToTop: Boolean) {
         if (binding.recyclerView.adapter != mediaAdapter) {
             binding.recyclerView.adapter = mediaAdapter
+            groupedMediaAdapter.submitList(emptyList())
         }
         mediaAdapter.viewMode = currentViewMode
-        if (replace) {
-            disableFastScrollerForListMutation()
-            bindSearchStats(FolderDisplayStats.EMPTY)
-            mediaAdapter.submitList(items, bypassDiff = true)
-        } else {
-            mediaAdapter.appendSkeletons(deltaItems)
-        }
+        disableFastScrollerForListMutation()
+        bindSearchStats(FolderDisplayStats.EMPTY)
+        mediaAdapter.submitList(items, bypassDiff = true)
+        if (scrollToTop) binding.recyclerView.scrollToPosition(0)
     }
 
-    private fun clearDisplayedItems(folderKeyToInvalidate: String = currentSearchFolderKey()) {
+    private fun clearDisplayedItems() {
+        viewerRecovery = null
+        ++displayGeneration
+        metadataRequests.clear()
+        loadJob?.cancel()
+        transformJob?.cancel()
+        unfilteredMediaItems = emptyList()
+        mediaItems = emptyList()
+        binding.folderEyebrowTextView.setText(R.string.global_search_eyebrow)
         disableFastScrollerForListMutation()
         bindSearchStats(FolderDisplayStats.EMPTY)
         mediaAdapter.submitList(emptyList(), bypassDiff = true)
@@ -729,7 +865,8 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
         binding.progressBar.visibility = View.GONE
         isLoadingMediaItems = false
         binding.swipeRefresh.isRefreshing = false
-        FolderMediaRepository.invalidate(folderKeyToInvalidate)
+        hasCompletedSearch = false
+        FolderMediaRepository.invalidate(snapshotKey)
     }
 
     private fun bindSearchStats(stats: FolderDisplayStats) {
@@ -783,6 +920,7 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
     }
 
     private fun showSearchError() {
+        clearDisplayedItems()
         applyPromptEmptyLayout()
         binding.folderEmptyTextView.setText(R.string.search_global_media_error)
         binding.folderClearFiltersButton.visibility = View.VISIBLE
@@ -941,65 +1079,38 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
         }
 
     private fun openMediaViewer(skeleton: MediaItemSkeleton, position: Int) {
-        if (isLoadingMediaItems || deferFastScrollerUntilFinalLoad) {
-            android.widget.Toast.makeText(this, R.string.search_wait_until_loaded, android.widget.Toast.LENGTH_SHORT).show()
-            return
+        if (accessScope != LocalMediaAccess.scope(this)) return
+        if (isLoadingMediaItems) {
+            if (!canOpenPartialResults) return
+            val load = loadJob?.takeIf { it.isActive } ?: return
+            val recovery = ViewerSearchRecovery(appliedSearchQuery ?: return, currentSortOrder,
+                accessScope ?: return, mediaScanner.publishedRevision)
+            viewerRecovery = recovery
+            FolderMediaRepository.handOffWhileLoading(snapshotKey, skeleton, load, recovery)
+        } else {
+            if (mediaItems.getOrNull(position)?.path != skeleton.path) return
+            FolderMediaRepository.handOffToViewer(snapshotKey, mediaItems, currentSortOrder, currentGroupBy)
         }
-        if (mediaItems.isEmpty()) return
-
-        cacheCurrentSearchMedia(mediaItems, isComplete = true)
         val intent = Intent(this, MediaViewerActivity::class.java).apply {
             putExtra(MediaViewerActivity.EXTRA_MEDIA_PATH, skeleton.path)
-            putExtra(MediaViewerActivity.EXTRA_FOLDER_PATH, currentSearchFolderKey())
+            putExtra(MediaViewerActivity.EXTRA_FOLDER_PATH, snapshotKey)
             putExtra(MediaViewerActivity.EXTRA_CURRENT_POSITION, position)
         }
         mediaViewerLauncher.launch(intent)
     }
 
-    private fun cacheCurrentSearchMedia(
-        items: List<MediaItemSkeleton> = mediaItems,
-        isComplete: Boolean
-    ) {
-        if (items.isEmpty()) {
-            FolderMediaRepository.invalidate(currentSearchFolderKey())
+    private fun cacheCurrentSearchMedia() {
+        if (mediaItems.isEmpty()) {
+            FolderMediaRepository.invalidate(snapshotKey)
             return
         }
         FolderMediaRepository.putSkeleton(
-            folderPath = currentSearchFolderKey(),
-            items = items,
-            isComplete = isComplete,
+            folderPath = snapshotKey,
+            items = mediaItems,
+            isComplete = true,
             sortOrder = currentSortOrder,
             groupBy = currentGroupBy
         )
-    }
-
-    private fun currentSearchFolderKey(): String {
-        val key = appliedSearchKey ?: SearchQueryKey(
-            normalizedNameQuery = NameMatcher.normalizePattern(currentSearchName),
-            filters = currentSearchFilters
-        )
-        return "$SEARCH_FOLDER_KEY_PREFIX${key.hashCode()}"
-    }
-
-    private fun requestDetailedMetadataForVisibleItem(skeleton: MediaItemSkeleton) {
-        if (skeleton.id <= MediaItem.NO_MEDIASTORE_ID) return
-        if (skeleton.isRemote || skeleton.path.isBlank()) return
-        if (MediaMetadataCache.get(skeleton) != null) return
-        if (!pendingMetadataIds.add(skeleton.id)) return
-
-        lifecycleScope.launch {
-            try {
-                val cachedItems = mediaScanner.getCachedMediaByIds(listOf(skeleton.id))
-                val item = cachedItems.firstOrNull() ?: return@launch
-                MediaMetadataCache.put(item)
-                notifyMetadataLoaded(item)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-            } finally {
-                pendingMetadataIds.remove(skeleton.id)
-            }
-        }
     }
 
     private fun notifyMetadataLoaded(item: MediaItem) {
@@ -1025,7 +1136,6 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
 
         val from = (first - 20).coerceAtLeast(0)
         val to = (last + 50).coerceAtMost(displayedItemCount - 1)
-        val skeletonsToFetch = mutableListOf<MediaItemSkeleton>()
         val isGrouped = binding.recyclerView.adapter == groupedMediaAdapter
         for (i in from..to) {
             val skeleton = if (isGrouped) {
@@ -1034,33 +1144,8 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
             } else {
                 mediaAdapter.getItem(i)
             }
-            if (
-                skeleton != null &&
-                MediaMetadataPolicy.needsPrefetch(skeleton, currentViewMode) &&
-                skeleton.id > MediaItem.NO_MEDIASTORE_ID &&
-                !skeleton.isRemote &&
-                MediaMetadataCache.get(skeleton) == null &&
-                skeleton.id !in pendingMetadataIds
-            ) {
-                skeletonsToFetch.add(skeleton)
-            }
-        }
-        if (skeletonsToFetch.isEmpty()) return
-
-        val idsToFetch = skeletonsToFetch.map { it.id }.distinct()
-        pendingMetadataIds.addAll(idsToFetch)
-        lifecycleScope.launch {
-            try {
-                val cachedItems = mediaScanner.getCachedMediaByIds(idsToFetch)
-                cachedItems.forEach { item ->
-                    MediaMetadataCache.put(item)
-                    notifyMetadataLoaded(item)
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-            } finally {
-                idsToFetch.forEach { pendingMetadataIds.remove(it) }
+            if (skeleton != null && MediaMetadataPolicy.needsPrefetch(skeleton, currentViewMode)) {
+                metadataRequests.request(skeleton)
             }
         }
     }
@@ -1211,51 +1296,12 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
 
     private fun Int.dpToPx(): Int = (this * resources.displayMetrics.density).roundToInt()
 
-    private fun synchronizeMediaIndexInBackground() {
-        if (!::mediaScanner.isInitialized || isLoadingMediaItems) return
-        if (mediaIndexSyncJob?.isActive == true) return
-        mediaIndexSyncJob = lifecycleScope.launch {
-            try {
-                mediaScanner.synchronizeMediaIndexIfNeeded()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-            }
-        }
-    }
-
-    private fun readSearchFilters(intent: Intent): SearchFilterState {
-        val typeFilter = runCatching {
-            MediaTypeFilter.valueOf(intent.getStringExtra(EXTRA_TYPE_FILTER) ?: MediaTypeFilter.ALL.name)
-        }.getOrDefault(MediaTypeFilter.ALL)
-        val dateRange = if (intent.getBooleanExtra(EXTRA_HAS_DATE_RANGE, false)) {
-            val start = intent.getLongExtra(EXTRA_DATE_START_MS, 0L)
-            val end = intent.getLongExtra(EXTRA_DATE_END_MS, 0L)
-            if (end > start) TimeRange(start, end) else null
-        } else {
-            null
-        }
-        val sizeRange = if (intent.getBooleanExtra(EXTRA_HAS_SIZE_RANGE, false)) {
-            val min = intent.getLongExtra(EXTRA_SIZE_MIN_BYTES, 0L)
-            val max = intent.getLongExtra(EXTRA_SIZE_MAX_BYTES, -1L)
-            if (max >= min) min..max else null
-        } else {
-            null
-        }
-        return SearchFilterState(typeFilter, dateRange, sizeRange)
-    }
-
     companion object {
+        private const val INITIAL_BUFFER_PAGES = 4
+        internal const val DEBUG_HOME_START = "debug_home_query_start"
         private const val EXTRA_NAME_QUERY = "extra_name_query"
-        private const val EXTRA_TYPE_FILTER = "extra_type_filter"
-        private const val EXTRA_HAS_DATE_RANGE = "extra_has_date_range"
-        private const val EXTRA_DATE_START_MS = "extra_date_start_ms"
-        private const val EXTRA_DATE_END_MS = "extra_date_end_ms"
-        private const val EXTRA_HAS_SIZE_RANGE = "extra_has_size_range"
-        private const val EXTRA_SIZE_MIN_BYTES = "extra_size_min_bytes"
-        private const val EXTRA_SIZE_MAX_BYTES = "extra_size_max_bytes"
+        private const val EXTRA_FILTERS = "extra_filters"
         private const val EXTRA_INDEXED_MEDIA_TOTAL_COUNT = "extra_indexed_media_total_count"
-        private const val SEARCH_FOLDER_KEY_PREFIX = "search://global-media/"
         private const val SWIPE_REFRESH_THROTTLE_MS = 1_200L
         private const val FAST_SCROLL_JUMP_VIEWPORT_MULTIPLIER = 2
         private const val SEARCH_PROMPT_TOP_MARGIN_DP = 32
@@ -1271,24 +1317,14 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
             typeFilter: MediaTypeFilter,
             dateRange: TimeRange?,
             sizeRangeBytes: LongRange?,
-            indexedMediaTotalCount: Int
+            indexedMediaTotalCount: Int,
+            details: SearchDetails = SearchDetails()
         ): Intent {
             return Intent(context, GlobalSearchResultsActivity::class.java).apply {
                 putExtra(EXTRA_NAME_QUERY, nameQuery)
-                putExtra(EXTRA_TYPE_FILTER, typeFilter.name)
+                putExtra(EXTRA_FILTERS, SearchFilterState(typeFilter, dateRange, sizeRangeBytes, details).save())
                 putExtra(EXTRA_INDEXED_MEDIA_TOTAL_COUNT, indexedMediaTotalCount)
-                dateRange?.let { range ->
-                    putExtra(EXTRA_HAS_DATE_RANGE, true)
-                    putExtra(EXTRA_DATE_START_MS, range.startMsInclusive)
-                    putExtra(EXTRA_DATE_END_MS, range.endMsExclusive)
-                }
-                sizeRangeBytes?.let { range ->
-                    putExtra(EXTRA_HAS_SIZE_RANGE, true)
-                    putExtra(EXTRA_SIZE_MIN_BYTES, range.first)
-                    putExtra(EXTRA_SIZE_MAX_BYTES, range.last)
-                }
             }
         }
-
     }
 }

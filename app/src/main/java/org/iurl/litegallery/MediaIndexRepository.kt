@@ -1,11 +1,9 @@
 package org.iurl.litegallery
 
-import android.content.ContentUris
 import android.content.Context
 import android.database.Cursor
 import android.net.Uri
 import android.os.Build
-import android.os.Environment
 import android.os.SystemClock
 import android.provider.MediaStore
 import androidx.room.withTransaction
@@ -34,11 +32,11 @@ class MediaIndexRepository internal constructor(
     private val appContext = context.applicationContext
     private val dao = database.mediaIndexDao()
     internal val previews: StateFlow<List<MediaFolder>> get() = database.previews
-    private val primaryExternalRootPath: String? =
-        Environment.getExternalStorageDirectory()?.absolutePath
 
-    suspend fun synchronizeIndexIfNeeded() = withContext(Dispatchers.IO) {
-        synchronizeIfNeeded()
+    internal val publishedRevision: Long get() = database.publishedRevision.get()
+
+    suspend fun synchronizeIndexIfNeeded() {
+        withContext(Dispatchers.IO) { synchronizeIfNeeded() }
     }
 
     suspend fun getFolders(): List<MediaFolder> = withContext(Dispatchers.IO) {
@@ -47,7 +45,7 @@ class MediaIndexRepository internal constructor(
     }
 
     suspend fun getCachedFolders(): List<MediaFolder> = withContext(Dispatchers.IO) {
-        if (LocalMediaAccess.scope(appContext) == LocalMediaAccess.LIMITED) return@withContext emptyList()
+        if (!LocalMediaAccess.scope(appContext).fullLibrary) return@withContext emptyList()
         dao.getFolders().map { it.toMediaFolder() }
     }
 
@@ -56,22 +54,47 @@ class MediaIndexRepository internal constructor(
         dao.getMediaInFolder(folderPath).map { it.toMediaItem() }
     }
 
-    suspend fun getCachedMediaByIds(ids: List<Long>): List<MediaItem> = withContext(Dispatchers.IO) {
-        if (ids.isEmpty() || LocalMediaAccess.scope(appContext) == LocalMediaAccess.LIMITED) {
+    suspend fun getCachedMediaByPaths(paths: List<String>): List<MediaItem> = withContext(Dispatchers.IO) {
+        if (paths.isEmpty() || !LocalMediaAccess.scope(appContext).fullLibrary) {
             return@withContext emptyList()
         }
-        dao.findByIds(ids).map { it.toMediaItem() }
+        dao.findByPaths(paths).map { it.toMediaItem() }
     }
 
     suspend fun getCachedMediaInFolder(folderPath: String): List<MediaItem> = withContext(Dispatchers.IO) {
-        if (LocalMediaAccess.scope(appContext) == LocalMediaAccess.LIMITED) return@withContext emptyList()
+        if (!LocalMediaAccess.scope(appContext).fullLibrary) return@withContext emptyList()
         dao.getMediaInFolder(folderPath).map { it.toMediaItem() }
     }
+
+    private suspend fun verifiedFolder(path: String): MediaSyncStateEntity? {
+        if (!path.startsWith("/")) return null
+        val checkpoint = readMediaStoreCheckpoint()
+        if (!checkpoint.reusable) return null
+        val state = dao.getSyncState(checkpoint.volumeName) ?: return null
+        return state.takeIf {
+            it.version == checkpoint.version && it.generation == checkpoint.generation &&
+                dao.getFolder(path) != null
+        }
+    }
+
+    internal suspend fun canFilterMetadata(path: String) = withContext(Dispatchers.IO) {
+        verifiedFolder(path) != null
+    }
+
+    internal suspend fun matchingFolderIds(path: String, details: SearchDetails): LongArray? =
+        withContext(Dispatchers.IO) {
+            val revision = publishedRevision
+            val state = verifiedFolder(path) ?: return@withContext null
+            val ids = dao.matchingMediaIds(MediaIndexSearchSql.metadataIds(path, details)).toLongArray()
+            ids.sort()
+            ids.takeIf { state == verifiedFolder(path) && revision == publishedRevision }
+        }
 
     // Never wait on a full sync just to show the first grid. A new FirstScreen from
     // MediaStore replaces any tentative pages if the source changes during paging.
     internal suspend fun streamIndexedFolder(
         path: String,
+        cached: FolderMediaRepository.SkeletonSnapshot? = null,
         send: suspend (LoadEvent) -> Unit
     ): Boolean {
         if (Build.VERSION.SDK_INT < 30 || !path.startsWith("/")) return false
@@ -80,10 +103,25 @@ class MediaIndexRepository internal constructor(
         val state = dao.getSyncState(checkpoint.volumeName) ?: return false
         if (state.version != checkpoint.version || state.generation != checkpoint.generation) return false
         val folder = dao.getFolder(path) ?: return false
-        return streamPages(folder, send) {
-            checkpoint == readMediaStoreCheckpoint() &&
-                state == dao.getSyncState(checkpoint.volumeName) && folder == dao.getFolder(path)
+        val stamp = FolderIndexStamp(state.version, state.generation, publishedRevision)
+        suspend fun stillValid() = checkpoint == readMediaStoreCheckpoint() &&
+            state == dao.getSyncState(checkpoint.volumeName) && folder == dao.getFolder(path) &&
+            publishedRevision == stamp.revision
+
+        // Reopening the same large folder used to allocate another copy of every path and
+        // name. Reuse only the original order, applying the exact same source checks.
+        if (cached != null && cached.reusableFor(path, stamp, folder.itemCount)) {
+            if (!stillValid()) return false
+            val first = minOf(cached.items.size, MediaScanner.FIRST_SCREEN_LIMIT)
+            send(LoadEvent.FirstScreen(cached.items.take(first)))
+            val rest = cached.items.subList(first, cached.items.size)
+            send(LoadEvent.Progress(rest, cached.items.size, isFinal = true, stamp = stamp))
+            if (BuildConfig.DEBUG) android.util.Log.i("IndexPerf", "source=snapshot rows=${cached.items.size}")
+            return true
         }
+        return streamPages(folder, { event ->
+            send(if (event is LoadEvent.Progress && event.isFinal) event.copy(stamp = stamp) else event)
+        }, ::stillValid)
     }
 
     internal suspend fun streamPages(
@@ -105,8 +143,12 @@ class MediaIndexRepository internal constructor(
             count += page.size
             date = page.last().dateModified
             id = page.last().id
-            if (first) send(LoadEvent.FirstScreen(page))
-            else send(LoadEvent.Progress(page, count, isFinal = false))
+            if (first) {
+                send(LoadEvent.FirstScreen(page))
+                if (BuildConfig.DEBUG && count < folder.itemCount) afterFirstFolderPageForTest?.invoke()
+            } else {
+                send(LoadEvent.Progress(page, count, isFinal = false))
+            }
         }
         if (count == 0 || !stillValid()) return false
         if (BuildConfig.DEBUG) android.util.Log.i("IndexPerf", "source=room rows=$count queries=$queries")
@@ -118,93 +160,126 @@ class MediaIndexRepository internal constructor(
         if (query.isEmpty || limit <= 0) return@withContext emptyList()
         synchronizeIfNeeded()
 
-        val mediaType = when (query.typeFilter) {
-            MediaTypeFilter.IMAGES -> MEDIA_INDEX_TYPE_IMAGE
-            MediaTypeFilter.VIDEOS -> MEDIA_INDEX_TYPE_VIDEO
-            MediaTypeFilter.ALL -> null
-        }
-        val candidates = dao.searchMedia(
-            nameLikePattern = MediaSearchSql.likePatternForNormalizedName(query.normalizedNameQuery),
-            mediaType = mediaType,
-            dateStartMs = query.dateRange?.startMsInclusive,
-            dateEndMs = query.dateRange?.endMsExclusive,
-            sizeMinBytes = query.sizeRangeBytes?.first,
-            sizeMaxBytes = query.sizeRangeBytes?.last,
-            limit = limit
-        )
-
-        candidates.asSequence()
-            .map { it.toMediaItemSkeleton() }
+        dao.searchMediaWindow(MediaIndexSearchSql.buildQuery(query, "date_desc", limit))
             .filter { query.matches(it) }
-            .take(limit)
-            .toList()
     }
 
-    fun searchMediaStreamed(query: MediaSearchQuery, sortOrder: String): Flow<LoadEvent> = flow {
+    fun searchMediaStreamed(query: MediaSearchQuery, sortOrder: String, debugRun: Long = 0L): Flow<LoadEvent> = flow {
         if (query.isEmpty) {
             emit(LoadEvent.FirstScreen(emptyList()))
             emit(LoadEvent.Progress(emptyList(), totalLoaded = 0, isFinal = true))
             return@flow
         }
 
-        synchronizeIfNeeded()
+        val started = SystemClock.elapsedRealtime()
+        // A refresh can replace the published index between two pages. Restart once
+        // with a new FirstScreen, never publish a mixture as the complete snapshot.
+        repeat(2) { attempt ->
+            val scope = LocalMediaAccess.scope(appContext)
+            // On a full grant we can read a published first page privately, then validate it
+            // before emitting anything. For a single page this is also the final check.
+            // Unverifiable sources, selected grants and retries always synchronize first.
+            val cached = if (attempt == 0 && !scope.mustRefresh &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                dao.getSyncState(externalVolumeName())?.takeIf { it.generation >= 0 && it.version != null }
+            } else null
+            val before = if (cached == null) synchronizeIfNeeded() else null
+            val revision = publishedRevision
+            val state = cached ?: dao.getSyncState(checkNotNull(before).volumeName) ?: throw SourceChanged()
+            if (before != null && (state.version != before.version ||
+                (before.reusable && state.generation != before.generation))) return@repeat
+            var verifyFirstPage = cached != null
+            var syncMs = SystemClock.elapsedRealtime() - started
+            val valid = streamSearchPages(query, sortOrder, { emit(it) }, debugRun) { last ->
+                if (scope != LocalMediaAccess.scope(appContext)) throw SecurityException("Access changed")
+                if (revision != publishedRevision) return@streamSearchPages false
+                if (!verifyFirstPage && !last) return@streamSearchPages true
 
-        val firstScreen = ArrayList<MediaItemSkeleton>(MediaScanner.FIRST_SCREEN_LIMIT)
-        val pendingDelta = ArrayList<MediaItemSkeleton>(MediaScanner.CHUNK_SIZE)
-        var firstScreenSent = false
-        var totalLoaded = 0
-        var offset = 0
+                val checkStart = SystemClock.elapsedRealtime()
+                val current = readMediaStoreCheckpoint()
+                if (verifyFirstPage) syncMs += SystemClock.elapsedRealtime() - checkStart
+                verifyFirstPage = false
+                val sameSource = if (before == null) {
+                    current.reusable && state.version == current.version && state.generation == current.generation
+                } else {
+                    current == before
+                }
+                sameSource && state == dao.getSyncState(current.volumeName) && revision == publishedRevision
+            }
+            if (valid) {
+                if (BuildConfig.DEBUG) android.util.Log.i("SearchPerf", "syncMs=$syncMs run=$debugRun")
+                return@flow
+            }
+        }
+        throw SourceChanged()
+    }.flowOn(Dispatchers.IO)
 
-        while (true) {
-            currentCoroutineContext().ensureActive()
+    internal suspend fun streamSearchPages(
+        query: MediaSearchQuery,
+        sortOrder: String,
+        send: suspend (LoadEvent) -> Unit,
+        debugRun: Long = 0L,
+        stillValid: suspend (last: Boolean) -> Boolean
+    ): Boolean {
+        val started = SystemClock.elapsedRealtime()
+        var after: MediaItemSkeleton? = null
+        var scanned = 0
+        var loaded = 0
+        var pages = 0
+        val searchContext = currentCoroutineContext()
+        do {
+            searchContext.ensureActive()
+            val limit = when {
+                loaded != 0 -> MediaScanner.CHUNK_SIZE
+                BuildConfig.DEBUG && singleRowFirstPageForTest -> 1
+                else -> SEARCH_FIRST_PAGE
+            }
             val candidates = dao.searchMediaWindow(
                 MediaIndexSearchSql.buildQuery(
-                    query = query,
-                    sortOrder = sortOrder,
-                    limit = SEARCH_CANDIDATE_WINDOW_SIZE,
-                    offset = offset
+                    query, sortOrder, limit, offset = if (after == null) scanned else 0, after = after
                 )
             )
-            if (candidates.isEmpty()) break
+            pages++
+            if (BuildConfig.DEBUG && pages == 1) android.util.Log.i("SearchPerf",
+                "firstSqlMs=${SystemClock.elapsedRealtime() - started} run=$debugRun")
+            val last = candidates.size < limit
+            if (!stillValid(last)) return false
+            scanned += candidates.size
+            if (sortOrder == "date_desc") after = candidates.lastOrNull()
 
-            candidates.forEach { entity ->
-                currentCoroutineContext().ensureActive()
-                val skeleton = entity.toMediaItemSkeleton()
-                if (!query.matches(skeleton)) return@forEach
-
-                totalLoaded++
-                if (!firstScreenSent) {
-                    firstScreen.add(skeleton)
-                    if (firstScreen.size >= MediaScanner.FIRST_SCREEN_LIMIT) {
-                        emit(LoadEvent.FirstScreen(firstScreen.toList()))
-                        firstScreenSent = true
-                    }
-                } else {
-                    pendingDelta.add(skeleton)
-                    if (pendingDelta.size >= MediaScanner.CHUNK_SIZE) {
-                        emit(LoadEvent.Progress(pendingDelta.toList(), totalLoaded, isFinal = false))
-                        pendingDelta.clear()
-                    }
+            // Advance by SQL candidates, even if the final Kotlin matcher drops rows.
+            var filtered: ArrayList<MediaItemSkeleton>? = null
+            candidates.forEachIndexed { index, item ->
+                if (index % 256 == 0) searchContext.ensureActive()
+                if (query.matches(item)) {
+                    filtered?.add(item)
+                } else if (filtered == null) {
+                    filtered = ArrayList(candidates.subList(0, index))
                 }
             }
+            val matches = filtered ?: candidates
+            if (loaded == 0 && (matches.isNotEmpty() || last)) {
+                send(LoadEvent.FirstScreen(matches))
+                if (BuildConfig.DEBUG && !last) afterFirstSearchPageForTest?.invoke()
+            } else if (matches.isNotEmpty()) {
+                send(LoadEvent.Progress(matches, loaded + matches.size, isFinal = false))
+            }
+            loaded += matches.size
+        } while (!last)
+        if (BuildConfig.DEBUG) android.util.Log.i("SearchPerf", "pages=$pages candidates=$scanned hits=$loaded run=$debugRun")
+        send(LoadEvent.Progress(emptyList(), loaded, isFinal = true))
+        return true
+    }
 
-            offset += candidates.size
-            if (candidates.size < SEARCH_CANDIDATE_WINDOW_SIZE) break
-        }
-
-        if (!firstScreenSent) {
-            emit(LoadEvent.FirstScreen(firstScreen.toList()))
-        }
-        if (pendingDelta.isNotEmpty()) {
-            emit(LoadEvent.Progress(pendingDelta.toList(), totalLoaded, isFinal = false))
-        }
-        emit(LoadEvent.Progress(emptyList(), totalLoaded, isFinal = true))
-    }.flowOn(Dispatchers.IO)
+    private suspend fun publishChanges(block: suspend () -> Unit) {
+        database.withTransaction { block() }
+        database.publishedRevision.incrementAndGet()
+    }
 
     suspend fun removePath(path: String) = withContext(Dispatchers.IO) {
         if (path.isBlank()) return@withContext
         val nowMs = System.currentTimeMillis()
-        database.withTransaction {
+        publishChanges {
             val affectedFolder = dao.getFolderPathByPath(path)
             if (dao.deleteMediaByPath(path) > 0) {
                 if (affectedFolder != null) {
@@ -220,7 +295,7 @@ class MediaIndexRepository internal constructor(
         if (oldPath.isBlank() || item.path.isBlank() || item.isRemote) return@withContext
         val folderPath = folderPathForMediaItem(item) ?: return@withContext
         val nowMs = System.currentTimeMillis()
-        database.withTransaction {
+        publishChanges {
             val previousFolder = dao.getFolderPathByPath(oldPath)
             if (dao.updateMediaByPath(
                     oldPath = oldPath,
@@ -246,7 +321,7 @@ class MediaIndexRepository internal constructor(
         if (localItems.isEmpty()) return@withContext
 
         val nowMs = System.currentTimeMillis()
-        database.withTransaction {
+        publishChanges {
             val updatedPaths = ArrayList<String>(localItems.size)
             localItems.forEach { item ->
                 if (dao.updateMetadataByPath(
@@ -281,19 +356,19 @@ class MediaIndexRepository internal constructor(
         }
     }
 
-    private suspend fun syncOnce() {
+    private suspend fun syncOnce(): MediaStoreCheckpoint {
         val checkpoint = readMediaStoreCheckpoint()
         val state = dao.getSyncState(checkpoint.volumeName)?.takeIf {
             !checkpoint.limited && it.version == checkpoint.version
         }
         if (state != null) {
-            if (checkpoint.reusable && state.generation == checkpoint.generation) return
-            if (!checkpoint.reusable && checkpoint.version != null) return
+            if (checkpoint.reusable && state.generation == checkpoint.generation) return checkpoint
+            if (!checkpoint.reusable && checkpoint.version != null) return checkpoint
             if (checkpoint.version == null &&
-                System.currentTimeMillis() - state.syncedAtMs < LEGACY_SYNC_THROTTLE_MS) return
+                System.currentTimeMillis() - state.syncedAtMs < LEGACY_SYNC_THROTTLE_MS) return checkpoint
         }
 
-        if (checkpoint.reusable && state != null &&
+        return if (checkpoint.reusable && state != null &&
             state.generation in 0L..checkpoint.generation) {
             synchronizeChanges(checkpoint, state.generation)
         } else {
@@ -319,11 +394,14 @@ class MediaIndexRepository internal constructor(
         )
     }
 
-    private suspend fun synchronizeChanges(checkpoint: MediaStoreCheckpoint, changedSinceGeneration: Long) {
+    private suspend fun synchronizeChanges(
+        checkpoint: MediaStoreCheckpoint,
+        changedSinceGeneration: Long
+    ): MediaStoreCheckpoint {
         val scanId = System.currentTimeMillis()
         val changes = changesSince(changedSinceGeneration, scanId) ?: return buildIndex(checkpoint)
 
-        database.withTransaction {
+        publishChanges {
             applyIncrementalSyncLocked(changes.images, changes.videos, changes.imageIds, changes.videoIds, scanId)
             if (checkpoint != readMediaStoreCheckpoint()) throw SourceChanged()
 
@@ -336,6 +414,7 @@ class MediaIndexRepository internal constructor(
                 )
             )
         }
+        return checkpoint
     }
 
     private class SourceChanged : Exception()
@@ -374,7 +453,7 @@ class MediaIndexRepository internal constructor(
         changes: Changes? = null,
         validate: () -> Boolean
     ) {
-        database.withTransaction {
+        publishChanges {
             check(dao.getBuild() == build)
             dao.clearMedia()
             dao.publishPending()
@@ -399,14 +478,14 @@ class MediaIndexRepository internal constructor(
         }
     }
 
-    private suspend fun buildIndex(checkpoint: MediaStoreCheckpoint) {
+    private suspend fun buildIndex(checkpoint: MediaStoreCheckpoint): MediaStoreCheckpoint {
         val start = SystemClock.elapsedRealtime()
         var build = startBuild(checkpoint.version.orEmpty(), checkpoint.generation, checkpoint.reusable)
         val resumed = build.itemCount
-        val preview = IndexPreview()
+        val preview = if (checkpoint.limited) null else IndexPreview()
         var stageMs = 0L
         fun offer(rows: List<MediaIndexEntity>) {
-            preview.add(rows, SystemClock.elapsedRealtime())?.let { database.previews.value = it }
+            preview?.add(rows, SystemClock.elapsedRealtime())?.let { database.previews.value = it }
         }
         if (resumed > 0) offer(dao.pendingPreview().map { it.item })
         for (spec in listOf(imageSpec(), videoSpec())) {
@@ -439,6 +518,7 @@ class MediaIndexRepository internal constructor(
                 "resumed=$resumed total=${dao.getMediaCount()} reconcileMs=${publishStart - readEnd} " +
                 "readAndPreviewMs=${readEnd - start - stageMs} stageMs=$stageMs " +
                 "publishMs=${end - publishStart} elapsedMs=${end - start} committedAt=$end")
+        return latest
     }
 
     /**
@@ -615,15 +695,9 @@ class MediaIndexRepository internal constructor(
             val fileName = cursor.getStringOrNull(nameColumn)
             if (isTrashedName(fileName)) continue
 
-            val path = resolveCursorMediaPath(
-                cursor = cursor,
-                dataColumn = dataColumn,
-                relativePathColumn = relativePathColumn,
-                nameColumn = nameColumn,
-                idColumn = idColumn,
-                fallbackContentUri = spec.collectionUri
-            ) ?: continue
-            val folderPath = deriveFolderPathFromCursor(cursor, path, relativePathColumn) ?: continue
+            val path = MediaRefResolver.pathOrUri(cursor, dataColumn, idColumn,
+                spec.mediaType == MEDIA_INDEX_TYPE_VIDEO) ?: continue
+            val folderPath = MediaRefResolver.folder(cursor, path, relativePathColumn) ?: continue
 
             if (!path.startsWith("content://")) {
                 val file = File(path)
@@ -715,7 +789,7 @@ class MediaIndexRepository internal constructor(
         } else {
             null
         }
-        val limited = scope == LocalMediaAccess.LIMITED
+        val limited = scope.mustRefresh
         val generation = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && singlePrimary && !limited) {
             runCatching { MediaStore.getGeneration(appContext, MediaStore.VOLUME_EXTERNAL_PRIMARY) }.getOrDefault(-1L)
         } else {
@@ -773,53 +847,6 @@ class MediaIndexRepository internal constructor(
             durationColumn = MediaStore.Video.Media.DURATION,
             defaultMimeType = "video/*"
         )
-    }
-
-    private fun resolveCursorMediaPath(
-        cursor: Cursor,
-        dataColumn: Int,
-        relativePathColumn: Int,
-        nameColumn: Int,
-        idColumn: Int,
-        fallbackContentUri: Uri
-    ): String? {
-        if (dataColumn >= 0) {
-            val dataPath = cursor.getStringOrNull(dataColumn)
-            if (!dataPath.isNullOrBlank()) return dataPath
-        }
-
-        val relativePath = cursor.getStringOrNull(relativePathColumn)
-        val displayName = cursor.getStringOrNull(nameColumn)
-        resolveAbsolutePathFromRelative(relativePath, displayName)?.let { return it }
-
-        if (idColumn >= 0) {
-            val id = cursor.getLong(idColumn)
-            if (id > 0L) {
-                return ContentUris.withAppendedId(fallbackContentUri, id).toString()
-            }
-        }
-
-        return null
-    }
-
-    private fun deriveFolderPathFromCursor(
-        cursor: Cursor,
-        mediaPath: String,
-        relativePathColumn: Int
-    ): String? {
-        if (!mediaPath.startsWith("content://")) {
-            return File(mediaPath).parent
-        }
-
-        val relativePath = cursor.getStringOrNull(relativePathColumn) ?: return null
-        val root = primaryExternalRootPath ?: return null
-        return File(root, relativePath).absolutePath.trimEnd(File.separatorChar)
-    }
-
-    private fun resolveAbsolutePathFromRelative(relativePath: String?, displayName: String?): String? {
-        if (relativePath.isNullOrBlank() || displayName.isNullOrBlank()) return null
-        val root = primaryExternalRootPath ?: return null
-        return File(File(root, relativePath), displayName).absolutePath
     }
 
     private fun folderPathForMediaItem(item: MediaItem): String? {
@@ -901,7 +928,7 @@ class MediaIndexRepository internal constructor(
                 columns.add(MediaStore.MediaColumns.GENERATION_ADDED)
                 columns.add(MediaStore.MediaColumns.GENERATION_MODIFIED)
             }
-            return columns.distinct().toTypedArray()
+            return columns.distinct().toTypedArray().withMediaVolume()
         }
     }
 
@@ -911,7 +938,21 @@ class MediaIndexRepository internal constructor(
         private const val PREVIEW_BATCH_SIZE = 128
         private const val INDEX_BATCH_SIZE = 5_000
         private const val SQLITE_BIND_PARAMETER_LIMIT = 900
-        private const val SEARCH_CANDIDATE_WINDOW_SIZE = 5_000
+        internal const val SEARCH_FIRST_PAGE = 128
+
+        @Volatile
+        @androidx.annotation.VisibleForTesting
+        internal var afterFirstSearchPageForTest: (suspend () -> Unit)? = null
+
+        @Volatile
+        @androidx.annotation.VisibleForTesting
+        internal var afterFirstFolderPageForTest: (suspend () -> Unit)? = null
+
+        // Exercise the production paging/cancellation path with two user-selected files.
+        @Volatile
+        @androidx.annotation.VisibleForTesting
+        internal var singleRowFirstPageForTest = false
+
         private val syncMutex = Mutex()
 
         internal fun computeRemovedIds(indexedIds: List<Long>, currentIds: List<Long>): List<Long> {

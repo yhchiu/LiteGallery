@@ -5,14 +5,18 @@ import android.content.Context
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
+import android.view.LayoutInflater
+import android.view.View
 import android.view.ViewGroup
 import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import com.google.android.material.chip.Chip
 import java.text.DateFormat
 import java.time.LocalDate
 import java.time.ZoneId
@@ -27,6 +31,101 @@ object SearchFilterUi {
     private val RANGE_1_TO_10_MB = MB until (10L * MB)
     private val RANGE_10_TO_100_MB = (10L * MB) until (100L * MB)
     private val RANGE_GT_100_MB = (100L * MB)..Long.MAX_VALUE
+
+    /** Inflate extra controls only when the search bar is expanded. */
+    fun insertChip(before: View, onClick: () -> Unit): Chip {
+        val row = before.parent as ViewGroup
+        val chip = LayoutInflater.from(before.context).inflate(R.layout.item_search_chip, row, false) as Chip
+        row.addView(chip, row.indexOfChild(before))
+        chip.setOnClickListener { onClick() }
+        return chip
+    }
+
+    fun moreLabel(context: Context, details: SearchDetails): String =
+        if (details.count == 0) context.getString(R.string.search_more)
+        else context.getString(R.string.search_more_count, details.count)
+
+    fun showDetails(
+        activity: AppCompatActivity,
+        current: SearchDetails,
+        folders: List<MediaFolder>? = null,
+        metadataAvailable: Boolean = true,
+        onApply: (SearchDetails) -> Unit
+    ) {
+        if (activity.isFinishing || activity.isDestroyed) return
+        val container = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            val inset = (20 * resources.displayMetrics.density).toInt()
+            setPadding(inset, inset / 2, inset, 0)
+        }
+        fun label(title: Int) = TextView(activity).apply {
+            setText(title)
+            setPadding(0, (10 * resources.displayMetrics.density).toInt(), 0, 0)
+            container.addView(this)
+        }
+        fun choices(title: Int, values: List<String>, selected: Int): Spinner {
+            val caption = label(title)
+            return Spinner(activity).apply {
+                id = View.generateViewId()
+                caption.labelFor = id
+                adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_item, values).apply {
+                    setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+                }
+                setSelection(selected.coerceAtLeast(0))
+                minimumHeight = (48 * resources.displayMetrics.density).toInt()
+                container.addView(this)
+            }
+        }
+        val paths = folders?.map { it.path }.orEmpty()
+        val folder = if (paths.isNotEmpty()) choices(R.string.search_folder_scope,
+            listOf(activity.getString(R.string.search_all_folders)) + paths,
+            paths.indexOf(current.folderPath) + 1) else null
+        val caption = label(R.string.search_extension)
+        val extension = EditText(activity).apply {
+            id = View.generateViewId()
+            caption.labelFor = id
+            setSingleLine()
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            setHint(R.string.search_extension_hint)
+            setText(current.extension)
+            container.addView(this)
+        }
+        val megapixels = listOf(0, 2, 8, 12, 24, 48)
+        val lengths = listOf(R.string.search_any, R.string.search_video_short,
+            R.string.search_video_medium, R.string.search_video_long)
+        val directions = listOf(R.string.search_any, R.string.search_landscape,
+            R.string.search_portrait, R.string.search_square)
+        val length = if (metadataAvailable) choices(R.string.search_video_length,
+            lengths.map { activity.getString(it) }, current.length.ordinal) else null
+        val pixels = if (metadataAvailable) choices(R.string.search_min_resolution,
+            megapixels.map { if (it == 0) activity.getString(R.string.search_any) else "$it MP" },
+            megapixels.indexOf(current.minimumMegapixels)) else null
+        val orientation = if (metadataAvailable) choices(R.string.search_orientation,
+            directions.map { activity.getString(it) }, current.orientation.ordinal) else null
+        if (!metadataAvailable) label(R.string.search_unverified)
+        val dialog = AlertDialog.Builder(activity)
+            .setTitle(R.string.search_more)
+            .setView(ScrollView(activity).apply { addView(container) })
+            .setPositiveButton(R.string.ok, null)
+            .setNeutralButton(R.string.search_clear_filters) { _, _ -> onApply(SearchDetails()) }
+            .setNegativeButton(R.string.cancel, null)
+            .showThemed()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val ext = extension.text.toString().trim().removePrefix(".")
+            if (!ext.all { it.isLetterOrDigit() }) {
+                extension.error = activity.getString(R.string.search_bad_extension)
+                return@setOnClickListener
+            }
+            onApply(SearchDetails(
+                folderPath = if (folder == null) current.folderPath else paths.getOrNull(folder.selectedItemPosition - 1),
+                extension = ext,
+                length = VideoLength.entries[length?.selectedItemPosition ?: 0],
+                minimumMegapixels = megapixels[pixels?.selectedItemPosition ?: 0],
+                orientation = MediaOrientation.entries[orientation?.selectedItemPosition ?: 0]
+            ))
+            dialog.dismiss()
+        }
+    }
 
     fun formatDateRange(context: Context, range: TimeRange?): String {
         if (range == null) return context.getString(R.string.search_chip_date_any)

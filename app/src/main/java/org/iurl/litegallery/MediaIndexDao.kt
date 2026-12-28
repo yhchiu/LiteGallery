@@ -209,8 +209,8 @@ interface MediaIndexDao {
         updatedAtMs: Long
     ): Int
 
-    @Query("SELECT * FROM media_items WHERE mediaStoreId IN (:ids)")
-    suspend fun findByIds(ids: List<Long>): List<MediaIndexEntity>
+    @Query("SELECT * FROM media_items WHERE path IN (:paths)")
+    suspend fun findByPaths(paths: List<String>): List<MediaIndexEntity>
 
     @Query("SELECT * FROM media_items WHERE mediaStoreId = :id LIMIT 1")
     suspend fun findById(id: Long): MediaIndexEntity?
@@ -237,7 +237,10 @@ interface MediaIndexDao {
     ): List<MediaIndexEntity>
 
     @RawQuery
-    suspend fun searchMediaWindow(query: SupportSQLiteQuery): List<MediaIndexEntity>
+    suspend fun matchingMediaIds(query: SupportSQLiteQuery): List<Long>
+
+    @RawQuery
+    suspend fun searchMediaWindow(query: SupportSQLiteQuery): List<MediaItemSkeleton>
 
     @Query("""
         SELECT * FROM media_items 

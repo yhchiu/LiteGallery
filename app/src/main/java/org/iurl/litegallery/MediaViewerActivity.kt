@@ -28,6 +28,9 @@ class MediaViewerActivity : AppCompatActivity() {
         const val EXTRA_MEDIA_PATH = "extra_media_path"
         const val EXTRA_FOLDER_PATH = "extra_folder_path"
         const val EXTRA_CURRENT_POSITION = "extra_current_position"
+        internal const val EXTRA_TARGET_ID = "extra_target_id"
+        internal const val EXTRA_TARGET_VIDEO = "extra_target_video"
+        internal const val EXTRA_FOLDER_SORT = "extra_folder_sort"
         const val RESULT_MEDIA_CHANGED = "result_media_changed"
         const val RESULT_FOLDER_PATH = "result_folder_path"
         const val RESULT_DELETED_PATHS = "result_deleted_paths"
@@ -75,6 +78,7 @@ class MediaViewerActivity : AppCompatActivity() {
     private var sourceFolderPath: String? = null
     private var hasReportedFullyDrawn = false
     private var localAccess: LocalMediaAccess? = null
+    private var recheckSelection = false
     private var qrScanJob: Job? = null
     
     // Video control variables
@@ -178,8 +182,16 @@ class MediaViewerActivity : AppCompatActivity() {
         setupUI()
         ThemeHelper.applyRuntimeCustomColors(this)
         sourceFolderPath = intent.getStringExtra(EXTRA_FOLDER_PATH)
-        if (sourceFolderPath?.let { !MediaSourceRegistry.isManaged(it) } == true) {
+        val source = sourceFolderPath
+        if (source != null && !MediaSourceRegistry.isManaged(source)) {
             localAccess = LocalMediaAccess.scope(this)
+            LocalVolumeChanges.observe(this) { root, mounted, _ ->
+                if (!mounted && (FolderMediaRepository.isSearchKey(source) || LocalVolumeChanges.contains(root, source))) {
+                    binding.root.visibility = View.INVISIBLE
+                    mediaViewerAdapter.setActivePosition(androidx.recyclerview.widget.RecyclerView.NO_POSITION)
+                    finish()
+                }
+            }
         }
         loadMedia()
 
@@ -216,7 +228,9 @@ class MediaViewerActivity : AppCompatActivity() {
     
     override fun onResume() {
         super.onResume()
-        if (localAccess != null && localAccess != LocalMediaAccess.scope(this)) {
+        if (localAccess != null && (localAccess != LocalMediaAccess.scope(this) || recheckSelection)) {
+            binding.root.visibility = View.INVISIBLE
+            mediaViewerAdapter.setActivePosition(androidx.recyclerview.widget.RecyclerView.NO_POSITION)
             FolderMediaRepository.invalidate(sourceFolderPath)
             MediaMetadataCache.clear()
             finish()
@@ -242,6 +256,9 @@ class MediaViewerActivity : AppCompatActivity() {
     }
     
     override fun onPause() {
+        // The system photo picker can return without onStop and keep the same grant flags.
+        recheckSelection = localAccess == LocalMediaAccess.LIMITED
+        if (recheckSelection) binding.root.visibility = View.INVISIBLE
         super.onPause()
         resumeAfterSeek = false
         isUserSeeking = false
@@ -268,6 +285,8 @@ class MediaViewerActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
+        // Never prepare the old video while returning from a possible change of selection.
+        if (recheckSelection || localAccess != null && localAccess != LocalMediaAccess.scope(this)) return
         mediaViewerAdapter.setActivePosition(currentPosition)
         applyRememberedBrightnessIfEnabledForVideo(currentPosition)
         // Re-initialize players if user returns to the app (remain paused)
@@ -285,6 +304,9 @@ class MediaViewerActivity : AppCompatActivity() {
         releaseAllVisibleVideos()
         VideoViewHolder.releaseSharedPlayer()
         binding.viewPager.adapter = null
+        // Scrollbar callbacks can retain the destroyed Activity well beyond the last frame.
+        mediaViewerAdapter.submitList(null)
+        mediaItems = ViewerMediaList.empty()
         super.onDestroy()
     }
     
@@ -826,8 +848,11 @@ class MediaViewerActivity : AppCompatActivity() {
                         if (!file.exists()) {
                             DeleteOperationResult(success = false)
                         } else {
-                            val mediaUri = resolveMediaStoreUriForPath(file.absolutePath, item.mimeType)
-                            if (moveToTrash) {
+                            val mediaUri = MediaRefResolver.resolveFile(contentResolver, item)?.uri
+                            // A stale indexed selection must not fall through to deleting a replacement file.
+                            if (item.id > MediaItem.NO_MEDIASTORE_ID && mediaUri == null) {
+                                DeleteOperationResult(success = false)
+                            } else if (moveToTrash) {
                                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R && mediaUri != null) {
                                     trashContentUriWithFallback(mediaUri)
                                 } else {
@@ -1003,7 +1028,7 @@ class MediaViewerActivity : AppCompatActivity() {
             val uri = android.net.Uri.parse(item.path)
             return if (isDirectMediaStoreUri(uri)) uri else null
         }
-        return resolveMediaStoreUriForPath(item.path, item.mimeType)
+        return MediaRefResolver.resolveFile(contentResolver, item)?.uri
     }
 
     private fun isDirectMediaStoreUri(uri: android.net.Uri): Boolean {
@@ -1140,81 +1165,6 @@ class MediaViewerActivity : AppCompatActivity() {
             put(android.provider.MediaStore.MediaColumns.IS_TRASHED, 1)
         }
         return contentResolver.update(uri, values, null, null) > 0
-    }
-
-    private fun resolveMediaStoreUriForPath(path: String, mimeType: String): android.net.Uri? {
-        val collections = when {
-            mimeType.startsWith("video/") -> listOf(android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
-            mimeType.startsWith("image/") -> listOf(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
-            else -> listOf(
-                android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-            )
-        }
-        for (collection in collections) {
-            queryMediaStoreUriByPath(collection, path)?.let { return it }
-        }
-        return null
-    }
-
-    private fun queryMediaStoreUriByPath(
-        collectionUri: android.net.Uri,
-        absolutePath: String
-    ): android.net.Uri? {
-        val file = java.io.File(absolutePath)
-        val projection = arrayOf(android.provider.MediaStore.MediaColumns._ID)
-        val selectionParts = mutableListOf<String>()
-        val selectionArgs = mutableListOf<String>()
-
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-            val relativePath = resolveRelativePathForMediaStore(absolutePath)
-            if (!relativePath.isNullOrBlank()) {
-                selectionParts += "(${android.provider.MediaStore.MediaColumns.RELATIVE_PATH} = ? AND ${android.provider.MediaStore.MediaColumns.DISPLAY_NAME} = ?)"
-                selectionArgs += relativePath
-                selectionArgs += file.name
-            }
-        }
-
-        selectionParts += "${android.provider.MediaStore.MediaColumns.DATA} = ?"
-        selectionArgs += absolutePath
-
-        val cursor = try {
-            contentResolver.query(
-                collectionUri,
-                projection,
-                selectionParts.joinToString(" OR "),
-                selectionArgs.toTypedArray(),
-                null
-            )
-        } catch (_: Exception) {
-            null
-        }
-
-        cursor?.use {
-            if (it.moveToFirst()) {
-                val idColumn = it.getColumnIndex(android.provider.MediaStore.MediaColumns._ID)
-                if (idColumn >= 0) {
-                    val id = it.getLong(idColumn)
-                    if (id > 0L) {
-                        return android.content.ContentUris.withAppendedId(collectionUri, id)
-                    }
-                }
-            }
-        }
-        return null
-    }
-
-    private fun resolveRelativePathForMediaStore(absolutePath: String): String? {
-        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q) return null
-        val file = java.io.File(absolutePath)
-        val parentPath = file.parent ?: return null
-        val rootPath = android.os.Environment.getExternalStorageDirectory()?.absolutePath ?: return null
-
-        val normalizedRoot = rootPath.trimEnd(java.io.File.separatorChar) + java.io.File.separator
-        if (!parentPath.startsWith(normalizedRoot)) return null
-
-        val relative = parentPath.removePrefix(normalizedRoot).trimEnd(java.io.File.separatorChar)
-        return if (relative.isBlank()) null else "$relative${java.io.File.separator}"
     }
 
     private fun removeDeletedItemFromViewer(deletedPath: String) {
@@ -1498,6 +1448,8 @@ class MediaViewerActivity : AppCompatActivity() {
                         updateFileName(0)
                         applyRememberedBrightnessIfEnabledForVideo(0)
                         pending.load.join()
+                        // Lifecycle cancellation can precede the source Activity's onDestroy callback.
+                        if (pending.load.isCancelled && pending.recovery != null) kotlinx.coroutines.yield()
                         if (hasMediaCollectionChanged || isFinishing) return@launch
                     }
                     // Off the main thread: keep skeleton snapshots lazy (avoiding 50k MediaItem
@@ -1510,6 +1462,20 @@ class MediaViewerActivity : AppCompatActivity() {
                             val skeletonSnapshot = FolderMediaRepository.getCompleteSkeleton(path, targetPath)
                             if (skeletonSnapshot != null) {
                                 ViewerMediaList.fromSkeletons(skeletonSnapshot.items)
+                            } else if (FolderMediaRepository.isSearchKey(path)) {
+                                // Only an active handoff can recover a destroyed search owner.
+                                // Never scan a virtual folder or recover from an Intent alone.
+                                pending?.recovery?.recover(this@MediaViewerActivity, mediaScanner)
+                                    ?: return@withContext null
+                            } else if (intent.hasExtra(EXTRA_TARGET_ID) && !MediaSourceRegistry.isManaged(path)) {
+                                // Android can destroy the stopped grid mid-load. Read only skeletons
+                                // on a miss, including after a process restart without a pending job.
+                                recoverViewerFolder(
+                                    this@MediaViewerActivity, mediaScanner, path,
+                                    intent.getStringExtra(EXTRA_FOLDER_SORT) ?: "date_desc", localAccess,
+                                    targetPath, intent.getLongExtra(EXTRA_TARGET_ID, 0L),
+                                    intent.getBooleanExtra(EXTRA_TARGET_VIDEO, false)
+                                ) ?: return@withContext null
                             } else {
                                 val scannedItems = scanFolderMediaForViewer(path, targetPath).also { scanned ->
                                     FolderMediaRepository.put(folderPath = path, items = scanned)
@@ -1523,11 +1489,20 @@ class MediaViewerActivity : AppCompatActivity() {
                             hintPosition
                         }
                         items to index
+                    } ?: run {
+                        finish()
+                        return@launch
                     }
 
                     if (pending != null) {
-                        if (hasMediaCollectionChanged || isFinishing || resolvedIndex !in loadedItems.indices ||
-                            loadedItems.pathAt(resolvedIndex) != pending.target.path) return@launch
+                        if (hasMediaCollectionChanged || isFinishing) return@launch
+                        if (resolvedIndex !in loadedItems.indices ||
+                            loadedItems.pathAt(resolvedIndex) != pending.target.path ||
+                            loadedItems[resolvedIndex].id != pending.target.id ||
+                            loadedItems[resolvedIndex].isVideo != pending.target.isVideo) {
+                            finish()
+                            return@launch
+                        }
                         // Insert around the bound page so the current zoom/player survives the handoff.
                         mediaItems = loadedItems
                         currentPosition = resolvedIndex
@@ -1557,7 +1532,8 @@ class MediaViewerActivity : AppCompatActivity() {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    // Handle error - could show toast or error message
+                    // Do not leave the initially bound page visible after a failed reload.
+                    finish()
                 }
             }
         } ?: run {

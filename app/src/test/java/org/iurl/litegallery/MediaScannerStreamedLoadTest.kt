@@ -1,7 +1,6 @@
 package org.iurl.litegallery
 
 import android.database.MatrixCursor
-import android.os.Environment
 import android.provider.MediaStore
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
@@ -11,7 +10,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.RobolectricTestRunner
-import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [34])
@@ -149,13 +147,14 @@ class MediaScannerStreamedLoadTest {
     }
 
     @Test
-    fun streamSkeletonLoadEventsResolvesNullDataFromRelativePath() = runBlocking {
-        val folderPath = File(Environment.getExternalStorageDirectory(), "DCIM/Camera").absolutePath
+    fun missingDataUsesVolumeUriAndNeverGuessesThePrimaryFilesystemPath() = runBlocking {
+        val folderPath = "mediastore-folder://abcd-1234/DCIM/Camera"
         val cursor = MatrixCursor(filesProjection()).apply {
             addMediaRow(
                 id = 1L,
                 path = null,
                 name = "photo.jpg",
+                volume = "abcd-1234",
                 relativePath = "DCIM/Camera/",
                 isVideo = false
             )
@@ -163,9 +162,14 @@ class MediaScannerStreamedLoadTest {
                 id = 2L,
                 path = null,
                 name = "nested.jpg",
+                volume = "abcd-1234",
                 relativePath = "DCIM/Camera/Sub/",
                 isVideo = false
             )
+            addMediaRow(1, null, "photo.jpg", "DCIM/Camera/", isVideo = false, volume = "external_primary")
+            addMediaRow(3, null, "unknown.jpg", "DCIM/Camera/", isVideo = false, volume = null)
+            addMediaRow(4, null, "aggregate.jpg", "DCIM/Camera/", isVideo = false, volume = "external")
+            addMediaRow(5, "/storage/emulated/0/DCIM/Camera/other.jpg", "other.jpg", isVideo = false)
         }
 
         val events = MediaScanner.streamSkeletonLoadEvents(cursor, exactFolderPath = folderPath).toList()
@@ -173,8 +177,10 @@ class MediaScannerStreamedLoadTest {
         val finalProgress = events.last() as LoadEvent.Progress
 
         assertEquals(listOf(1L), firstScreen.items.map { it.id })
-        val expectedPath = File(File(Environment.getExternalStorageDirectory(), "DCIM/Camera/"), "photo.jpg").absolutePath
+        val expectedPath = "content://media/abcd-1234/images/media/1"
         assertEquals(expectedPath, firstScreen.items.single().path)
+        assertEquals(expectedPath, firstScreen.items.single().thumbnailModel().toString())
+        assertEquals("abcd-1234" to "DCIM/Camera/", MediaRefResolver.splitFolder(folderPath))
         assertEquals(1, finalProgress.totalLoaded)
         assertTrue(finalProgress.isFinal)
     }
@@ -221,7 +227,8 @@ class MediaScannerStreamedLoadTest {
             MediaStore.Files.FileColumns.DATE_MODIFIED,
             MediaStore.Files.FileColumns.SIZE,
             MediaStore.Files.FileColumns.MEDIA_TYPE,
-            MediaStore.Files.FileColumns.MIME_TYPE
+            MediaStore.Files.FileColumns.MIME_TYPE,
+            MediaStore.MediaColumns.VOLUME_NAME
         )
     }
 
@@ -232,7 +239,8 @@ class MediaScannerStreamedLoadTest {
         relativePath: String? = null,
         dateModifiedSeconds: Long = 1_700_000_000L + id,
         size: Long = 1024L + id,
-        isVideo: Boolean
+        isVideo: Boolean,
+        volume: String? = "external_primary"
     ) {
         addRow(
             arrayOf<Any?>(
@@ -247,7 +255,8 @@ class MediaScannerStreamedLoadTest {
                 } else {
                     MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE
                 },
-                if (isVideo) "video/mp4" else "image/jpeg"
+                if (isVideo) "video/mp4" else "image/jpeg",
+                volume
             )
         )
     }

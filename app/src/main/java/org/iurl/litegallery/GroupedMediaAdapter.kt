@@ -68,7 +68,14 @@ class GroupedMediaAdapter(
     // same read-only list until a new one is committed, so the index is rebuilt (O(N)) only
     // once per list change and each lookup is O(1).
     private var indexedList: List<FolderDisplayItem>? = null
-    private val indexByPath = HashMap<String, Int>()
+    private var indexByPath = HashMap<String, Int>()
+
+    internal fun releaseItems() {
+        indexedList = null
+        indexByPath = HashMap()
+        // Submitting null invalidates outstanding diffs without diffing the outgoing list.
+        differ.submitList(null)
+    }
 
     /**
      * Adapter position of the media item with [id], looked up by its [path] in O(1). Falls back
@@ -92,14 +99,6 @@ class GroupedMediaAdapter(
     }
 
     override fun getItemCount(): Int = differ.currentList.size
-
-    fun putCachedMetadata(item: MediaItem) {
-        MediaMetadataCache.put(item)
-    }
-
-    fun getCachedMetadata(id: Long): MediaItem? {
-        return MediaMetadataCache.get(id)
-    }
 
     override fun getItemViewType(position: Int): Int {
         return when (getItem(position)) {
