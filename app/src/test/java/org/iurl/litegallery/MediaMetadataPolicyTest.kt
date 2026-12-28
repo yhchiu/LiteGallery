@@ -20,6 +20,20 @@ class MediaMetadataPolicyTest {
     }
 
     @Test
+    fun skipTheWholeWindowOnlyForCompletedPhotoGridsAndLists() {
+        val photos = FolderDisplayStats(100_000, 1_000_000, 0)
+        for (mode in MediaAdapter.ViewMode.entries) {
+            assertTrue(MediaMetadataPolicy.needsPrefetchWindow(null, mode))
+            assertTrue(MediaMetadataPolicy.needsPrefetchWindow(photos.copy(videoCount = 1), mode))
+            if (mode == MediaAdapter.ViewMode.DETAILED) {
+                assertTrue(MediaMetadataPolicy.needsPrefetchWindow(photos, mode))
+            } else {
+                assertFalse(MediaMetadataPolicy.needsPrefetchWindow(photos, mode))
+            }
+        }
+    }
+
+    @Test
     fun completeImageDoesNotNeedDetailedMetadata() {
         val item = mediaItem(
             mimeType = "image/jpeg",

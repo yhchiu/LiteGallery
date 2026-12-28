@@ -13,7 +13,7 @@ import java.util.Locale
 
 class GroupedMediaAdapter(
     private val onMediaClick: (MediaItemSkeleton, Int) -> Unit,
-    private val onDetailedMetadataNeeded: ((MediaItemSkeleton) -> Unit)? = null
+    private val onDetailedMetadataNeeded: ((MediaItemSkeleton, Int) -> Unit)? = null
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
     private val differ = androidx.recyclerview.widget.AsyncListDiffer(
@@ -127,13 +127,15 @@ class GroupedMediaAdapter(
             is FolderDisplayItem.Header -> (holder as HeaderViewHolder).bind(item)
             is FolderDisplayItem.Media -> {
                 val skeleton = item.skeleton
-                val cachedMeta = MediaMetadataCache.get(skeleton)
-                val mediaItemToBind = cachedMeta ?: skeleton.toBaselineMediaItem()
+                val metadata = if (skeleton.isVideo || holder is DetailedViewHolder) MediaMetadataCache.get(skeleton) else null
 
                 when (holder) {
-                    is GridViewHolder -> holder.bind(item, mediaItemToBind)
-                    is ListViewHolder -> holder.bind(item, mediaItemToBind)
-                    is DetailedViewHolder -> holder.bind(item, mediaItemToBind)
+                    is GridViewHolder -> holder.bind(item, metadata)
+                    is ListViewHolder -> holder.bind(item, metadata)
+                    is DetailedViewHolder -> {
+                        holder.bind(item, metadata ?: skeleton.toBaselineMediaItem())
+                        onDetailedMetadataNeeded?.invoke(skeleton, position)
+                    }
                 }
             }
         }
@@ -166,7 +168,7 @@ class GroupedMediaAdapter(
     inner class GridViewHolder(private val binding: ItemMediaBinding) :
         RecyclerView.ViewHolder(binding.root) {
 
-        fun bind(displayItem: FolderDisplayItem.Media, mediaItem: MediaItem) {
+        fun bind(displayItem: FolderDisplayItem.Media, mediaItem: MediaItem?) {
             val skeleton = displayItem.skeleton
             bindThumbnail(binding, skeleton, mediaItem)
 
@@ -182,7 +184,7 @@ class GroupedMediaAdapter(
     inner class ListViewHolder(private val binding: ItemMediaListBinding) :
         RecyclerView.ViewHolder(binding.root) {
 
-        fun bind(displayItem: FolderDisplayItem.Media, mediaItem: MediaItem) {
+        fun bind(displayItem: FolderDisplayItem.Media, mediaItem: MediaItem?) {
             val skeleton = displayItem.skeleton
             bindThumbnail(binding, skeleton, mediaItem)
             binding.fileNameTextView.text = skeleton.name
@@ -223,15 +225,13 @@ class GroupedMediaAdapter(
                 binding.dateTextView.visibility = android.view.View.GONE
             }
 
-            onDetailedMetadataNeeded?.invoke(skeleton)
-
             binding.root.setOnClickListener {
                 onMediaClick(skeleton, displayItem.mediaIndex)
             }
         }
     }
 
-    private fun bindThumbnail(binding: ItemMediaBinding, skeleton: MediaItemSkeleton, mediaItem: MediaItem) {
+    private fun bindThumbnail(binding: ItemMediaBinding, skeleton: MediaItemSkeleton, mediaItem: MediaItem?) {
         if (skeleton.isRemote && skeleton.isVideo) {
             binding.thumbnailImageView.setImageResource(R.drawable.ic_image_placeholder)
         } else {
@@ -243,13 +243,13 @@ class GroupedMediaAdapter(
 
         bindVideoOverlay(
             isVideo = skeleton.isVideo,
-            duration = mediaItem.getFormattedDuration(),
+            duration = mediaItem?.getFormattedDuration().orEmpty(),
             playIcon = binding.playIcon,
             durationView = binding.durationTextView
         )
     }
 
-    private fun bindThumbnail(binding: ItemMediaListBinding, skeleton: MediaItemSkeleton, mediaItem: MediaItem) {
+    private fun bindThumbnail(binding: ItemMediaListBinding, skeleton: MediaItemSkeleton, mediaItem: MediaItem?) {
         if (skeleton.isRemote && skeleton.isVideo) {
             binding.thumbnailImageView.setImageResource(R.drawable.ic_image_placeholder)
         } else {
@@ -261,7 +261,7 @@ class GroupedMediaAdapter(
 
         bindVideoOverlay(
             isVideo = skeleton.isVideo,
-            duration = mediaItem.getFormattedDuration(),
+            duration = mediaItem?.getFormattedDuration().orEmpty(),
             playIcon = binding.playIcon,
             durationView = binding.durationTextView
         )

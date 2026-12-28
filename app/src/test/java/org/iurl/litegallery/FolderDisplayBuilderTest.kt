@@ -8,6 +8,64 @@ import org.junit.Test
 class FolderDisplayBuilderTest {
 
     @Test
+    fun orderedDatesKeepRandomAccessAndOnlyWrapRowsOnDemand() {
+        var reads = 0
+        val row = item("a.jpg")
+        val source = object : AbstractList<MediaItemSkeleton>(), RandomAccess {
+            override val size = 100_000
+            override fun get(index: Int): MediaItemSkeleton {
+                reads++
+                return row
+            }
+        }
+        val result = FolderDisplayBuilder.build(source, "date_desc", FolderGroupBy.DATE, labels)
+        val display = result.displayItems
+        assertTrue(display is RandomAccess)
+        assertEquals(100_001, display.size)
+        reads = 0
+        assertEquals(100_000, (display[0] as FolderDisplayItem.Header).count)
+        assertEquals(0, reads)
+        val last = display.last() as FolderDisplayItem.Media
+        assertTrue(row === last.skeleton)
+        assertEquals(99_999, last.mediaIndex)
+        assertTrue(last === display.last())
+        assertEquals(1, reads)
+    }
+
+    @Test
+    fun orderedDateRowsMatchEagerGroupingAcrossBoundariesAndDirections() {
+        val jan = millis(2026, 1, 1)
+        val rows = listOf(-1L, 0L, jan - 1, jan, jan, jan + 1, millis(2026, 4, 1))
+            .mapIndexed { index, date -> item("$index.jpg", dateModified = date) }
+        for (direction in listOf("asc", "desc")) {
+            // The names are in chronological order. A name sort uses general grouping.
+            val reference = FolderDisplayBuilder.build(rows, "name_$direction", FolderGroupBy.DATE, labels)
+            val result = FolderDisplayBuilder.build(rows, "date_$direction", FolderGroupBy.DATE, labels)
+            assertEquals(reference.fastScrollSections, result.fastScrollSections)
+            assertEquals(reference.headers(), result.headers())
+            val flat = result.displayItems.filterIsInstance<FolderDisplayItem.Media>()
+            assertEquals(result.sortedMediaItems, flat.map { it.skeleton })
+            assertEquals(rows.indices.toList(), flat.map { it.mediaIndex })
+            result.fastScrollSections.forEach { section ->
+                val header = result.displayItems[section.adapterPosition] as FolderDisplayItem.Header
+                assertEquals(section.title, header.title)
+                assertEquals(section.title, FastScrollSectionIndex.titleForPosition(
+                    result.fastScrollSections, section.adapterPosition + header.count))
+            }
+        }
+    }
+
+    @Test
+    fun interleavedMonthsStillGroupByFirstOccurrenceAndPreserveViewerIndices() {
+        val jan = millis(2026, 1, 1)
+        val rows = listOf(item("A", jan), item("B", jan - 1), item("C", jan + 1))
+        val result = FolderDisplayBuilder.build(rows, "name_asc", FolderGroupBy.DATE, labels)
+        assertEquals(listOf(2, 1), result.headers().map { it.count })
+        assertEquals(listOf(0, 2, 1),
+            result.displayItems.filterIsInstance<FolderDisplayItem.Media>().map { it.mediaIndex })
+    }
+
+    @Test
     fun cachedMonthsRespectMidnightLeapDaysAndYearChanges() {
         val february = millis(2024, 2, 1)
         val march = millis(2024, 3, 1)

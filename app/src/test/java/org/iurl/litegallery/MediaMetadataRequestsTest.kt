@@ -25,14 +25,38 @@ class MediaMetadataRequestsTest {
     fun clear() = cache.clear()
 
     @Test
+    fun refreshesPositionDuringAnInFlightReadAndDiscardsReplacedItems() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val seen = mutableListOf<Int>()
+        var reads = 0
+        val requests = MediaMetadataRequests(this, {
+            started.complete(Unit)
+            release.await()
+            reads++
+            listOf(a.toMediaItem(), b.toMediaItem())
+        }, { _, position -> seen.add(position) })
+        requests.request(a, 4)
+        requests.request(b, 2)
+        started.await()
+        requests.request(a, 19)
+        requests.request(b.copy(id = 27), 3)
+        release.complete(Unit)
+        repeat(4) { yield() }
+        assertEquals(listOf(19), seen)
+        assertEquals(2, reads)
+        assertNull(cache.get(b))
+    }
+
+    @Test
     fun sameIdAcrossPathsAndTypesIsBatchedOnceAndReorderedResultsStaySeparate() = runBlocking {
         val loaded = mutableListOf<MediaItem>()
         val reads = mutableListOf<List<String>>()
         val requests = MediaMetadataRequests(this, { paths ->
             reads.add(paths)
             listOf(c, b, a).map { it.toMediaItem() }
-        }, { loaded.add(it) })
-        listOf(a, b, a, c, a.copy(id = 0)).forEach(requests::request)
+        }, { item, _ -> loaded.add(item) })
+        listOf(a, b, a, c, a.copy(id = 0)).forEach { requests.request(it) }
         yield()
         yield()
         assertEquals(listOf(listOf(a.path, b.path, c.path)), reads)
@@ -68,7 +92,7 @@ class MediaMetadataRequestsTest {
             val requests = MediaMetadataRequests(this, {
                 started.complete(Unit)
                 read.await()
-            }, { notifications++ })
+            }, { _, _ -> notifications++ })
             requests.request(a)
             started.await()
             if (global) cache.clear() else requests.clear()
@@ -91,7 +115,7 @@ class MediaMetadataRequestsTest {
         val requests = MediaMetadataRequests(this, {
             reads.add(it)
             emptyList()
-        }, { error("Unexpected row") })
+        }, { _, _ -> error("Unexpected row") })
         for (n in 1..1200) requests.request(a.copy(path = "/first/$n.jpg"))
         yield()
         yield()

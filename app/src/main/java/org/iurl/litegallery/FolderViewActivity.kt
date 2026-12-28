@@ -74,6 +74,7 @@ class FolderViewActivity : AppCompatActivity() {
     private var searchMenuItem: MenuItem? = null
     private var searchView: SearchView? = null
     private var isLoadingMediaItems = false
+    private var displayedStats = FolderDisplayStats.EMPTY
     private var hasCompleteFolder = false
     private var lastSwipeRefreshAtMs = 0L
     private var folderLoadJob: Job? = null
@@ -109,7 +110,9 @@ class FolderViewActivity : AppCompatActivity() {
     private var lockedFastScrollRange = 0
     private var swipeRefreshEnabledBeforeFastScroll = true
     private val metadataRequests by lazy(LazyThreadSafetyMode.NONE) {
-        MediaMetadataRequests(lifecycleScope, mediaScanner::getCachedMediaByPaths, ::notifyMetadataLoaded)
+        MediaMetadataRequests(lifecycleScope, mediaScanner::getCachedMediaByPaths) { item, position ->
+            binding.recyclerView.adapter?.notifyMetadataLoaded(item, position)
+        }
     }
     private var deferFastScrollerUntilFinalLoad = false
     private var suppressSearchEvents = false
@@ -376,6 +379,7 @@ class FolderViewActivity : AppCompatActivity() {
     private fun Int.dpToPx(): Int = (this * resources.displayMetrics.density).roundToInt()
 
     private fun bindFolderStats(stats: FolderDisplayStats) {
+        displayedStats = stats
         val showSearchCount = currentSearchQuery != null && unfilteredMediaItems.isNotEmpty()
         if (stats.itemCount == 0 && !showSearchCount) {
             binding.folderHeroDivider.visibility = View.GONE
@@ -405,11 +409,11 @@ class FolderViewActivity : AppCompatActivity() {
     private fun setupRecyclerView() {
         mediaAdapter = MediaAdapter(
             onMediaClick = { mediaItem, position -> openMediaViewer(mediaItem, position) },
-            onDetailedMetadataNeeded = { metadataRequests.request(it) }
+            onDetailedMetadataNeeded = { row, position -> metadataRequests.request(row, position) }
         )
         groupedMediaAdapter = GroupedMediaAdapter(
             onMediaClick = { mediaItem, mediaIndex -> openMediaViewer(mediaItem, mediaIndex) },
-            onDetailedMetadataNeeded = { metadataRequests.request(it) }
+            onDetailedMetadataNeeded = { row, position -> metadataRequests.request(row, position) }
         )
 
         binding.recyclerView.apply {
@@ -562,46 +566,6 @@ class FolderViewActivity : AppCompatActivity() {
             applyDisplayTransform(scrollToTop = false, bypassDiff = true)
         }
         return true
-    }
-
-    private fun notifyMetadataLoaded(item: MediaItem) {
-        // Called for every item the metadata prefetch loads while scrolling: the position must
-        // be found without scanning the whole folder (50k+ items).
-        if (binding.recyclerView.adapter == groupedMediaAdapter) {
-            val adapterPos = groupedMediaAdapter.positionOf(item.path, item.id)
-            if (adapterPos >= 0) {
-                groupedMediaAdapter.notifyItemChanged(adapterPos, MediaAdapter.PAYLOAD_META_LOADED)
-            }
-        } else {
-            val adapterPos = mediaAdapter.positionOf(item.path, item.id)
-            if (adapterPos >= 0) {
-                mediaAdapter.notifyItemChanged(adapterPos, MediaAdapter.PAYLOAD_META_LOADED)
-            }
-        }
-    }
-
-    private fun prefetchMetadataRange() {
-        val lm = binding.recyclerView.layoutManager as? LinearLayoutManager ?: return
-        val first = lm.findFirstVisibleItemPosition()
-        val last = lm.findLastVisibleItemPosition()
-        if (first == RecyclerView.NO_POSITION || last == RecyclerView.NO_POSITION) return
-
-        val from = (first - 20).coerceAtLeast(0)
-        val to = (last + 50).coerceAtMost(displayedItemCount - 1)
-
-        val isGrouped = binding.recyclerView.adapter == groupedMediaAdapter
-        
-        for (i in from..to) {
-            val skeleton = if (isGrouped) {
-                val item = groupedMediaAdapter.getItem(i)
-                if (item is FolderDisplayItem.Media) item.skeleton else null
-            } else {
-                mediaAdapter.getItem(i)
-            }
-            if (skeleton != null && MediaMetadataPolicy.needsPrefetch(skeleton, currentViewMode)) {
-                metadataRequests.request(skeleton)
-            }
-        }
     }
 
     private fun setupSearchMenuItem(item: MenuItem?) {
@@ -841,7 +805,7 @@ class FolderViewActivity : AppCompatActivity() {
         binding.recyclerView.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
                 syncFastScrollerFromRecyclerView(showForScroll = dy != 0)
-                prefetchMetadataRange()
+                metadataRequests.prefetch(recyclerView, currentViewMode, displayedStats.takeUnless { isLoadingMediaItems })
             }
         })
     }
@@ -1204,13 +1168,13 @@ class FolderViewActivity : AppCompatActivity() {
         }
     }
 
-    private fun submitFirstScreen(items: List<MediaItemSkeleton>) {
+    private fun submitFirstScreen(items: ArrayList<MediaItemSkeleton>) {
         if (binding.recyclerView.adapter != mediaAdapter) {
             binding.recyclerView.adapter = mediaAdapter
         }
         mediaAdapter.viewMode = currentViewMode
         disableFastScrollerForListMutation()
-        mediaAdapter.submitList(items, bypassDiff = true)
+        mediaAdapter.showFolderPreview(items)
     }
 
     private fun clearDisplayedItems() {
@@ -1346,7 +1310,7 @@ class FolderViewActivity : AppCompatActivity() {
         deferFastScrollerUntilFinalLoad = true
         
         folderLoadJob = lifecycleScope.launch {
-            val loadedSkeletons = ArrayList<MediaItemSkeleton>()
+            var loadedSkeletons = ArrayList<MediaItemSkeleton>()
             val started = SystemClock.elapsedRealtime()
             if (BuildConfig.DEBUG) fastScrollStartedAt = started
             var firstBatchMs = -1L
@@ -1364,8 +1328,8 @@ class FolderViewActivity : AppCompatActivity() {
                         when (event) {
                             is LoadEvent.FirstScreen -> {
                                 ++displayGeneration
-                                loadedSkeletons.clear()
-                                loadedSkeletons.addAll(event.items)
+                                // A source change can restart the stream with a new first page.
+                                loadedSkeletons = ArrayList(event.items)
                                 if (keepGrid || deferGridForSearch) {
                                     firstBatchMs = SystemClock.elapsedRealtime() - started
                                     return@collect
@@ -1373,7 +1337,7 @@ class FolderViewActivity : AppCompatActivity() {
                                 unfilteredMediaItems = loadedSkeletons.toList()
                                 mediaItems = unfilteredMediaItems
                                 cacheCurrentFolderMedia(mediaItems, isComplete = false)
-                                submitFirstScreen(mediaItems)
+                                submitFirstScreen(loadedSkeletons)
                                 firstBatchMs = SystemClock.elapsedRealtime() - started
                                 
                                 binding.progressBar.visibility = View.GONE
@@ -1387,11 +1351,11 @@ class FolderViewActivity : AppCompatActivity() {
                             }
                             is LoadEvent.Progress -> {
                                 if (event.deltaItems.isNotEmpty()) {
-                                    loadedSkeletons.addAll(event.deltaItems)
-                                    // Keep the initial incomplete snapshot until the last batch.
-                                    // Copying every prefix on the UI thread is quadratic.
-                                    if (!event.isFinal && !keepGrid && !deferGridForSearch) {
-                                        mediaAdapter.appendSkeletons(event.deltaItems)
+                                    val showPage = !event.isFinal && !keepGrid && !deferGridForSearch
+                                    loadedSkeletons = mediaAdapter.appendFolderPage(
+                                        loadedSkeletons, event.deltaItems, showInPreview = showPage
+                                    )
+                                    if (showPage) {
                                         binding.emptyView.visibility = View.GONE
                                         binding.recyclerView.visibility = View.VISIBLE
                                     }

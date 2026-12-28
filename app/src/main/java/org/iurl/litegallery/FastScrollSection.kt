@@ -7,7 +7,11 @@ data class FastScrollSection(
 
 object FastScrollSectionIndex {
     fun titleForPosition(sections: List<FastScrollSection>, position: Int): String? {
-        if (position < 0 || sections.isEmpty()) return null
+        return sections.getOrNull(sectionIndex(sections, position))?.title
+    }
+
+    internal fun sectionIndex(sections: List<FastScrollSection>, position: Int): Int {
+        if (position < 0 || sections.isEmpty()) return -1
 
         var low = 0
         var high = sections.lastIndex
@@ -23,6 +27,6 @@ object FastScrollSectionIndex {
             }
         }
 
-        return if (resultIndex >= 0) sections[resultIndex].title else null
+        return resultIndex
     }
 }

@@ -13,6 +13,47 @@ import org.robolectric.annotation.Config
 class MediaAdapterTest {
 
     @Test
+    fun streamedPreviewSharesOneBufferAndReplacingItDoesNotClearTheSnapshot() {
+        val adapter = MediaAdapter(onMediaClick = { _, _ -> })
+        val page = arrayListOf(item("a"))
+        val inserted = mutableListOf<Pair<Int, Int>>()
+        adapter.registerAdapterDataObserver(object : RecyclerView.AdapterDataObserver() {
+            override fun onItemRangeInserted(positionStart: Int, itemCount: Int) {
+                inserted.add(positionStart to itemCount)
+            }
+        })
+        adapter.showFolderPreview(page)
+        assertEquals(0, adapter.positionOf(path("a"), item("a").id))
+        val rows = adapter.appendFolderPage(page, listOf(item("b"), item("c")), true)
+        assertTrue(page === rows && rows === adapter.currentList)
+        assertEquals(listOf(1 to 2), inserted)
+        assertEquals(2, adapter.positionOf(path("c"), item("c").id))
+        adapter.submitList(rows)
+        adapter.removeSkeletonPaths(setOf(path("c")))
+        adapter.submitList(emptyList())
+        assertEquals(listOf(item("a"), item("b"), item("c")), rows)
+        assertEquals(0, adapter.itemCount)
+    }
+
+    @Test
+    fun finalOrHiddenDeltasDetachFromTheDisplayedPrefixAndRestartDoesNotMixResults() {
+        val adapter = MediaAdapter(onMediaClick = { _, _ -> })
+        val first = arrayListOf(item("a"))
+        adapter.showFolderPreview(first)
+        val hidden = adapter.appendFolderPage(first, listOf(item("b")), false)
+        assertEquals(listOf(item("a")), adapter.currentList)
+        val other = arrayListOf(item("other"))
+        adapter.showFolderPreview(other)
+        val complete = adapter.appendFolderPage(hidden, listOf(item("c")), false)
+        assertTrue(hidden === complete)
+        assertEquals(listOf(item("a"), item("b"), item("c")), complete)
+        assertEquals(listOf(item("other")), adapter.currentList)
+        adapter.releaseItems()
+        assertEquals(1, other.size)
+        assertEquals(1, first.size)
+    }
+
+    @Test
     fun selectionPayloadUsesMaintainedPathIndexAfterListMutations() {
         val adapter = MediaAdapter(onMediaClick = { _, _ -> })
         val changedPositions = mutableListOf<Int>()

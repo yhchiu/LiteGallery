@@ -67,6 +67,7 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
     private var suppressSearchEvents = false
     private var expandSearchWithoutFocus = false
     private var isLoadingMediaItems = false
+    private var displayedStats = FolderDisplayStats.EMPTY
     private var canOpenPartialResults = false
     private var hasCompletedSearch = false
     private var lastSwipeRefreshAtMs = 0L
@@ -101,7 +102,9 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
     private var swipeRefreshEnabledBeforeFastScroll = true
     private var deferFastScrollerUntilFinalLoad = false
     private val metadataRequests by lazy(LazyThreadSafetyMode.NONE) {
-        MediaMetadataRequests(lifecycleScope, mediaScanner::getCachedMediaByPaths, ::notifyMetadataLoaded)
+        MediaMetadataRequests(lifecycleScope, mediaScanner::getCachedMediaByPaths) { item, position ->
+            binding.recyclerView.adapter?.notifyMetadataLoaded(item, position)
+        }
     }
 
     private val mediaViewerLauncher = registerForActivityResult(
@@ -356,11 +359,11 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
             sourceBadgeContentDescriptionProvider = { skeleton ->
                 sourceFolderLabel(skeleton)?.let { getString(R.string.search_result_folder_content_description, it) }
             },
-            onDetailedMetadataNeeded = { metadataRequests.request(it) }
+            onDetailedMetadataNeeded = { row, position -> metadataRequests.request(row, position) }
         )
         groupedMediaAdapter = GroupedMediaAdapter(
             onMediaClick = { skeleton, mediaIndex -> openMediaViewer(skeleton, mediaIndex) },
-            onDetailedMetadataNeeded = { metadataRequests.request(it) }
+            onDetailedMetadataNeeded = { row, position -> metadataRequests.request(row, position) }
         )
 
         binding.recyclerView.apply {
@@ -870,6 +873,7 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
     }
 
     private fun bindSearchStats(stats: FolderDisplayStats) {
+        displayedStats = stats
         if (stats.itemCount == 0) {
             binding.folderHeroDivider.visibility = View.GONE
             binding.folderStatsTextView.visibility = View.GONE
@@ -990,7 +994,7 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
         binding.recyclerView.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
                 syncFastScrollerFromRecyclerView(showForScroll = dy != 0)
-                prefetchMetadataRange()
+                metadataRequests.prefetch(recyclerView, currentViewMode, displayedStats.takeUnless { isLoadingMediaItems })
             }
         })
     }
@@ -1111,43 +1115,6 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
             sortOrder = currentSortOrder,
             groupBy = currentGroupBy
         )
-    }
-
-    private fun notifyMetadataLoaded(item: MediaItem) {
-        // Called for every item the metadata prefetch loads while scrolling: O(1) lookups.
-        if (binding.recyclerView.adapter == groupedMediaAdapter) {
-            val adapterPos = groupedMediaAdapter.positionOf(item.path, item.id)
-            if (adapterPos >= 0) {
-                groupedMediaAdapter.notifyItemChanged(adapterPos, MediaAdapter.PAYLOAD_META_LOADED)
-            }
-        } else {
-            val adapterPos = mediaAdapter.positionOf(item.path, item.id)
-            if (adapterPos >= 0) {
-                mediaAdapter.notifyItemChanged(adapterPos, MediaAdapter.PAYLOAD_META_LOADED)
-            }
-        }
-    }
-
-    private fun prefetchMetadataRange() {
-        val lm = binding.recyclerView.layoutManager as? LinearLayoutManager ?: return
-        val first = lm.findFirstVisibleItemPosition()
-        val last = lm.findLastVisibleItemPosition()
-        if (first == RecyclerView.NO_POSITION || last == RecyclerView.NO_POSITION) return
-
-        val from = (first - 20).coerceAtLeast(0)
-        val to = (last + 50).coerceAtMost(displayedItemCount - 1)
-        val isGrouped = binding.recyclerView.adapter == groupedMediaAdapter
-        for (i in from..to) {
-            val skeleton = if (isGrouped) {
-                val item = groupedMediaAdapter.getItem(i)
-                if (item is FolderDisplayItem.Media) item.skeleton else null
-            } else {
-                mediaAdapter.getItem(i)
-            }
-            if (skeleton != null && MediaMetadataPolicy.needsPrefetch(skeleton, currentViewMode)) {
-                metadataRequests.request(skeleton)
-            }
-        }
     }
 
     private fun loadViewModePreference() {

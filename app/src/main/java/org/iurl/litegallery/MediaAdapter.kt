@@ -20,7 +20,7 @@ class MediaAdapter(
     private val isItemSelected: ((MediaItemSkeleton) -> Boolean)? = null,
     private val sourceBadgeLabelProvider: ((MediaItemSkeleton) -> String?)? = null,
     private val sourceBadgeContentDescriptionProvider: ((MediaItemSkeleton) -> String?)? = null,
-    private val onDetailedMetadataNeeded: ((MediaItemSkeleton) -> Unit)? = null
+    private val onDetailedMetadataNeeded: ((MediaItemSkeleton, Int) -> Unit)? = null
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
     private var items = mutableListOf<MediaItemSkeleton>()
@@ -63,11 +63,41 @@ class MediaAdapter(
 
     @Suppress("UNUSED_PARAMETER")
     fun submitList(newItems: List<MediaItemSkeleton>, bypassDiff: Boolean = false, commitCallback: (() -> Unit)? = null) {
-        items.clear()
-        items.addAll(newItems)
+        // A completed preview can now be the immutable Viewer / grouped grid source.
+        // Replacing the backing list must not clear that snapshot.
+        replaceItems(ArrayList(newItems))
+        commitCallback?.invoke()
+    }
+
+    private fun replaceItems(rows: ArrayList<MediaItemSkeleton>) {
+        items = rows
         pathIndex = null
         notifyDataSetChanged()
-        commitCallback?.invoke()
+    }
+
+    /**
+     * The temporary flat grid and the folder load grow one buffer on the main thread.
+     * A refresh that keeps an existing grid never attaches the new buffer here.
+     */
+    internal fun showFolderPreview(rows: ArrayList<MediaItemSkeleton>) = replaceItems(rows)
+
+    internal fun appendFolderPage(
+        rows: ArrayList<MediaItemSkeleton>,
+        delta: List<MediaItemSkeleton>,
+        showInPreview: Boolean
+    ): ArrayList<MediaItemSkeleton> {
+        if (items !== rows) {
+            rows.addAll(delta)
+        } else if (showInPreview) {
+            appendSkeletons(delta)
+        } else {
+            // The last page or a filter change must leave the visible prefix unchanged.
+            return ArrayList<MediaItemSkeleton>(rows.size + delta.size).apply {
+                addAll(rows)
+                addAll(delta)
+            }
+        }
+        return rows
     }
 
     fun appendSkeletons(deltaItems: List<MediaItemSkeleton>) {
@@ -151,13 +181,15 @@ class MediaAdapter(
 
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
         val skeleton = getItem(position)
-        val cachedMeta = MediaMetadataCache.get(skeleton)
-        val mediaItemToBind = cachedMeta ?: skeleton.toBaselineMediaItem()
+        val metadata = if (skeleton.isVideo || holder is DetailedViewHolder) MediaMetadataCache.get(skeleton) else null
 
         when (holder) {
-            is GridViewHolder -> holder.bind(skeleton, mediaItemToBind, position)
-            is ListViewHolder -> holder.bind(skeleton, mediaItemToBind, position)
-            is DetailedViewHolder -> holder.bind(skeleton, mediaItemToBind, position)
+            is GridViewHolder -> holder.bind(skeleton, metadata, position)
+            is ListViewHolder -> holder.bind(skeleton, metadata, position)
+            is DetailedViewHolder -> {
+                holder.bind(skeleton, metadata ?: skeleton.toBaselineMediaItem(), position)
+                onDetailedMetadataNeeded?.invoke(skeleton, position)
+            }
         }
     }
 
@@ -186,7 +218,7 @@ class MediaAdapter(
     inner class GridViewHolder(private val binding: ItemMediaBinding) :
         RecyclerView.ViewHolder(binding.root) {
 
-        fun bind(skeleton: MediaItemSkeleton, mediaItem: MediaItem, position: Int) {
+        fun bind(skeleton: MediaItemSkeleton, mediaItem: MediaItem?, position: Int) {
             if (skeleton.isRemote && skeleton.isVideo) {
                 binding.thumbnailImageView.setImageResource(R.drawable.ic_image_placeholder)
             } else {
@@ -198,7 +230,7 @@ class MediaAdapter(
 
             if (skeleton.isVideo) {
                 binding.playIcon.visibility = android.view.View.VISIBLE
-                val duration = mediaItem.getFormattedDuration()
+                val duration = mediaItem?.getFormattedDuration().orEmpty()
                 if (duration.isNotEmpty()) {
                     binding.durationTextView.visibility = android.view.View.VISIBLE
                     binding.durationTextView.text = duration
@@ -242,7 +274,7 @@ class MediaAdapter(
     inner class ListViewHolder(private val binding: ItemMediaListBinding) :
         RecyclerView.ViewHolder(binding.root) {
 
-        fun bind(skeleton: MediaItemSkeleton, mediaItem: MediaItem, position: Int) {
+        fun bind(skeleton: MediaItemSkeleton, mediaItem: MediaItem?, position: Int) {
             if (skeleton.isRemote && skeleton.isVideo) {
                 binding.thumbnailImageView.setImageResource(R.drawable.ic_image_placeholder)
             } else {
@@ -254,7 +286,7 @@ class MediaAdapter(
 
             if (skeleton.isVideo) {
                 binding.playIcon.visibility = android.view.View.VISIBLE
-                val duration = mediaItem.getFormattedDuration()
+                val duration = mediaItem?.getFormattedDuration().orEmpty()
                 if (duration.isNotEmpty()) {
                     binding.durationTextView.visibility = android.view.View.VISIBLE
                     binding.durationTextView.text = duration
@@ -337,8 +369,6 @@ class MediaAdapter(
             } else {
                 binding.dateTextView.visibility = android.view.View.GONE
             }
-
-            onDetailedMetadataNeeded?.invoke(skeleton)
 
             binding.root.setOnClickListener {
                 onMediaClick(skeleton, position)

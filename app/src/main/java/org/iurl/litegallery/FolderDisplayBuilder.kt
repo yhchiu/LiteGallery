@@ -81,7 +81,10 @@ object FolderDisplayBuilder {
             )
         }
 
-        val groupedDisplay = buildDisplayItems(sortedItems, groupBy, labels, ensureActive)
+        val dateGroups = if (groupBy == FolderGroupBy.DATE && sortedItems is RandomAccess &&
+            (sortOrder == "date_desc" || sortOrder == "date_asc")
+        ) buildDateSections(sortedItems, labels, ensureActive) else null
+        val groupedDisplay = dateGroups ?: buildDisplayItems(sortedItems, groupBy, labels, ensureActive)
         return FolderDisplayResult(
             sortedMediaItems = sortedItems,
             displayItems = groupedDisplay.displayItems,
@@ -160,6 +163,37 @@ object FolderDisplayBuilder {
 
     private val sizeAscendingComparator = compareBy<MediaItemSkeleton> { it.size <= 0L }
         .thenBy { it.size }
+
+    // In date order, a month is normally one run. Preserve the general grouping
+    // behavior if a local calendar transition ever splits a month into multiple runs.
+    private fun buildDateSections(
+        items: List<MediaItemSkeleton>,
+        labels: FolderDisplayLabels,
+        ensureActive: () -> Unit
+    ): GroupedDisplayResult? {
+        val select = createDateGroupSelector(labels)
+        val sections = ArrayList<FastScrollSection>()
+        val headers = ArrayList<FolderDisplayItem.Header>()
+        val seen = HashSet<GroupInfo>()
+        var group = select(items.first())
+        var start = 0
+        fun finishGroup(end: Int) {
+            sections.add(FastScrollSection(start + headers.size, group.title))
+            headers.add(FolderDisplayItem.Header(group.key, group.title, end - start))
+        }
+        for (index in 1 until items.size) {
+            if (index % CANCELLATION_CHECK_INTERVAL == 0) ensureActive()
+            val next = select(items[index])
+            if (next == group) continue
+            seen.add(group)
+            if (next in seen) return null
+            finishGroup(index)
+            group = next
+            start = index
+        }
+        finishGroup(items.size)
+        return GroupedDisplayResult(DateGroupedRows(items, sections, headers), sections)
+    }
 
     private fun buildDisplayItems(
         sortedItems: List<MediaItemSkeleton>,

@@ -13,6 +13,36 @@ import org.robolectric.annotation.Config
 class GroupedMediaAdapterTest {
 
     @Test
+    fun metadataHintReadsOneRowEvenInALargeGroupAndRechecksIdentityAfterReordering() {
+        val adapter = GroupedMediaAdapter(onMediaClick = { _, _ -> })
+        val target = media(7, "a")
+        val changes = mutableListOf<Int>()
+        adapter.registerAdapterDataObserver(object : RecyclerView.AdapterDataObserver() {
+            override fun onItemRangeChanged(positionStart: Int, itemCount: Int, payload: Any?) {
+                changes.add(positionStart)
+            }
+        })
+        var reads = 0
+        val rows = object : AbstractList<FolderDisplayItem>() {
+            override val size = 100_001
+            override fun get(index: Int): FolderDisplayItem {
+                reads++
+                check(index == 99_999)
+                return target
+            }
+        }
+        adapter.submitList(rows, bypassDiff = true)
+        val item = target.skeleton.toMediaItem()
+        adapter.notifyMetadataLoaded(item, 99_999)
+        assertEquals(1, reads)
+        adapter.submitList(listOf(header("Today"), media(3, "b"), target), bypassDiff = true)
+        adapter.notifyMetadataLoaded(item, 1)
+        adapter.notifyMetadataLoaded(item.copy(path = "/other/a.jpg"), 2)
+        adapter.notifyMetadataLoaded(item.copy(isVideo = !item.isVideo), 2)
+        assertEquals(listOf(99_999, 2), changes)
+    }
+
+    @Test
     fun releasingADestroyedGridDropsItsListAndLookupIndex() {
         val grouped = GroupedMediaAdapter(onMediaClick = { _, _ -> })
         val flat = MediaAdapter(onMediaClick = { _, _ -> })

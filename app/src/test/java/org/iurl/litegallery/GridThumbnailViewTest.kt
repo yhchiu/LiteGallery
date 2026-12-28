@@ -92,6 +92,39 @@ class GridThumbnailViewTest {
     }
 
     @Test
+    fun groupedPhotosSkipMetadataUnlessDetailedAndStillReuseVideoHolders() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        activity.setTheme(R.style.Theme_LiteGallery_Pack_FirstLight_NoActionBar)
+        val parent = RecyclerView(activity).apply { layoutManager = GridLayoutManager(activity, 3) }
+        val video = MediaItemSkeleton(41L, "/a/clip.mp4", "clip.mp4", 120L, 100L, true)
+        val photo = MediaItemSkeleton(42L, "/b/photo.jpg", "photo.jpg", 150L, 120L, false)
+        val adapter = GroupedMediaAdapter({ _, _ -> })
+        adapter.submitList(listOf(FolderDisplayItem.Media(video, 0), FolderDisplayItem.Media(photo, 1)))
+        val generation = MediaMetadataCache.generation
+        try {
+            check(MediaMetadataCache.putIfCurrent(video, video.toMediaItem().copy(duration = 65_000), generation))
+            check(MediaMetadataCache.putIfCurrent(photo, photo.toMediaItem().copy(width = 321, height = 123), generation))
+            for (mode in MediaAdapter.ViewMode.entries) {
+                adapter.viewMode = mode
+                val holder = adapter.onCreateViewHolder(parent, adapter.getItemViewType(0))
+                val item = holder.itemView
+                adapter.onBindViewHolder(holder, 0)
+                assertEquals(View.VISIBLE, item.findViewById<View>(R.id.durationTextView).visibility)
+                adapter.onBindViewHolder(holder, 1)
+                assertEquals(View.GONE, item.findViewById<View>(R.id.playIcon).visibility)
+                assertEquals(View.GONE, item.findViewById<View>(R.id.durationTextView).visibility)
+                if (mode == MediaAdapter.ViewMode.DETAILED) {
+                    val resolution = item.findViewById<android.widget.TextView>(R.id.resolutionTextView)
+                    assertEquals("321 x 123", resolution.text.toString())
+                }
+            }
+        } finally {
+            MediaMetadataCache.remove(video)
+            MediaMetadataCache.remove(photo)
+        }
+    }
+
+    @Test
     fun selectionAndVideoOverlaysDoNotLeakToRecycledPhotos() {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         activity.setTheme(R.style.Theme_LiteGallery_Pack_FirstLight_NoActionBar)
