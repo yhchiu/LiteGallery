@@ -13,6 +13,7 @@ import android.widget.ImageView
 import android.widget.TextView
 import androidx.appcompat.widget.SearchView
 import androidx.appcompat.widget.Toolbar
+import androidx.recyclerview.widget.ConcatAdapter
 import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
@@ -30,7 +31,11 @@ import java.util.concurrent.FutureTask
 class SearchSoakTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val args = InstrumentationRegistry.getArguments()
-    private val count = args.getString("searchImages")?.toIntOrNull() ?: 0
+    private val mode = args.getString("soakMode", "search")
+    private val count = args.getString(if (mode == "video") "soakVideos" else "searchImages")?.toIntOrNull() ?: 0
+    private val photoAlbums = listOf("LiteGalleryBench", "LiteCrossB", "LiteCrossC")
+    private val defaultAlbum = if (mode == "video") "LiteVideoP0" else photoAlbums.first()
+    private val video = if (mode == "video") LocalVideoSoak() else null
     private val closed = mutableListOf<WeakReference<Activity>>()
     private var cycles = 0
     private var partialOpens = 0
@@ -74,15 +79,23 @@ class SearchSoakTest {
         }
     }
 
-    private fun home(openSearch: Boolean? = null) {
-        await("indexed home") { screen ->
+    private fun home(openSearch: Boolean? = null, name: String = defaultAlbum) {
+        await("indexed home $name") { screen ->
             if (screen !is MainActivity) return@await false
             val total = screen.findViewById<TextView>(R.id.overviewTotal)
             if (total == null || total.text == "…") return@await false
             val grid = screen.findViewById<RecyclerView>(R.id.recyclerView)
             val album = (0 until grid.childCount).map { grid.getChildAt(it) }.find {
-                it.findViewById<TextView>(R.id.folderNameTextView)?.text?.toString() == "LiteGalleryBench"
-            } ?: return@await false
+                it.findViewById<TextView>(R.id.folderNameTextView)?.text?.toString() == name
+            }
+            if (album == null) {
+                // The fourth tile may be below the fold on a small device.
+                val parts = (grid.adapter as? ConcatAdapter)?.adapters ?: return@await false
+                val folders = parts.lastOrNull() as? FolderAdapter ?: return@await false
+                val index = folders.currentList.indexOfFirst { it.name == name }
+                if (index >= 0) grid.scrollToPosition(parts.dropLast(1).sumOf { it.itemCount } + index)
+                return@await false
+            }
             when (openSearch) {
                 null -> true
                 false -> album.performClick()
@@ -96,10 +109,8 @@ class SearchSoakTest {
         }
     }
 
-    /** Open a real bound row, assert the displayed image, then switch to its neighbour. */
-    private fun openPhoto(search: Boolean) {
+    private fun openThumbnail(search: Boolean, folder: String? = null): String {
         var target = ""
-        var key = ""
         await("second thumbnail") { screen ->
             if (search && screen !is GlobalSearchResultsActivity ||
                 !search && screen !is FolderViewActivity) return@await false
@@ -118,12 +129,22 @@ class SearchSoakTest {
             }
             val photo = row.findViewById<ImageView>(R.id.thumbnailImageView)
             if (photo.drawable !is BitmapDrawable || !photo.getGlobalVisibleRect(Rect())) return@await false
-            if (search && adapter.itemCount < count) partialOpens++
+            if ((search || mode == "cross") && adapter.itemCount < count) partialOpens++
+            if (folder != null) {
+                check(item.path.substringBeforeLast('/') == folder && item.isVideo == (video != null))
+            }
             target = item.path
             retention?.watch(search, "Grid", adapter)
             retention?.watch(search, "Row", item)
             row.performClick()
         }
+        return target
+    }
+
+    /** Open a real bound row, assert the displayed image, then switch to its neighbour. */
+    private fun openPhoto(search: Boolean, folder: String? = null) {
+        val target = openThumbnail(search, folder)
+        var key = ""
         await("correct viewer item") { screen ->
             if (screen !is MediaViewerActivity) return@await false
             val pager = screen.findViewById<ViewPager2>(R.id.viewPager)
@@ -133,6 +154,7 @@ class SearchSoakTest {
             if (!visiblePhoto(pager)) return@await false
             key = checkNotNull(screen.intent.getStringExtra(MediaViewerActivity.EXTRA_FOLDER_PATH))
             check(FolderMediaRepository.isSearchKey(key) == search)
+            if (folder != null) check(key == folder)
             if (!search && args.getString("forceDestroy") == "true") {
                 check(FolderMediaRepository.get(key) == null)
                 check(adapter.currentList is ViewerMediaList)
@@ -148,6 +170,11 @@ class SearchSoakTest {
             val pager = screen.findViewById<ViewPager2>(R.id.viewPager)
             if (pager.scrollState != ViewPager2.SCROLL_STATE_IDLE || pager.currentItem != 2 ||
                 !visiblePhoto(pager)) return@await false
+            if (folder != null) {
+                val adapter = pager.adapter as MediaViewerAdapter
+                val next = adapter.currentList[2].path
+                check(next != target && next.substringBeforeLast('/') == folder)
+            }
             finish(screen)
         }
         await("return to grid") { screen ->
@@ -190,6 +217,29 @@ class SearchSoakTest {
         }
     }
 
+    private fun rotateAlbums() {
+        // The two-entry cache must miss on each visit, including the next lap.
+        for (album in photoAlbums) {
+            val path = "/storage/emulated/0/Pictures/$album"
+            check(FolderMediaRepository.getCompleteSkeleton(path) == null)
+            home(false, album)
+            openPhoto(false, path)
+            check(FolderMediaRepository.getCompleteSkeleton(path)?.items?.size == count)
+        }
+    }
+
+    private fun playVideos() {
+        home(false)
+        val folder = "/storage/emulated/0/Movies/$defaultAlbum"
+        val target = openThumbnail(false, folder)
+        val playbackThread = checkNotNull(video).play(target, count, ::await)
+        await("close playing video") { screen -> screen is MediaViewerActivity && finish(screen) }
+        await("player released") { screen ->
+            screen is FolderViewActivity && !playbackThread.isAlive && finish(screen)
+        }
+        home()
+    }
+
     private fun visiblePhoto(pager: ViewPager2): Boolean {
         val row = (pager.getChildAt(0) as RecyclerView)
             .findViewHolderForAdapterPosition(pager.currentItem)?.itemView ?: return false
@@ -214,7 +264,7 @@ class SearchSoakTest {
         Log.i("SoakPerf", "stage=$stage elapsedMs=${now() - start} cycles=$cycles early=$partialOpens " +
             "pid=${android.os.Process.myPid()} pssKiB=$pss heapKiB=${(runtime.totalMemory() - runtime.freeMemory()) / 1024} " +
             "nativeKiB=${Debug.getNativeHeapAllocatedSize() / 1024} maxHeapKiB=${runtime.maxMemory() / 1024} " +
-            "gc=$gc liveClosed=${closed.size}")
+            "gc=$gc liveClosed=${closed.size}" + (video?.sample() ?: ""))
     }
 
     /** Dedicated disposable emulator only. ActivityScenario disallows forced activity destruction. */
@@ -299,8 +349,8 @@ class SearchSoakTest {
     @Test
     fun repeatInOneProcess() {
         val seconds = args.getString("soakSeconds")?.toLongOrNull() ?: 0L
-        assumeTrue(count >= 1000 && seconds > 0)
-        val search = args.getString("soakMode", "search") == "search"
+        assumeTrue(seconds > 0 && count >= (if (mode == "video") 3 else 1000))
+        require(mode in listOf("search", "browse", "cross", "video"))
         val interval = args.getString("sampleSeconds", "300").toLong() * 1000L
         require(seconds in 1..86400 && interval >= 1000)
         ActivityScenario.launch(MainActivity::class.java).use {
@@ -309,11 +359,17 @@ class SearchSoakTest {
             sample("start")
             var next = start + interval
             do {
-                home(search)
-                openPhoto(search)
-                // Keep two Viewer visits per cycle in both modes.
-                home(false)
-                openPhoto(false)
+                when (mode) {
+                    "cross" -> rotateAlbums()
+                    "video" -> playVideos()
+                    else -> {
+                        // Keep two Viewer visits per cycle in the matched search/browse runs.
+                        home(mode == "search")
+                        openPhoto(mode == "search")
+                        home(false)
+                        openPhoto(false)
+                    }
+                }
                 cycles++
                 if (cycles == 1 || now() >= next) {
                     sample(if (cycles == 1) "warm" else "cycle")
