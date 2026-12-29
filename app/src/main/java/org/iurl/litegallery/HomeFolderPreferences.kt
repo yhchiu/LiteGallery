@@ -19,7 +19,8 @@ internal sealed interface FolderEdit {
 internal data class HomeFolderRules(
     val pinned: Set<String> = emptySet(),
     val hidden: Set<String> = emptySet(),
-    val hiddenUnavailable: Boolean = false
+    val hiddenUnavailable: Boolean = false,
+    val ranks: Map<String, Long> = emptyMap()
 ) {
     fun visible(folders: List<MediaFolder>): List<MediaFolder> = when {
         hiddenUnavailable -> folders.filter { MediaSourceRegistry.isManaged(it.path) }
@@ -39,11 +40,16 @@ internal data class HomeFolderRules(
             if (rows.isEmpty()) return EMPTY
             val pinned = HashSet<String>()
             val hidden = HashSet<String>()
+            var ranks: HashMap<String, Long>? = null
             for (row in rows) {
                 if (row.pinned) pinned.add(row.folderKey)
                 if (row.hidden) hidden.add(row.folderKey)
+                if (row.customRank != null) {
+                    if (ranks == null) ranks = HashMap()
+                    ranks[row.folderKey] = row.customRank
+                }
             }
-            return HomeFolderRules(pinned, hidden)
+            return HomeFolderRules(pinned, hidden, ranks = ranks.orEmpty())
         }
     }
 }
@@ -70,11 +76,18 @@ internal object HomeFolderPreferences {
     }
 
     // IO only. Share the lock across Activity recreation and concurrent refreshes.
-    suspend fun load(context: Context): HomeFolderRules = changes.withLock {
-        HomeFolderRules.from(MediaIndexDatabase.getInstance(context).folderPreferenceDao().homeChoices())
+    suspend fun load(context: Context, custom: Boolean = false): HomeFolderRules = changes.withLock {
+        HomeFolderRules.from(MediaIndexDatabase.getInstance(context).folderPreferenceDao().choices(custom))
     }
 
-    suspend fun save(context: Context, edit: FolderEdit): HomeFolderRules = changes.withLock {
+    suspend fun saveOrder(context: Context, draft: FolderOrderDraft): HomeFolderRules = changes.withLock {
+        val updates = draft.changes()
+        if (updates.isEmpty()) return@withLock draft.rules
+        val dao = MediaIndexDatabase.getInstance(context).folderPreferenceDao()
+        HomeFolderRules.from(dao.saveRanks(updates))
+    }
+
+    suspend fun save(context: Context, edit: FolderEdit, custom: Boolean = false): HomeFolderRules = changes.withLock {
         val prefs = PreferenceManager.getDefaultSharedPreferences(context)
         val dao = MediaIndexDatabase.getInstance(context).folderPreferenceDao()
         fun enable(key: String) {
@@ -88,14 +101,14 @@ internal object HomeFolderPreferences {
             is FolderEdit.Pin -> {
                 require(eligible(edit.path))
                 if (edit.pinned) enable(HOME_HAS_PINS)
-                dao.change(edit.path, pinned = edit.pinned)
+                dao.change(edit.path, pinned = edit.pinned, custom = custom)
             }
             is FolderEdit.Hide -> {
                 require(eligible(edit.path))
                 if (edit.hidden) enable(HOME_HAS_HIDDEN)
-                dao.change(edit.path, hidden = edit.hidden)
+                dao.change(edit.path, hidden = edit.hidden, custom = custom)
             }
-            FolderEdit.ResetHidden -> dao.resetHidden()
+            FolderEdit.ResetHidden -> dao.resetHidden(custom)
         }
         val rules = HomeFolderRules.from(rows)
         if (rules.pinned.isEmpty() && prefs.contains(HOME_HAS_PINS)) prefs.edit().remove(HOME_HAS_PINS).commit()

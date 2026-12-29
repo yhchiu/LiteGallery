@@ -9,6 +9,7 @@ object HomeFolderSorter {
     const val SORT_NAME_DESC = "name_desc"
     const val SORT_SIZE_DESC = "size_desc"
     const val SORT_SIZE_ASC = "size_asc"
+    const val SORT_CUSTOM = "custom"
     const val DEFAULT_SORT_ORDER = SORT_DATE_DESC
 
     fun parseSortOrder(sortOrder: String?): String {
@@ -18,7 +19,8 @@ object HomeFolderSorter {
             SORT_NAME_ASC,
             SORT_NAME_DESC,
             SORT_SIZE_DESC,
-            SORT_SIZE_ASC -> sortOrder
+            SORT_SIZE_ASC,
+            SORT_CUSTOM -> sortOrder
             else -> DEFAULT_SORT_ORDER
         }
     }
@@ -26,10 +28,17 @@ object HomeFolderSorter {
     fun sort(
         folders: List<MediaFolder>,
         sortOrder: String = DEFAULT_SORT_ORDER,
-        pinnedPaths: Set<String> = emptySet()
+        pinnedPaths: Set<String> = emptySet(),
+        ranks: Map<String, Long> = emptyMap()
     ): List<MediaFolder> {
         val sorted = folders.sortedWith(
             when (parseSortOrder(sortOrder)) {
+                SORT_CUSTOM -> compareBy<MediaFolder> { MediaSourceRegistry.isManaged(it.path) }
+                    .thenBy { it.path !in ranks }
+                    .thenBy { ranks[it.path] }
+                    .thenBy { it.normalizedName() }
+                    .thenBy { it.normalizedPath() }
+                    .thenBy { it.path }
                 SORT_DATE_ASC -> recentComparator(ascending = true)
                 SORT_NAME_ASC -> nameComparator(descending = false)
                 SORT_NAME_DESC -> nameComparator(descending = true)

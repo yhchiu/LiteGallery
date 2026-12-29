@@ -43,6 +43,7 @@ class MainActivity : AppCompatActivity() {
     private var isLoadingFolders = false
     private var lastUserRefreshAtMs = 0L
     private var currentHomeSortOrder: String = HomeFolderSorter.DEFAULT_SORT_ORDER
+    private val usesCustomOrder get() = currentHomeSortOrder == HomeFolderSorter.SORT_CUSTOM
     private var currentHomeFolders: List<MediaFolder> = emptyList()
     private var folderRules = HomeFolderRules.EMPTY
     private var preferenceJob: Job? = null
@@ -204,12 +205,7 @@ class MainActivity : AppCompatActivity() {
         collapseHomeSearchIfNeeded()
 
         val homeSortOrderChanged = loadHomeSortOrderPreference()
-        if (homeSortOrderChanged) {
-            updateHomeSortIndicator()
-            if (::folderAdapter.isInitialized && currentHomeFolders.isNotEmpty()) {
-                applyHomeDisplayTransform(scrollToTop = false)
-            }
-        }
+        if (homeSortOrderChanged) updateHomeSortIndicator()
 
         // Check permissions again when returning from settings
         val scope = LocalMediaAccess.scope(this)
@@ -235,6 +231,13 @@ class MainActivity : AppCompatActivity() {
             loadMediaFolders()
             cleanupExpiredTrashInBackground()
         } else {
+            if (homeSortOrderChanged) {
+                // Settings import can switch the mode while the home screen is paused.
+                if (usesCustomOrder) retryFolderRules() else {
+                    folderRules = folderRules.copy(ranks = emptyMap())
+                    applyHomeDisplayTransform(scrollToTop = false)
+                }
+            }
             synchronizeMediaIndexInBackground()
             cleanupExpiredTrashInBackground()
         }
@@ -344,10 +347,11 @@ class MainActivity : AppCompatActivity() {
                 currentHomeFolders.none { it.path == path && !it.indexing })) return
         if (edit == FolderEdit.ResetHidden && !folderRules.hiddenUnavailable) return
         val scope = accessScope
+        val custom = usesCustomOrder
         preferenceJob = lifecycleScope.launch {
             try {
                 val updated = withContext(Dispatchers.IO) {
-                    HomeFolderPreferences.save(applicationContext, edit)
+                    HomeFolderPreferences.save(applicationContext, edit, custom)
                 }
                 if (scope != accessScope || scope != LocalMediaAccess.scope(this@MainActivity)) return@launch
                 folderRules = updated
@@ -654,9 +658,9 @@ class MainActivity : AppCompatActivity() {
         permissionLauncher.launch(permissions)
     }
     
-    private suspend fun loadFolderRules(): HomeFolderRules {
+    private suspend fun loadFolderRules(custom: Boolean = usesCustomOrder): HomeFolderRules {
         return try {
-            withContext(Dispatchers.IO) { HomeFolderPreferences.load(applicationContext) }
+            withContext(Dispatchers.IO) { HomeFolderPreferences.load(applicationContext, custom) }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -665,7 +669,8 @@ class MainActivity : AppCompatActivity() {
                 // Keep local folders out of both previews and final results until recovery.
                 HomeFolderRules(hiddenUnavailable = true)
             } else {
-                Toast.makeText(this, R.string.folder_pin_read_failed, Toast.LENGTH_SHORT).show()
+                val message = if (custom) R.string.folder_order_read_failed else R.string.folder_pin_read_failed
+                Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
                 folderRules
             }
         }
@@ -697,7 +702,10 @@ class MainActivity : AppCompatActivity() {
             try {
                 preferenceJob?.join()
                 // One read, in parallel with the existing scan. Both publications await it.
-                val rules = if (HomeFolderPreferences.needsRead(this@MainActivity)) async { loadFolderRules() } else null
+                val custom = usesCustomOrder
+                val rules = if (custom || HomeFolderPreferences.needsRead(this@MainActivity)) {
+                    async { loadFolderRules(custom) }
+                } else null
                 // A previous preview cannot identify the current partial selection.
                 val allowPreview = currentHomeFolders.isEmpty() && accessScope?.fullLibrary == true
                 val (sourceEntries, firstScan) = withContext(Dispatchers.IO) {
@@ -714,7 +722,12 @@ class MainActivity : AppCompatActivity() {
                     allowPreview -> scanWithHomePreviews(sourceEntries, rules)
                     else -> mediaScanner.scanMediaFolders()
                 }
-                folderRules = rules?.await() ?: HomeFolderRules.EMPTY
+                val loaded = rules?.await() ?: HomeFolderRules.EMPTY
+                folderRules = when {
+                    !custom && usesCustomOrder -> loadFolderRules()
+                    custom && !usesCustomOrder -> loaded.copy(ranks = emptyMap())
+                    else -> loaded
+                }
                 if (!hasStoragePermissions() || accessScope != LocalMediaAccess.scope(this@MainActivity)) {
                     clearHomeCache()
                     showPermissionRequired()
@@ -822,14 +835,53 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun arrangeHomeFolders() {
+        val source = currentHomeFolders
+        fun ready() = canEditFolders() && !folderRules.hiddenUnavailable && source === currentHomeFolders &&
+            searchMenuItem?.isActionViewExpanded != true && binding.searchFilterRow.visibility != View.VISIBLE
+        if (!ready()) {
+            Toast.makeText(this, R.string.folder_order_wait, Toast.LENGTH_SHORT).show()
+            return
+        }
+        actions().arrange(source, currentHomeSortOrder, ::ready) { draft ->
+            val scope = accessScope
+            preferenceJob = lifecycleScope.launch {
+                val updated = try {
+                    withContext(Dispatchers.IO) { HomeFolderPreferences.saveOrder(applicationContext, draft) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    Toast.makeText(this@MainActivity, R.string.folder_order_save_failed, Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+                if (accessScope != scope || scope != LocalMediaAccess.scope(this@MainActivity)) return@launch
+                folderRules = updated
+                selectHomeSortOrder(HomeFolderSorter.SORT_CUSTOM)
+            }
+        }
+    }
+
+    private fun selectHomeSortOrder(order: String) {
+        currentHomeSortOrder = order
+        if (!usesCustomOrder && folderRules.ranks.isNotEmpty()) folderRules = folderRules.copy(ranks = emptyMap())
+        persistHomeSortOrder()
+        updateHomeSortIndicator()
+        applyHomeDisplayTransform(scrollToTop = true)
+    }
+
     private fun showHomeSortDialog() {
+        if (preferenceJob?.isActive == true) {
+            Toast.makeText(this, R.string.folder_wait, Toast.LENGTH_SHORT).show()
+            return
+        }
         val sortOptions = arrayOf(
             getString(R.string.sort_by_date_desc),
             getString(R.string.sort_by_date_asc),
             getString(R.string.sort_by_name_asc),
             getString(R.string.sort_by_name_desc),
             getString(R.string.sort_by_size_desc),
-            getString(R.string.sort_by_size_asc)
+            getString(R.string.sort_by_size_asc),
+            getString(R.string.folder_order_custom)
         )
         val sortValues = arrayOf(
             HomeFolderSorter.SORT_DATE_DESC,
@@ -837,18 +889,18 @@ class MainActivity : AppCompatActivity() {
             HomeFolderSorter.SORT_NAME_ASC,
             HomeFolderSorter.SORT_NAME_DESC,
             HomeFolderSorter.SORT_SIZE_DESC,
-            HomeFolderSorter.SORT_SIZE_ASC
+            HomeFolderSorter.SORT_SIZE_ASC,
+            HomeFolderSorter.SORT_CUSTOM
         )
         val currentIndex = sortValues.indexOf(currentHomeSortOrder).takeIf { it >= 0 } ?: 0
 
         android.app.AlertDialog.Builder(this)
             .setTitle(R.string.sort)
             .setSingleChoiceItems(sortOptions, currentIndex) { dialog, which ->
-                currentHomeSortOrder = HomeFolderSorter.parseSortOrder(sortValues[which])
-                persistHomeSortOrder()
-                updateHomeSortIndicator()
-                applyHomeDisplayTransform(scrollToTop = true)
                 dialog.dismiss()
+                val selected = sortValues[which]
+                if (selected == HomeFolderSorter.SORT_CUSTOM) arrangeHomeFolders()
+                else selectHomeSortOrder(selected)
             }
             .setNegativeButton(R.string.cancel, null)
             .showThemed()
@@ -902,7 +954,7 @@ class MainActivity : AppCompatActivity() {
             else -> 0
         }
         val filtered = HomeFolderFilter.apply(visible, query)
-        return HomeDisplay(HomeFolderSorter.sort(filtered, sortOrder, rules.pinned), notice)
+        return HomeDisplay(HomeFolderSorter.sort(filtered, sortOrder, rules.pinned, rules.ranks), notice)
     }
 
     private fun renderHomeFolders(display: HomeDisplay, scrollToTop: Boolean = false) {
@@ -966,6 +1018,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun homeSortOrderLabel(sortOrder: String = currentHomeSortOrder): String {
         return when (sortOrder) {
+            HomeFolderSorter.SORT_CUSTOM -> getString(R.string.folder_order_custom)
             HomeFolderSorter.SORT_DATE_DESC -> getString(R.string.folder_sort_chip_date_desc)
             HomeFolderSorter.SORT_DATE_ASC -> getString(R.string.folder_sort_chip_date_asc)
             HomeFolderSorter.SORT_NAME_ASC -> getString(R.string.folder_sort_chip_name_asc)

@@ -4,7 +4,10 @@ import android.app.AlertDialog
 import android.view.View
 import android.widget.Toast
 import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.snackbar.Snackbar
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -81,6 +84,43 @@ internal class HomeFolderActions(
                 .setTitle(R.string.folder_show_prompt)
                 .setItems(paths) { _, which -> save(FolderEdit.Hide(paths[which], false)) }
                 .setNegativeButton(R.string.cancel, null)
+                .open()
+        }
+    }
+
+    fun arrange(
+        folders: List<MediaFolder>,
+        order: String,
+        stillCurrent: () -> Boolean,
+        confirm: (FolderOrderDraft) -> Unit
+    ) {
+        dismiss()
+        listJob = home.lifecycleScope.launch {
+            val draft = try {
+                val rules = withContext(Dispatchers.IO) {
+                    HomeFolderPreferences.load(home.applicationContext, custom = true)
+                }
+                withContext(Dispatchers.Default) { FolderOrderDraft(folders, rules, order) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                Toast.makeText(home, R.string.folder_order_read_failed, Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            if (!stillCurrent()) return@launch
+            if (draft.size == 0) {
+                Toast.makeText(home, R.string.home_no_folders, Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            val list = RecyclerView(home).apply {
+                layoutManager = LinearLayoutManager(home)
+                adapter = FolderOrderAdapter(draft)
+            }
+            AlertDialog.Builder(home)
+                .setTitle(R.string.folder_order_custom)
+                .setView(list)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.done) { _, _ -> if (stillCurrent()) confirm(draft) }
                 .open()
         }
     }

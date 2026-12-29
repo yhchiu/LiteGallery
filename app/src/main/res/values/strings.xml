@@ -216,6 +216,13 @@
     <string name="folder_sort_chip_name_desc">Name: Z-A</string>
     <string name="folder_sort_chip_size_desc">Size: Largest</string>
     <string name="folder_sort_chip_size_asc">Size: Smallest</string>
+    <string name="folder_order_custom">Custom order</string>
+    <string name="folder_order_drag">Drag to reorder within the group</string>
+    <string name="folder_order_up">Move %1$s up</string>
+    <string name="folder_order_down">Move %1$s down</string>
+    <string name="folder_order_read_failed">Could not load folder order. Refresh to retry.</string>
+    <string name="folder_order_save_failed">Could not save the order. Refresh and try again.</string>
+    <string name="folder_order_wait">Close search and wait for folders to finish loading before reordering.</string>
     <string name="folder_sort_content_description">Sort: %1$s</string>
     <string name="group_by">Group By</string>
     <string name="group_none">None</string>

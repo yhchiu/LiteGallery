@@ -216,6 +216,13 @@
     <string name="folder_sort_chip_name_desc">名称：Z-A</string>
     <string name="folder_sort_chip_size_desc">大小：从大到小</string>
     <string name="folder_sort_chip_size_asc">大小：从小到大</string>
+    <string name="folder_order_custom">自定义顺序</string>
+    <string name="folder_order_drag">拖动以调整组内顺序</string>
+    <string name="folder_order_up">上移“%1$s”</string>
+    <string name="folder_order_down">下移“%1$s”</string>
+    <string name="folder_order_read_failed">无法加载文件夹顺序，请刷新。</string>
+    <string name="folder_order_save_failed">无法保存顺序，请刷新后重试。</string>
+    <string name="folder_order_wait">请先关闭搜索，等文件夹加载完成后再调整顺序。</string>
     <string name="folder_sort_content_description">排序：%1$s</string>
     <string name="group_by">分组</string>
     <string name="group_none">无</string>

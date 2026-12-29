@@ -216,6 +216,13 @@
     <string name="folder_sort_chip_name_desc">名稱：Z-A</string>
     <string name="folder_sort_chip_size_desc">大小：大到小</string>
     <string name="folder_sort_chip_size_asc">大小：小到大</string>
+    <string name="folder_order_custom">自訂順序</string>
+    <string name="folder_order_drag">拖曳以調整區內順序</string>
+    <string name="folder_order_up">上移「%1$s」</string>
+    <string name="folder_order_down">下移「%1$s」</string>
+    <string name="folder_order_read_failed">無法載入資料夾順序，請重新整理。</string>
+    <string name="folder_order_save_failed">無法儲存順序，請重新整理後再試一次。</string>
+    <string name="folder_order_wait">請先關閉搜尋，等資料夾載入完成後再調整順序。</string>
     <string name="folder_sort_content_description">排序：%1$s</string>
     <string name="group_by">分組</string>
     <string name="group_none">無</string>

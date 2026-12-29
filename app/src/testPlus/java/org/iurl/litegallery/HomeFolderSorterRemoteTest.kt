@@ -27,6 +27,20 @@ class HomeFolderSorterRemoteTest {
         assertEquals(listOf("Camera", "SMB"), sorted.map { it.name })
     }
 
+    @Test
+    fun customOrderIgnoresRemoteKeysAndDoesNotOfferThemForEditing() {
+        val local = folder("Camera", "/storage/DCIM/Camera", 1L)
+        val network = folder("Network", "smb://", 10L)
+        val input = listOf(network, local)
+        val rules = HomeFolderRules(pinned = setOf(network.path), ranks = mapOf(network.path to 1L))
+        assertEquals(listOf(local, network),
+            HomeFolderSorter.sort(input, HomeFolderSorter.SORT_CUSTOM, rules.pinned, rules.ranks))
+        val draft = FolderOrderDraft(input, rules, HomeFolderSorter.SORT_CUSTOM)
+        assertEquals(1, draft.size)
+        assertEquals(local, draft[0])
+        assertEquals(listOf(local.path), draft.changes().map { it.key })
+    }
+
     private fun folder(name: String, path: String, latestDateModifiedMs: Long): MediaFolder =
         MediaFolder(
             name = name,
