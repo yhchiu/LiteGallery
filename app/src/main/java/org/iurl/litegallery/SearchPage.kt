@@ -34,7 +34,7 @@ private fun CoroutineScope.buildDisplay(
     sort: String,
     group: FolderGroupBy,
     labels: FolderDisplayLabels
-) = FolderDisplayBuilder.build(items, sort, group, labels) { ensureActive() }
+) = FolderDisplayBuilder.buildSearch(items, sort, group, labels) { ensureActive() }
 
 /**
  * Keep the one accumulating list on the producer until the validated final page.

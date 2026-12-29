@@ -94,11 +94,50 @@ object FolderDisplayBuilder {
         )
     }
 
-    private fun buildStats(items: List<MediaItemSkeleton>, ensureActive: () -> Unit): FolderDisplayStats {
+    /** Room normally returns the default search in display order. Check that order
+     * while counting and marking month changes, without copying or sorting the list.
+     */
+    internal fun buildSearch(
+        items: List<MediaItemSkeleton>,
+        sortOrder: String,
+        groupBy: FolderGroupBy,
+        labels: FolderDisplayLabels,
+        ensureActive: () -> Unit
+    ): FolderDisplayResult {
+        if (items.isEmpty() || sortOrder != "date_desc" || groupBy != FolderGroupBy.NONE) {
+            return build(items, sortOrder, groupBy, labels, ensureActive = ensureActive)
+        }
+
+        ensureActive()
+        val month = createDateGroupSelector(labels)
+        val sections = ArrayList<FastScrollSection>()
+        var lastDate = Long.MAX_VALUE
+        var lastLabel = ""
+        val stats = buildStats(items, ensureActive) { index, item ->
+            if (item.dateModified > lastDate) {
+                return build(items, sortOrder, groupBy, labels, ensureActive = ensureActive)
+            }
+            lastDate = item.dateModified
+            val title = month(item).title
+            if (title != lastLabel) {
+                sections.add(FastScrollSection(index, title))
+                lastLabel = title
+            }
+        }
+        ensureActive()
+        return FolderDisplayResult(items, emptyList(), sections, isGrouped = false, stats = stats)
+    }
+
+    private inline fun buildStats(
+        items: List<MediaItemSkeleton>,
+        ensureActive: () -> Unit,
+        visit: (Int, MediaItemSkeleton) -> Unit = { _, _ -> }
+    ): FolderDisplayStats {
         var totalSizeBytes = 0L
         var videoCount = 0
         items.forEachIndexed { index, item ->
             if (index % CANCELLATION_CHECK_INTERVAL == 0) ensureActive()
+            visit(index, item)
             totalSizeBytes += item.size.coerceAtLeast(0L)
             if (item.isVideo) videoCount++
         }
