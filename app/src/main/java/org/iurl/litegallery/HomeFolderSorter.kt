@@ -40,7 +40,7 @@ object HomeFolderSorter {
         )
         if (pinnedPaths.isEmpty()) return sorted
         // Partition the already authorized and filtered folders. Only decorate pinned rows.
-        fun pinned(folder: MediaFolder) = folder.path in pinnedPaths && FolderPins.eligible(folder.path)
+        fun pinned(folder: MediaFolder) = folder.path in pinnedPaths && HomeFolderPreferences.eligible(folder.path)
         val result = ArrayList<MediaFolder>(sorted.size)
         for (folder in sorted) if (pinned(folder)) result.add(folder.copy(pinned = true))
         if (result.isEmpty()) return sorted

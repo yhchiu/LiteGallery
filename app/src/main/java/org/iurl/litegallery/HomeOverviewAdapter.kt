@@ -10,6 +10,7 @@ import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.card.MaterialCardView
+import com.google.android.material.chip.Chip
 import java.text.NumberFormat
 import org.iurl.litegallery.theme.GradientHelper
 import org.iurl.litegallery.theme.ThemeColorResolver
@@ -23,12 +24,21 @@ import org.iurl.litegallery.theme.ThemeColorResolver
 class HomeOverviewAdapter(
     private val onSortClick: () -> Unit,
     private val onMediaClick: (MediaTypeFilter) -> Unit,
-    private val onFoldersClick: () -> Unit
+    private val onFoldersClick: () -> Unit,
+    private val onManageHidden: () -> Unit = {}
 ) : RecyclerView.Adapter<HomeOverviewAdapter.HeaderViewHolder>() {
 
     private var stats: OverviewStats? = null
     private var sortLabel: String? = null
     private var sortContentDescription: String? = null
+
+    @StringRes private var folderNotice = 0
+
+    fun submitFolderNotice(@StringRes message: Int) {
+        if (folderNotice == message) return
+        folderNotice = message
+        notifyItemChanged(0)
+    }
 
     fun submitStats(newStats: OverviewStats?) {
         if (stats == newStats) return
@@ -70,12 +80,15 @@ class HomeOverviewAdapter(
         private val videosView: TextView = itemView.findViewById(R.id.statVideos)
         private val foldersView: TextView = itemView.findViewById(R.id.statFolders)
         private val sizeView: TextView = itemView.findViewById(R.id.statSize)
-        private val sortLabelView: TextView = itemView.findViewById(R.id.sortLabel)
+        private val sectionTitle: TextView = itemView.findViewById(R.id.folderSectionTitle)
+        private val sortLabelView: Chip = itemView.findViewById(R.id.sortLabel)
         private val numberFormat: NumberFormat = NumberFormat.getNumberInstance()
 
         init {
             applyGradientIfAvailable()
-            sortLabelView.setOnClickListener { onSortClick() }
+            sortLabelView.setOnClickListener {
+                if (folderNotice == 0) onSortClick() else onManageHidden()
+            }
         }
 
         fun bind() {
@@ -91,6 +104,17 @@ class HomeOverviewAdapter(
             ) { onMediaClick(MediaTypeFilter.VIDEOS) }
             bindAction(searchFolders, foldersView, snapshot?.totalFolders, R.string.home_search_folders,
                 R.string.home_no_folders, onFoldersClick)
+            if (folderNotice != 0) {
+                sectionTitle.setText(folderNotice)
+                sortLabelView.isChipIconVisible = false
+                sortLabelView.setText(R.string.folder_manage)
+                sortLabelView.contentDescription = itemView.context.getString(R.string.folder_manage_hidden)
+                return
+            }
+            if (!sortLabelView.isChipIconVisible) {
+                sectionTitle.setText(R.string.home_section_folders)
+                sortLabelView.isChipIconVisible = true
+            }
             val label = sortLabel ?: itemView.context.getString(R.string.folder_sort_chip_date_desc)
             sortLabelView.text = label
             sortLabelView.contentDescription = sortContentDescription

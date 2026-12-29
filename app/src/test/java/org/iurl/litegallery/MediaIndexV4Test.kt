@@ -53,7 +53,7 @@ class MediaIndexV4Test {
                 runBlocking {
                     assertEquals(0, database.mediaIndexDao().getMediaCount())
                     assertTrue(database.mediaIndexDao().getFolders().isEmpty())
-                    assertTrue(database.folderPreferenceDao().pinnedKeys().isEmpty())
+                    assertTrue(database.folderPreferenceDao().homeChoices().isEmpty())
                 }
             } finally {
                 database.close()
@@ -110,10 +110,10 @@ class MediaIndexV4Test {
                         val prefs = database.folderPreferenceDao()
                         val primary = "/storage/emulated/0/DCIM/Camera"
                         if (attempt == 0) {
-                            assertTrue(prefs.pinnedKeys().isEmpty())
-                            prefs.setPinned(primary, true)
+                            assertTrue(prefs.homeChoices().isEmpty())
+                            prefs.change(primary, pinned = true, hidden = true)
                         }
-                        assertEquals(listOf(primary), prefs.pinnedKeys())
+                        assertEquals(listOf(HomeFolderChoice(primary, pinned = true, hidden = true)), prefs.homeChoices())
                     }
                 } finally {
                     database.close()

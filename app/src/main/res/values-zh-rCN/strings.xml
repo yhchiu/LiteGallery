@@ -573,4 +573,20 @@
     <string name="folder_pinned_description">%1$s，已置顶</string>
     <string name="folder_pin_save_failed">无法保存文件夹置顶设置，请重试。</string>
     <string name="folder_pin_read_failed">无法加载置顶设置，请下拉刷新。</string>
+    <string name="folder_hide">从首页隐藏</string>
+    <string name="folder_hide_title">要从首页隐藏“%1$s”吗？</string>
+    <string name="folder_hide_message">仅从首页和文件夹名称搜索中隐藏。全局搜索仍可找到文件，统计也会计入。此功能无法保护私密文件。</string>
+    <string name="folder_hidden">已从首页隐藏文件夹</string>
+    <string name="folder_undo">撤销</string>
+    <string name="folder_manage_hidden">管理隐藏文件夹</string>
+    <string name="folder_manage">管理</string>
+    <string name="folder_show_prompt">点按文件夹可重新显示在首页</string>
+    <string name="folder_all_hidden">已隐藏所有本地文件夹</string>
+    <string name="folder_hidden_none">当前可读取的文件夹中没有隐藏项</string>
+    <string name="folder_hidden_unavailable">无法读取隐藏设置</string>
+    <string name="folder_hidden_read_failed">成功读取或重置隐藏设置前，首页将暂停显示本地文件夹。</string>
+    <string name="folder_reset_hidden">重置隐藏设置</string>
+    <string name="folder_reset_hidden_message">要在首页显示所有可读取的文件夹吗？这会清除所有隐藏设置，包括未连接的存储设备。置顶和文件都会保留。</string>
+    <string name="folder_hide_save_failed">无法保存文件夹显示设置，请重试。</string>
+    <string name="folder_wait">请稍候，文件夹正在更新。</string>
 </resources>

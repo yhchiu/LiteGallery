@@ -25,7 +25,8 @@ class FolderPinTest {
         val mode = InstrumentationRegistry.getArguments().getString("pinCase")
         assumeTrue(mode in setOf("roundTrip", "set", "clear"))
         val dao = MediaIndexDatabase.getInstance(context).folderPreferenceDao()
-        val existing = runBlocking { dao.pinnedKeys() }
+        fun pins() = runBlocking { HomeFolderRules.from(dao.homeChoices()).pinned }
+        val existing = pins()
         if (mode == "clear") check(existing.size == 1 && existing.single() in fixture)
         else check(existing.isEmpty())
         val prefs = PreferenceManager.getDefaultSharedPreferences(context)
@@ -70,14 +71,14 @@ class FolderPinTest {
                 check(prefs.getBoolean(HOME_HAS_PINS, false))
                 scenario.recreate()
                 await(path)
-                check(runBlocking { dao.pinnedKeys() } == listOf(path))
+                check(pins() == setOf(path))
             }
             if (mode != "set") {
                 choose(0, R.string.folder_unpin)
                 val restored = await(null)
                 if (mode == "roundTrip") check(restored == original)
                 check(!prefs.getBoolean(HOME_HAS_PINS, false))
-                check(runBlocking { dao.pinnedKeys() }.isEmpty())
+                check(pins().isEmpty())
             }
         }
     }

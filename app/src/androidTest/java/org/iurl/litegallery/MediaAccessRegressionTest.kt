@@ -6,9 +6,16 @@ import android.os.SystemClock
 import android.provider.MediaStore
 import android.view.View
 import android.widget.TextView
+import androidx.appcompat.widget.Toolbar
 import androidx.recyclerview.widget.ConcatAdapter
 import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ActivityScenario
+import androidx.test.espresso.Espresso
+import androidx.test.espresso.assertion.ViewAssertions.doesNotExist
+import androidx.test.espresso.assertion.ViewAssertions.matches
+import androidx.test.espresso.matcher.RootMatchers.isDialog
+import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
+import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
 import org.junit.Assume.assumeTrue
@@ -17,7 +24,7 @@ import java.text.NumberFormat
 
 /**
  * Opt in on a dedicated device with -e accessCase IMAGES|VIDEOS|LIMITED|NONE|MEDIA|ALL_FILES.
- * With -e checkPins true, compare rendered local folders with the assigned keys after a grant change.
+ * Use -e checkPins true or -e checkHidden true to verify the grid after a grant change.
  * The caller selects the grant before launch. Never changes permissions or removes files.
  */
 class MediaAccessRegressionTest {
@@ -76,11 +83,22 @@ class MediaAccessRegressionTest {
         }
         val total = photos + clips
         args.getString("expectedRows")?.toIntOrNull()?.let { check(total == it) }
+        val database = MediaIndexDatabase.getInstance(context)
+        val hidden = if (args.getString("checkHidden") == "true") runBlocking {
+            HomeFolderRules.from(database.folderPreferenceDao().homeChoices()).hidden.also { check(it.isNotEmpty()) }
+        } else emptySet()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             val format = NumberFormat.getNumberInstance()
             val photoText = if (scope == LocalMediaAccess.VIDEOS) "—" else format.format(photos)
             val videoText = if (scope == LocalMediaAccess.IMAGES) "—" else format.format(clips)
+            var sawHiddenPreview = false
             await(scenario, "home counts") { home ->
+                if (hidden.isNotEmpty()) {
+                    val grid = home.findViewById<RecyclerView>(R.id.recyclerView)
+                    val rows = (grid.adapter as ConcatAdapter).adapters.filterIsInstance<FolderAdapter>().single()
+                    check(rows.currentList.none { it.path in hidden })
+                    if (database.previews.value.any { it.path in hidden }) sawHiddenPreview = true
+                }
                 val progress = home.findViewById<View>(R.id.progressBar)
                 if (progress.isShown) return@await false
                 if (total == 0 && home.findViewById<View>(R.id.emptyView).isShown) return@await true
@@ -88,19 +106,33 @@ class MediaAccessRegressionTest {
                 val videoCount = home.findViewById<TextView>(R.id.statVideos) ?: return@await false
                 photoCount.isShown && photoCount.text == photoText && videoCount.text == videoText
             }
-            if (args.getString("checkPins") == "true") {
-                val (paths, pins) = runBlocking {
-                    val pinDao = MediaIndexDatabase.getInstance(context).folderPreferenceDao()
-                    dao.getFolders().map { it.path }.toSet() to pinDao.pinnedKeys().toSet()
+            if (args.getString("requireHiddenPreview") == "true") check(sawHiddenPreview)
+            if (args.getString("checkPins") == "true" || hidden.isNotEmpty()) {
+                val (authorized, rules) = runBlocking {
+                    val preferences = MediaIndexDatabase.getInstance(context).folderPreferenceDao()
+                    dao.getFolders().map { it.path }.toSet() to HomeFolderRules.from(preferences.homeChoices())
                 }
-                check(pins.isNotEmpty())
-                await(scenario, "only authorized folders can be pinned") { home ->
+                if (args.getString("checkPins") == "true") check(rules.pinned.isNotEmpty())
+                if (hidden.isNotEmpty()) check(hidden == rules.hidden)
+                val paths = authorized - rules.hidden
+                val pins = rules.pinned
+                await(scenario, "authorized visible folders and their pins") { home ->
                     val grid = home.findViewById<RecyclerView>(R.id.recyclerView)
                     val adapter = (grid.adapter as ConcatAdapter).adapters.filterIsInstance<FolderAdapter>().single()
                     val local = adapter.currentList.filterNot { MediaSourceRegistry.isManaged(it.path) }
                     local.map { it.path }.toSet() == paths && local.none { it.indexing } &&
                         local.all { it.pinned == (it.path in pins) } &&
                         local.takeWhile { it.pinned }.size == pins.intersect(paths).size
+                }
+                if (hidden.any { it in authorized }) {
+                    scenario.onActivity { home ->
+                        check(home.findViewById<Toolbar>(R.id.toolbar).menu.performIdentifierAction(R.id.action_manage_hidden, 0))
+                    }
+                    for (path in hidden) {
+                        val row = Espresso.onView(withText(path)).inRoot(isDialog())
+                        if (path in authorized) row.check(matches(isDisplayed())) else row.check(doesNotExist())
+                    }
+                    Espresso.pressBack()
                 }
             }
             runBlocking {

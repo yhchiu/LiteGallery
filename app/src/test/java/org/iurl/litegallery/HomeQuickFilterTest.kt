@@ -27,7 +27,8 @@ class HomeQuickFilterTest {
     private val media = mutableListOf<MediaTypeFilter>()
     private var folderClicks = 0
     private var sortClicks = 0
-    private val adapter = HomeOverviewAdapter({ sortClicks++ }, { media.add(it) }, { folderClicks++ })
+    private var manageClicks = 0
+    private val adapter = HomeOverviewAdapter({ sortClicks++ }, { media.add(it) }, { folderClicks++ }, { manageClicks++ })
     private val holder = adapter.onCreateViewHolder(parent, HomeOverviewAdapter.HEADER_VIEW_TYPE)
     private val photos = view(R.id.openPhotos)
     private val videos = view(R.id.openVideos)
@@ -39,6 +40,26 @@ class HomeQuickFilterTest {
     private fun show(stats: OverviewStats?) {
         adapter.submitStats(stats)
         adapter.onBindViewHolder(holder, 0)
+    }
+
+    @Test
+    fun managementReplacesSortOnlyWhileAllFoldersAreHiddenOrUnavailable() {
+        for (reason in listOf(R.string.folder_all_hidden, R.string.folder_hidden_unavailable)) {
+            adapter.submitFolderNotice(reason)
+            show(full)
+            assertEquals(activity.getString(reason), text(R.id.folderSectionTitle))
+            assertEquals(activity.getString(R.string.folder_manage_hidden), view(R.id.sortLabel).contentDescription)
+            view(R.id.sortLabel).performClick()
+            photos.performClick()
+        }
+        assertEquals(2, manageClicks)
+        assertEquals(0, sortClicks)
+        assertEquals(listOf(MediaTypeFilter.IMAGES, MediaTypeFilter.IMAGES), media)
+        adapter.submitFolderNotice(0)
+        show(full)
+        assertEquals(activity.getString(R.string.home_section_folders), text(R.id.folderSectionTitle))
+        view(R.id.sortLabel).performClick()
+        assertEquals(1, sortClicks)
     }
 
     @Test
