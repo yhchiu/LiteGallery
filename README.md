@@ -173,7 +173,7 @@ The [P0 follow-up](docs/p0-search-overlap.md) compares initial search scheduling
 
 The [grid rendering report](docs/first-screen-performance.md) covers thumbnail clipping, first-frame timing, short and long scroll checks, and Viewer recovery when Android destroys the folder screen during loading. The [memory and storage report](docs/p0-memory-and-sources.md) compares two 30-minute runs and documents changes to selected photos and removable storage. The [large album and playback report](docs/p0-browsing.md) includes 30-minute album rotation and local video tests, memory diagnostics, and indexing and scrolling measurements. The [album tuning report](docs/p0-album-tuning.md) compares allocations, memory after collection, fixed-distance scrolling, cold starts, and search latency. The [grid sizing report](docs/p0-grid-sizing.md) measures thumbnail preload matches and checks that a closed grid can release an evicted album.
 
-The [home shortcut report](docs/home-quick-filters.md) checks result order, access changes and startup cost on a large library.
+The [home shortcut report](docs/home-quick-filters.md) checks result order, access changes and startup cost on a large library. The [home cover follow-up](docs/home-cover-performance.md) compares first-time indexing and cold starts, with a [single-launch script](scripts/home-cover.sh) for an authorized Debug test device.
 
 ### Run all unit tests
 
