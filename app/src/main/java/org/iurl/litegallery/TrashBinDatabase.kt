@@ -75,6 +75,21 @@ class TrashBinDatabase private constructor(context: Context) :
         }
     }
 
+    // Close the cursor before cleanup touches files or content providers.
+    internal fun getExpiredUris(thresholdMs: Long): List<String> {
+        return readableDatabase.query(
+            TABLE_TRASH_RECORDS,
+            arrayOf(COLUMN_TRASHED_URI),
+            "$COLUMN_TRASHED_AT < ?",
+            arrayOf(thresholdMs.toString()),
+            null, null, null
+        ).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) add(cursor.getString(0))
+            }
+        }
+    }
+
     fun getAllRecords(): List<TrashRecord> {
         val records = mutableListOf<TrashRecord>()
         readableDatabase.query(
@@ -176,6 +191,9 @@ class TrashBinDatabase private constructor(context: Context) :
 
         @Volatile
         private var INSTANCE: TrashBinDatabase? = null
+
+        internal fun hasDatabaseFile(context: Context): Boolean =
+            context.getDatabasePath(DATABASE_NAME).isFile
 
         fun getInstance(context: Context): TrashBinDatabase {
             return INSTANCE ?: synchronized(this) {

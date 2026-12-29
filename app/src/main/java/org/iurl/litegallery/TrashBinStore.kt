@@ -92,27 +92,25 @@ object TrashBinStore {
 
     fun cleanupExpiredTrash(context: Context, nowMs: Long = System.currentTimeMillis()): CleanupResult {
         val retentionDays = getTrashRetentionDays(context)
-        if (retentionDays <= 0) {
+        if (retentionDays <= 0 || !TrashBinDatabase.hasDatabaseFile(context)) {
             return CleanupResult(emptyList(), emptyList(), 0)
         }
 
         val thresholdMs = nowMs - retentionDays * 24L * 60L * 60L * 1000L
-        val records = openDatabase(context).getAllRecords()
+        val expiredUris = openDatabase(context).getExpiredUris(thresholdMs)
 
         val removedUris = mutableListOf<String>()
         val removedScannerPaths = mutableListOf<String>()
         var failedCount = 0
 
-        records.forEach { record ->
-            if (record.trashedAtMs >= thresholdMs) return@forEach
-
-            when (val result = removeTrashedReference(context, record.trashedUri)) {
+        expiredUris.forEach { uri ->
+            when (val result = removeTrashedReference(context, uri)) {
                 is RemoveResult.Removed -> {
-                    removedUris.add(record.trashedUri)
+                    removedUris.add(uri)
                     result.scannerPath?.let(removedScannerPaths::add)
                 }
                 is RemoveResult.Missing -> {
-                    removedUris.add(record.trashedUri)
+                    removedUris.add(uri)
                     result.scannerPath?.let(removedScannerPaths::add)
                 }
                 is RemoveResult.Failed -> {

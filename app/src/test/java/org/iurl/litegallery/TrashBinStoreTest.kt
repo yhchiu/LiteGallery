@@ -38,6 +38,34 @@ class TrashBinStoreTest {
     }
 
     @Test
+    fun unusedTrashDoesNotCreateADatabaseDuringCleanup() {
+        assertFalse(context.getDatabasePath(TRASH_DB_NAME).exists())
+        assertTrue(TrashBinStore.cleanupExpiredTrash(context).removedUris.isEmpty())
+        assertFalse(context.getDatabasePath(TRASH_DB_NAME).exists())
+    }
+
+    @Test
+    fun cleanupHonorsDisabledRetentionAndStrictCutoff() {
+        val now = 1_800_000_000_000L
+        val cutoff = now - 30L * 86_400_000L
+        val files = listOf(cutoff - 1, cutoff, cutoff + 1).map { time ->
+            val file = createTrashedFile(".trashed-$time.jpg", now)
+            TrashBinStore.rememberTrashedFile(context, Uri.fromFile(file), null, file.name, trashedAtMs = time)
+            file
+        }
+        setRetentionDays(0)
+        assertTrue(TrashBinStore.cleanupExpiredTrash(context, now).removedUris.isEmpty())
+        assertTrue(files.all { it.exists() })
+
+        setRetentionDays(30)
+        val expired = Uri.fromFile(files.first()).toString()
+        assertEquals(listOf(expired), TrashBinStore.cleanupExpiredTrash(context, now).removedUris)
+        assertFalse(files.first().exists())
+        assertTrue(files.drop(1).all { it.exists() })
+        assertEquals(2, TrashBinStore.getTrashedRecords(context).size)
+    }
+
+    @Test
     fun cleanupExpiredTrash_doesNotDeleteRecentlyTrashedOldFile() {
         setRetentionDays(30)
 
