@@ -213,7 +213,7 @@ class FolderViewActivity : AppCompatActivity() {
         setupRecyclerView()
         binding.recyclerView.timeFirstThumbnail("thumbnailMs", startedAt)
         setupSwipeRefresh()
-        binding.folderClearFiltersButton.setOnClickListener { clearFolderSearch(collapseSearchView = false) }
+        SearchFilterUi.bindClearButton(binding.folderClearFiltersStub) { clearFolderSearch(collapseSearchView = false) }
         setupFastScroller()
         ThemeHelper.applyRuntimeCustomColors(this)
         applyFolderHeroGradientAccent()
@@ -1164,7 +1164,7 @@ class FolderViewActivity : AppCompatActivity() {
         binding.folderEmptyTextView.setText(
             if (noResultsFromSearch) R.string.search_no_results else R.string.no_media_found
         )
-        binding.folderClearFiltersButton.visibility = if (noResultsFromSearch) View.VISIBLE else View.GONE
+        binding.folderClearFiltersStub.visibility = if (noResultsFromSearch) View.VISIBLE else View.GONE
         binding.emptyView.visibility = View.VISIBLE
         binding.progressBar.visibility = View.GONE
     }

@@ -100,15 +100,15 @@
             android:textAppearance="?attr/textAppearanceBodyMedium"
             android:textColor="?attr/colorOnSurfaceVariant" />
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/homeClearFiltersButton"
-            style="@style/Widget.Material3.Button.TextButton"
+        <ViewStub
+            android:id="@+id/homeClearFiltersStub"
+            android:inflatedId="@+id/homeClearFiltersButton"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
-            android:text="@string/search_clear_filters"
+            android:layout="@layout/search_clear_button"
             android:visibility="gone"
-            tools:visibility="visible" />
+            tools:layout="@layout/search_clear_button" />
 
     </LinearLayout>
 

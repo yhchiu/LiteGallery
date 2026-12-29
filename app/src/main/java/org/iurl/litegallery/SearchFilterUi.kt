@@ -35,6 +35,14 @@ object SearchFilterUi {
     private val RANGE_10_TO_100_MB = (10L * MB) until (100L * MB)
     private val RANGE_GT_100_MB = (100L * MB)..Long.MAX_VALUE
 
+    // The stub forwards later visibility changes to the inflated button.
+    internal fun bindClearButton(stub: ViewStub, clear: () -> Unit) {
+        stub.setOnInflateListener { _, button ->
+            CustomThemeApplier.applyInflatedView(button)
+            button.setOnClickListener { clear() }
+        }
+    }
+
     internal fun inflateChips(
         activity: AppCompatActivity,
         stub: ViewStub,

@@ -161,7 +161,7 @@ class MainActivity : AppCompatActivity() {
         setupRecyclerView()
         binding.recyclerView.timeFirstThumbnail("coverMs", startedAt)
         setupSwipeRefresh()
-        binding.homeClearFiltersButton.setOnClickListener {
+        SearchFilterUi.bindClearButton(binding.homeClearFiltersStub) {
             clearHomeSearch(collapseSearchView = false)
         }
         
@@ -741,7 +741,7 @@ class MainActivity : AppCompatActivity() {
         }
         binding.homeEmptyTitleTextView.setText(R.string.permission_required)
         binding.homeEmptySubtitleTextView.setText(R.string.grant_permission)
-        binding.homeClearFiltersButton.visibility = View.GONE
+        binding.homeClearFiltersStub.visibility = View.GONE
         binding.recyclerView.visibility = View.GONE
     }
 
@@ -873,7 +873,7 @@ class MainActivity : AppCompatActivity() {
         binding.homeEmptySubtitleTextView.setText(
             if (noResultsFromSearch) R.string.search_clear_filters else R.string.tap_to_scan_media
         )
-        binding.homeClearFiltersButton.visibility = if (noResultsFromSearch) View.VISIBLE else View.GONE
+        binding.homeClearFiltersStub.visibility = if (noResultsFromSearch) View.VISIBLE else View.GONE
         binding.emptyView.visibility = View.VISIBLE
     }
 

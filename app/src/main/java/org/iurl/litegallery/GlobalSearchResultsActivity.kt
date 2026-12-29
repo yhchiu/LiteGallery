@@ -183,7 +183,7 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
         setupToolbar()
         setupRecyclerView()
         setupSwipeRefresh()
-        binding.folderClearFiltersButton.setOnClickListener { clearGlobalSearch() }
+        SearchFilterUi.bindClearButton(binding.folderClearFiltersStub) { clearGlobalSearch() }
         setupFastScroller()
         ThemeHelper.applyRuntimeCustomColors(this)
         applyFolderHeroGradientAccent()
@@ -881,7 +881,7 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
     private fun showSearchPrompt() {
         applyPromptEmptyLayout()
         binding.folderEmptyTextView.setText(R.string.search_global_media_prompt_subtitle)
-        binding.folderClearFiltersButton.visibility = View.GONE
+        binding.folderClearFiltersStub.visibility = View.GONE
         binding.emptyView.visibility = View.VISIBLE
         binding.recyclerView.visibility = View.GONE
         binding.progressBar.visibility = View.GONE
@@ -890,7 +890,7 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
     private fun showSearchEmptyState() {
         applyPromptEmptyLayout()
         binding.folderEmptyTextView.setText(R.string.search_no_media)
-        binding.folderClearFiltersButton.visibility = View.VISIBLE
+        binding.folderClearFiltersStub.visibility = View.VISIBLE
         binding.emptyView.visibility = View.VISIBLE
         binding.progressBar.visibility = View.GONE
     }
@@ -899,7 +899,7 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
         clearDisplayedItems()
         applyPromptEmptyLayout()
         binding.folderEmptyTextView.setText(R.string.search_global_media_error)
-        binding.folderClearFiltersButton.visibility = View.VISIBLE
+        binding.folderClearFiltersStub.visibility = View.VISIBLE
         binding.emptyView.visibility = View.VISIBLE
         binding.recyclerView.visibility = View.GONE
         binding.progressBar.visibility = View.GONE

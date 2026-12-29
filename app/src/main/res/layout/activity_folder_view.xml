@@ -224,15 +224,15 @@
                 android:textColor="?attr/colorOnSurfaceVariant"
                 android:textSize="16sp" />
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/folderClearFiltersButton"
-                style="@style/Widget.Material3.Button.TextButton"
+            <ViewStub
+                android:id="@+id/folderClearFiltersStub"
+                android:inflatedId="@+id/folderClearFiltersButton"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
-                android:text="@string/search_clear_filters"
+                android:layout="@layout/search_clear_button"
                 android:visibility="gone"
-                tools:visibility="visible" />
+                tools:layout="@layout/search_clear_button" />
 
         </LinearLayout>
 

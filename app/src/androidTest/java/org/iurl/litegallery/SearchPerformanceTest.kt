@@ -348,7 +348,21 @@ class SearchPerformanceTest {
                 check(activity.findViewById<android.view.View>(R.id.searchTypeChip) == null)
                 check(action.expandActionView())
                 check(activity.findViewById<android.view.View>(R.id.searchTypeChip).isShown)
-                (action.actionView as androidx.appcompat.widget.SearchView).setQuery("IMG_0001*", true)
+                check(activity.findViewById<View>(R.id.folderClearFiltersButton) == null)
+                (action.actionView as SearchView).setQuery("unmatched_clear_test", true)
+            }
+            await("clear empty album results") {
+                val folderScreen = resumed() as? FolderViewActivity ?: return@await false
+                val clear = folderScreen.findViewById<View>(R.id.folderClearFiltersButton) ?: return@await false
+                clear.isShown && clear.performClick()
+            }
+            await("album restored") {
+                val folderScreen = resumed() as? FolderViewActivity ?: return@await false
+                folderScreen.findViewById<RecyclerView>(R.id.recyclerView).isShown
+            }
+            scenario.onActivity { activity ->
+                val item = activity.findViewById<Toolbar>(R.id.toolbar).menu.findItem(R.id.action_search)
+                (item.actionView as SearchView).setQuery("IMG_0001*", true)
             }
             var selected = ""
             await("filtered subset") {
@@ -536,6 +550,41 @@ class SearchPerformanceTest {
     }
 
     @Test
+    fun emptyResultsCreateOneReusableClearButton() {
+        assumeTrue(count >= 1000)
+        val intent = GlobalSearchResultsActivity.createIntent(instrumentation.targetContext, "IMG_000100.jpg",
+            MediaTypeFilter.IMAGES, null, null, count).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ActivityScenario.launch<GlobalSearchResultsActivity>(intent).use { scenario ->
+            await("initial result") {
+                val screen = resumed() as? GlobalSearchResultsActivity ?: return@await false
+                val grid = screen.findViewById<RecyclerView>(R.id.recyclerView)
+                grid.isShown && grid.adapter?.itemCount == 1 && screen.findViewById<View>(R.id.searchTypeChip)?.isShown == true
+            }
+            scenario.onActivity { check(it.findViewById<View>(R.id.folderClearFiltersButton) == null) }
+            var previous: View? = null
+            repeat(2) { index ->
+                scenario.onActivity {
+                    val item = it.findViewById<Toolbar>(R.id.toolbar).menu.findItem(R.id.action_search)
+                    (item.actionView as SearchView).setQuery("unmatched_clear_test_$index", true)
+                }
+                await("empty results and clear action") {
+                    val screen = resumed() as? GlobalSearchResultsActivity ?: return@await false
+                    val button = screen.findViewById<View>(R.id.folderClearFiltersButton) ?: return@await false
+                    if (!button.isShown) return@await false
+                    check(previous == null || previous === button)
+                    previous = button
+                    button.performClick()
+                }
+                await("cleared prompt") {
+                    val screen = resumed() as? GlobalSearchResultsActivity ?: return@await false
+                    previous?.isShown == false && screen.findViewById<TextView>(R.id.folderEmptyTextView)
+                        .text.toString() == screen.getString(R.string.search_global_media_prompt_subtitle)
+                }
+            }
+        }
+    }
+
+    @Test
     fun homeFolderSearchUsesLoadedList() {
         assumeTrue(count >= 1000)
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
@@ -559,6 +608,14 @@ class SearchPerformanceTest {
                 search.setQuery("missing_test_folder", false)
             }
             await("filtered out") { !showsAlbum() }
+            if (MediaSourceRegistry.all().isEmpty()) {
+                await("clear empty folder search") {
+                    val home = resumed() as? MainActivity ?: return@await false
+                    val clear = home.findViewById<View>(R.id.homeClearFiltersButton) ?: return@await false
+                    clear.isShown && clear.performClick()
+                }
+                await("restored folders") { showsAlbum() }
+            }
             scenario.onActivity { search.setQuery("litegallery*", false) }
             await("folder name match") { showsAlbum() }
         }
