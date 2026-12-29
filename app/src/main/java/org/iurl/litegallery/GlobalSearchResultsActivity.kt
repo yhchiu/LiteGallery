@@ -204,6 +204,8 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
         }
         if (hasAnySearchInput()) {
             submitGlobalSearch(scrollToTop = true, initial = initial)
+            // The initial query always opens the editor. Give its controls space on the first layout.
+            showSearchFilters()
         } else {
             showSearchPrompt()
         }
@@ -458,8 +460,7 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
         }
         item.setOnActionExpandListener(object : MenuItem.OnActionExpandListener {
             override fun onMenuItemActionExpand(item: MenuItem): Boolean {
-                binding.searchFilterRow.visibility = View.VISIBLE
-                updateSearchFilterChips()
+                showSearchFilters()
                 val shouldFocusSearch = !expandSearchWithoutFocus
                 expandSearchWithoutFocus = false
                 if (!shouldFocusSearch) {
@@ -570,6 +571,12 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
     private fun bindSearchTitle() {
         val title = appliedSearchTitle.ifBlank { getString(R.string.global_search_title) }
         binding.folderTitleTextView.text = title
+    }
+
+    private fun showSearchFilters() {
+        if (binding.searchFilterRow.visibility == View.VISIBLE) return
+        binding.searchFilterRow.visibility = View.VISIBLE
+        updateSearchFilterChips()
     }
 
     private fun updateSearchFilterChips() {
