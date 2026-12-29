@@ -20,6 +20,7 @@ import androidx.preference.PreferenceManager
 import androidx.recyclerview.widget.ConcatAdapter
 import androidx.recyclerview.widget.GridLayoutManager
 import org.iurl.litegallery.databinding.ActivityMainBinding
+import org.iurl.litegallery.databinding.HomeSearchChipsBinding
 import org.iurl.litegallery.theme.ThemeColorResolver
 import org.iurl.litegallery.theme.ThemeVariant
 import kotlinx.coroutines.Dispatchers
@@ -55,15 +56,18 @@ class MainActivity : AppCompatActivity() {
     private var currentHomeIndexedMediaTotalCount = 0
 
     private var folderSearch = false
+    private val filterChips by lazy(LazyThreadSafetyMode.NONE) {
+        HomeSearchChipsBinding.bind(binding.homeSearchChipsStub.inflate()).also(::setupSearchFilters)
+    }
     private val scopeChip by lazy(LazyThreadSafetyMode.NONE) {
-        SearchFilterUi.insertChip(binding.searchTypeChip) {
+        SearchFilterUi.insertChip(filterChips.searchTypeChip) {
             folderSearch = !folderSearch
             updateHomeSearchChips()
             filterHomeFolders()
         }
     }
     private val moreFilters by lazy(LazyThreadSafetyMode.NONE) {
-        SearchFilterUi.insertChip(binding.searchDateChip) {
+        SearchFilterUi.insertChip(filterChips.searchDateChip) {
             val folders = currentHomeFolders.filterNot { MediaSourceRegistry.isManaged(it.path) }
             SearchFilterUi.showDetails(this, currentHomeFilters.details, folders) {
                 currentHomeFilters = currentHomeFilters.withDetails(it)
@@ -72,7 +76,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
     private val submitChip by lazy(LazyThreadSafetyMode.NONE) {
-        SearchFilterUi.insertChip(binding.searchTypeChip) {
+        SearchFilterUi.insertChip(filterChips.searchTypeChip) {
             searchView?.let(::submitHomeSearchFromView)
         }.apply { setText(R.string.search) }
     }
@@ -146,7 +150,9 @@ class MainActivity : AppCompatActivity() {
         setupRecyclerView()
         binding.recyclerView.timeFirstThumbnail("coverMs", startedAt)
         setupSwipeRefresh()
-        setupSearchFilters()
+        binding.homeClearFiltersButton.setOnClickListener {
+            clearHomeSearch(collapseSearchView = false)
+        }
         
         LocalVolumeChanges.observe(this) { _, _, resumed ->
             clearHomeCache()
@@ -393,8 +399,8 @@ class MainActivity : AppCompatActivity() {
         view.clearFocus()
     }
 
-    private fun setupSearchFilters() {
-        binding.searchTypeChip.setOnClickListener {
+    private fun setupSearchFilters(chips: HomeSearchChipsBinding) {
+        chips.searchTypeChip.setOnClickListener {
             val nextType = when (currentHomeFilters.typeFilter) {
                 MediaTypeFilter.ALL -> MediaTypeFilter.IMAGES
                 MediaTypeFilter.IMAGES -> MediaTypeFilter.VIDEOS
@@ -403,22 +409,19 @@ class MainActivity : AppCompatActivity() {
             currentHomeFilters = currentHomeFilters.withType(nextType)
             updateHomeSearchChips()
         }
-        binding.searchDateChip.setOnClickListener {
+        chips.searchDateChip.setOnClickListener {
             SearchFilterUi.showDateRangeDialog(this, currentHomeFilters.dateRange) { range ->
                 currentHomeFilters = currentHomeFilters.copy(dateRange = range)
                 updateHomeSearchChips()
             }
         }
-        binding.searchSizeChip.setOnClickListener {
+        chips.searchSizeChip.setOnClickListener {
             SearchFilterUi.showSizeRangeDialog(this, currentHomeFilters.sizeRangeBytes) { range ->
                 currentHomeFilters = currentHomeFilters.copy(sizeRangeBytes = range)
                 updateHomeSearchChips()
             }
         }
-        binding.searchClearChip.setOnClickListener {
-            clearHomeSearch(collapseSearchView = false)
-        }
-        binding.homeClearFiltersButton.setOnClickListener {
+        chips.searchClearChip.setOnClickListener {
             clearHomeSearch(collapseSearchView = false)
         }
     }
@@ -449,24 +452,23 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateHomeSearchChips() {
         searchView?.queryHint = getString(if (folderSearch) R.string.search_folders_hint else R.string.search_hint_global_media)
-        if (binding.searchFilterRow.visibility == View.VISIBLE) {
-            scopeChip.setText(if (folderSearch) R.string.search_scope_folders else R.string.global_search_title)
-            submitChip.visibility = if (!folderSearch && hasAnyHomeSearchInput()) View.VISIBLE else View.GONE
-            val mediaOnly = if (folderSearch) View.GONE else View.VISIBLE
-            binding.searchTypeChip.visibility = mediaOnly
-            binding.searchDateChip.visibility = mediaOnly
-            binding.searchSizeChip.visibility = mediaOnly
-            moreFilters.visibility = mediaOnly
-            moreFilters.text = SearchFilterUi.moreLabel(this, currentHomeFilters.details)
-        }
-        binding.searchTypeChip.text = when (currentHomeFilters.typeFilter) {
+        if (binding.searchFilterRow.visibility != View.VISIBLE) return
+        scopeChip.setText(if (folderSearch) R.string.search_scope_folders else R.string.global_search_title)
+        submitChip.visibility = if (!folderSearch && hasAnyHomeSearchInput()) View.VISIBLE else View.GONE
+        val mediaOnly = if (folderSearch) View.GONE else View.VISIBLE
+        filterChips.searchTypeChip.visibility = mediaOnly
+        filterChips.searchDateChip.visibility = mediaOnly
+        filterChips.searchSizeChip.visibility = mediaOnly
+        moreFilters.visibility = mediaOnly
+        moreFilters.text = SearchFilterUi.moreLabel(this, currentHomeFilters.details)
+        filterChips.searchTypeChip.text = when (currentHomeFilters.typeFilter) {
             MediaTypeFilter.ALL -> getString(R.string.search_chip_type_all)
             MediaTypeFilter.IMAGES -> getString(R.string.search_chip_type_images)
             MediaTypeFilter.VIDEOS -> getString(R.string.search_chip_type_videos)
         }
-        binding.searchDateChip.text = SearchFilterUi.formatDateRange(this, currentHomeFilters.dateRange)
-        binding.searchSizeChip.text = SearchFilterUi.formatSizeRange(this, currentHomeFilters.sizeRangeBytes)
-        binding.searchClearChip.visibility = if (hasAnyHomeSearchInput()) View.VISIBLE else View.GONE
+        filterChips.searchDateChip.text = SearchFilterUi.formatDateRange(this, currentHomeFilters.dateRange)
+        filterChips.searchSizeChip.text = SearchFilterUi.formatSizeRange(this, currentHomeFilters.sizeRangeBytes)
+        filterChips.searchClearChip.visibility = if (hasAnyHomeSearchInput()) View.VISIBLE else View.GONE
     }
 
     private fun hasAnyHomeSearchInput(): Boolean =

@@ -400,10 +400,13 @@ class SearchPerformanceTest {
                 }
             }
             lateinit var search: androidx.appcompat.widget.SearchView
+            var expandMs = 0L
             scenario.onActivity { home ->
                 val toolbar = home.findViewById<androidx.appcompat.widget.Toolbar>(R.id.toolbar)
                 val action = toolbar.menu.findItem(R.id.action_search)
+                val start = SystemClock.elapsedRealtime()
                 check(action.expandActionView())
+                expandMs = SystemClock.elapsedRealtime() - start
                 search = action.actionView as androidx.appcompat.widget.SearchView
                 if (videos) {
                     repeat(2) { check(home.findViewById<android.view.View>(R.id.searchTypeChip).performClick()) }
@@ -436,6 +439,7 @@ class SearchPerformanceTest {
                     thumbnail.drawable is BitmapDrawable && thumbnail.getGlobalVisibleRect(Rect())
                 }
                 if (probe != null) await("first thumbnail frame submitted") { probe.committed }
+                Log.i("QuickFilterTest", "expandMs=$expandMs")
             } finally {
                 onMain {
                     probe?.stop()
@@ -484,10 +488,13 @@ class SearchPerformanceTest {
                 val home = resumed() as? MainActivity ?: return@await false
                 searchItem(home) != null && home.findViewById<RecyclerView>(R.id.recyclerView).isShown
             }
-            onMain {
-                val item = searchItem(checkNotNull(resumed()))
+            val typeChip = onMain {
+                val home = checkNotNull(resumed())
+                check(home.findViewById<android.view.View>(R.id.searchTypeChip) == null)
+                val item = searchItem(home)
                 check(item.expandActionView())
                 (item.actionView as androidx.appcompat.widget.SearchView).setQuery("IMG_000100.jpg", false)
+                checkNotNull(home.findViewById<android.view.View>(R.id.searchTypeChip))
             }
             await("visible home keyboard") {
                 val home = resumed() as? MainActivity ?: return@await false
@@ -507,6 +514,14 @@ class SearchPerformanceTest {
             await("collapsed home without keyboard") {
                 val home = resumed() as? MainActivity ?: return@await false
                 home.hasWindowFocus() && !searchItem(home).isActionViewExpanded && keyboardVisible(home) == false
+            }
+            onMain {
+                val home = checkNotNull(resumed())
+                check(!typeChip.isShown)
+                val item = searchItem(home)
+                check(item.expandActionView())
+                check(home.findViewById<android.view.View>(R.id.searchTypeChip) === typeChip)
+                check(item.collapseActionView())
             }
         }
     }
