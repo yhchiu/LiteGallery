@@ -24,7 +24,9 @@ import org.iurl.litegallery.theme.ThemeColorResolver
 import org.iurl.litegallery.theme.ThemeVariant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -41,6 +43,9 @@ class MainActivity : AppCompatActivity() {
     private var lastUserRefreshAtMs = 0L
     private var currentHomeSortOrder: String = HomeFolderSorter.DEFAULT_SORT_ORDER
     private var currentHomeFolders: List<MediaFolder> = emptyList()
+    private var pinnedPaths: Set<String> = emptySet()
+    private var pinJob: Job? = null
+    private var folderActions: android.app.AlertDialog? = null
     private var mediaIndexSyncJob: Job? = null
     private var folderJob: Job? = null
     private var accessScope: LocalMediaAccess? = null
@@ -176,6 +181,7 @@ class MainActivity : AppCompatActivity() {
     private var currentPackKey: String? = null
 
     override fun onPause() {
+        folderActions?.dismiss()
         recheckSelection = accessScope == LocalMediaAccess.LIMITED
         super.onPause()
     }
@@ -278,7 +284,7 @@ class MainActivity : AppCompatActivity() {
         )
         updateHomeSortIndicator()
 
-        folderAdapter = FolderAdapter { folder ->
+        folderAdapter = FolderAdapter(onFolderActions = ::showFolderActions) { folder ->
             val source = MediaSourceRegistry.forPath(folder.path)
             if (source != null) {
                 startActivity(source.browseIntent(this))
@@ -293,6 +299,39 @@ class MainActivity : AppCompatActivity() {
 
         folderConcatAdapter = ConcatAdapter(headerAdapter, folderAdapter)
         showFolderAdapter()
+    }
+
+    private fun showFolderActions(folder: MediaFolder) {
+        val scope = accessScope ?: return
+        fun canEdit() = !isLoadingFolders && pinJob?.isActive != true &&
+            scope == accessScope && scope == LocalMediaAccess.scope(this) &&
+            folder.pinned == (folder.path in pinnedPaths) && FolderPins.eligible(folder.path) &&
+            currentHomeFolders.any { it.path == folder.path && !it.indexing }
+        if (!canEdit()) return
+        val action = if (folder.pinned) R.string.folder_unpin else R.string.folder_pin
+        folderActions = android.app.AlertDialog.Builder(this)
+            .setTitle(folder.name)
+            .setItems(arrayOf(getString(action))) { _, _ ->
+                if (!canEdit()) return@setItems
+                pinJob = lifecycleScope.launch {
+                    try {
+                        val paths = withContext(Dispatchers.IO) {
+                            FolderPins.set(applicationContext, folder.path, !folder.pinned)
+                        }
+                        if (accessScope == scope && scope == LocalMediaAccess.scope(this@MainActivity)) {
+                            pinnedPaths = paths
+                            applyHomeDisplayTransform(scrollToTop = true)
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        android.widget.Toast.makeText(this@MainActivity, R.string.folder_pin_save_failed,
+                            android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .showThemed().apply { setOnDismissListener { folderActions = null } }
     }
 
     private fun showFolderAdapter() {
@@ -571,6 +610,18 @@ class MainActivity : AppCompatActivity() {
         permissionLauncher.launch(permissions)
     }
     
+    private suspend fun loadFolderPins(): Set<String> {
+        return try {
+            withContext(Dispatchers.IO) { FolderPins.load(applicationContext) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Pins affect order only. Keep the last known order and retry on the next refresh.
+            android.widget.Toast.makeText(this, R.string.folder_pin_read_failed, android.widget.Toast.LENGTH_SHORT).show()
+            pinnedPaths
+        }
+    }
+
     private fun loadMediaFolders(
         showBlockingLoading: Boolean = true,
         fromSwipeRefresh: Boolean = false
@@ -594,6 +645,10 @@ class MainActivity : AppCompatActivity() {
         accessScope = LocalMediaAccess.scope(this)
         folderJob = lifecycleScope.launch {
             try {
+                pinJob?.join()
+                // Read any pins alongside folder loading. Only presentation depends on their order.
+                val prefs = PreferenceManager.getDefaultSharedPreferences(this@MainActivity)
+                val pins = if (prefs.getBoolean(HOME_HAS_PINS, false)) async { loadFolderPins() } else null
                 // A previous preview cannot identify the current partial selection.
                 val allowPreview = currentHomeFolders.isEmpty() && accessScope?.fullLibrary == true
                 val (sourceEntries, firstScan) = withContext(Dispatchers.IO) {
@@ -601,15 +656,16 @@ class MainActivity : AppCompatActivity() {
                     // Only a new library should start indexing ahead of the first UI traversal.
                     // An early cached result can compete with the first shortcut tap for a frame.
                     val folders = if (allowPreview && !MediaIndexDatabase.hasDatabaseFile(this@MainActivity)) {
-                        scanWithHomePreviews(entries)
+                        scanWithHomePreviews(entries, pins)
                     } else null
                     entries to folders
                 }
                 val scannedFolders = when {
                     firstScan != null -> firstScan
-                    allowPreview -> scanWithHomePreviews(sourceEntries)
+                    allowPreview -> scanWithHomePreviews(sourceEntries, pins)
                     else -> mediaScanner.scanMediaFolders()
                 }
+                pinnedPaths = pins?.await().orEmpty()
                 if (!hasStoragePermissions() || accessScope != LocalMediaAccess.scope(this@MainActivity)) {
                     clearHomeCache()
                     showPermissionRequired()
@@ -636,10 +692,15 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private suspend fun scanWithHomePreviews(sourceEntries: List<MediaFolder>) = coroutineScope {
+    private suspend fun scanWithHomePreviews(
+        sourceEntries: List<MediaFolder>,
+        pins: Deferred<Set<String>>?
+    ) = coroutineScope {
         val preview = launch(Dispatchers.Main.immediate) {
+            val previewPins = pins?.await().orEmpty()
             mediaScanner.folderPreviews.collect { folders ->
                 if (folders.isEmpty() || accessScope != LocalMediaAccess.scope(this@MainActivity)) return@collect
+                pinnedPaths = previewPins
                 currentHomeFolders = folders + sourceEntries
                 headerAdapter.submitStats(null)
                 applyHomeDisplayTransform(scrollToTop = false)
@@ -653,6 +714,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun clearHomeCache() {
+        folderActions?.dismiss()
+        pinnedPaths = emptySet()
         homeTransformJob?.cancel()
         mediaIndexSyncJob?.cancel()
         folderJob?.cancel()
@@ -753,6 +816,7 @@ class MainActivity : AppCompatActivity() {
         val generation = ++homeDisplayGeneration
 
         val sourceFolders = currentHomeFolders
+        val pins = pinnedPaths
         val name = if (folderSearch) NameMatcher.normalizePattern(currentHomeSearchName) else ""
         val query = if (name.isEmpty()) null else FolderSearchQuery(name, NameMatcher.compile(name))
         val sortOrder = currentHomeSortOrder
@@ -762,22 +826,23 @@ class MainActivity : AppCompatActivity() {
         if (sourceFolders.size > HOME_BACKGROUND_THRESHOLD) {
             homeTransformJob = lifecycleScope.launch {
                 val folders = withContext(Dispatchers.Default) {
-                    buildHomeDisplayFolders(sourceFolders, sortOrder, query)
+                    buildHomeDisplayFolders(sourceFolders, sortOrder, query, pins)
                 }
                 if (generation != homeDisplayGeneration) return@launch
                 renderHomeFolders(folders, scrollToTop)
             }
         } else {
-            renderHomeFolders(buildHomeDisplayFolders(sourceFolders, sortOrder, query), scrollToTop)
+            renderHomeFolders(buildHomeDisplayFolders(sourceFolders, sortOrder, query, pins), scrollToTop)
         }
     }
 
     private fun buildHomeDisplayFolders(
         sourceFolders: List<MediaFolder>,
         sortOrder: String,
-        query: FolderSearchQuery?
+        query: FolderSearchQuery?,
+        pins: Set<String>
     ): List<MediaFolder> {
-        return HomeFolderSorter.sort(HomeFolderFilter.apply(sourceFolders, query), sortOrder)
+        return HomeFolderSorter.sort(HomeFolderFilter.apply(sourceFolders, query), sortOrder, pins)
     }
 
     private fun renderHomeFolders(folders: List<MediaFolder>, scrollToTop: Boolean = false) {

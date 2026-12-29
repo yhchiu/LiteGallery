@@ -568,4 +568,9 @@
     <string name="search_square">正方形</string>
     <string name="search_unverified">视频时长与尺寸筛选需要完整访问权限及最新的本地文件夹索引。</string>
     <string name="search_reset_metadata">无法验证文件夹索引，已清除视频时长与尺寸条件。</string>
+    <string name="folder_pin">置顶</string>
+    <string name="folder_unpin">取消置顶</string>
+    <string name="folder_pinned_description">%1$s，已置顶</string>
+    <string name="folder_pin_save_failed">无法保存文件夹置顶设置，请重试。</string>
+    <string name="folder_pin_read_failed">无法加载置顶设置，请下拉刷新。</string>
 </resources>

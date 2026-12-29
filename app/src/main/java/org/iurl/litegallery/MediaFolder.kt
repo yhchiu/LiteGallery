@@ -11,7 +11,8 @@ data class MediaFolder(
     val videoCount: Int = 0,
     val totalSizeBytes: Long = 0L,
     val latestDateModifiedMs: Long = 0L,
-    val indexing: Boolean = false
+    val indexing: Boolean = false,
+    val pinned: Boolean = false
 ) {
     fun getFile(): File = File(path)
 }

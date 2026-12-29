@@ -14,14 +14,16 @@ import kotlinx.coroutines.flow.MutableStateFlow
         FolderIndexEntity::class,
         MediaSyncStateEntity::class,
         PendingMedia::class,
-        MediaIndexBuild::class
+        MediaIndexBuild::class,
+        FolderPreference::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class MediaIndexDatabase : RoomDatabase() {
 
     abstract fun mediaIndexDao(): MediaIndexDao
+    abstract fun folderPreferenceDao(): FolderPreferenceDao
 
     internal val previews = MutableStateFlow<List<MediaFolder>>(emptyList())
 
@@ -46,9 +48,21 @@ abstract class MediaIndexDatabase : RoomDatabase() {
                     MediaIndexDatabase::class.java,
                     DATABASE_NAME
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                     .also { INSTANCE = it }
+            }
+        }
+
+        // Personal choices must survive removal and republishing of the derived folder index.
+        internal val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE folder_preferences (
+                        folderKey TEXT NOT NULL PRIMARY KEY, pinned INTEGER NOT NULL,
+                        hidden INTEGER NOT NULL, customRank INTEGER, coverRef TEXT
+                    )
+                """.trimIndent())
             }
         }
 

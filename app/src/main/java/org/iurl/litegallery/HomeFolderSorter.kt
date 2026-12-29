@@ -23,8 +23,12 @@ object HomeFolderSorter {
         }
     }
 
-    fun sort(folders: List<MediaFolder>, sortOrder: String = DEFAULT_SORT_ORDER): List<MediaFolder> {
-        return folders.sortedWith(
+    fun sort(
+        folders: List<MediaFolder>,
+        sortOrder: String = DEFAULT_SORT_ORDER,
+        pinnedPaths: Set<String> = emptySet()
+    ): List<MediaFolder> {
+        val sorted = folders.sortedWith(
             when (parseSortOrder(sortOrder)) {
                 SORT_DATE_ASC -> recentComparator(ascending = true)
                 SORT_NAME_ASC -> nameComparator(descending = false)
@@ -34,6 +38,14 @@ object HomeFolderSorter {
                 else -> recentComparator(ascending = false)
             }
         )
+        if (pinnedPaths.isEmpty()) return sorted
+        // Partition the already authorized and filtered folders. Only decorate pinned rows.
+        fun pinned(folder: MediaFolder) = folder.path in pinnedPaths && FolderPins.eligible(folder.path)
+        val result = ArrayList<MediaFolder>(sorted.size)
+        for (folder in sorted) if (pinned(folder)) result.add(folder.copy(pinned = true))
+        if (result.isEmpty()) return sorted
+        for (folder in sorted) if (!pinned(folder)) result.add(folder)
+        return result
     }
 
     fun sortByRecent(folders: List<MediaFolder>): List<MediaFolder> {

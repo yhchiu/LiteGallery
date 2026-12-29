@@ -12,7 +12,10 @@ import com.bumptech.glide.Glide
 import org.iurl.litegallery.databinding.ItemFolderBinding
 import java.text.NumberFormat
 
-class FolderAdapter(private val onFolderClick: (MediaFolder) -> Unit) :
+class FolderAdapter(
+    private val onFolderActions: (MediaFolder) -> Unit,
+    private val onFolderClick: (MediaFolder) -> Unit
+) :
     ListAdapter<MediaFolder, FolderAdapter.FolderViewHolder>(FolderDiffCallback()) {
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): FolderViewHolder {
@@ -30,7 +33,16 @@ class FolderAdapter(private val onFolderClick: (MediaFolder) -> Unit) :
         fun bind(folder: MediaFolder) {
             val context = binding.root.context
 
-            binding.folderNameTextView.text = folder.name
+            binding.folderNameTextView.apply {
+                text = folder.name
+                if (folder.pinned) {
+                    setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_folder_pin, 0, 0, 0)
+                    contentDescription = context.getString(R.string.folder_pinned_description, folder.name)
+                } else if (contentDescription != null) {
+                    setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, 0, 0)
+                    contentDescription = null
+                }
+            }
             binding.countChip.text = if (folder.indexing) "…" else formatCount(folder.itemCount)
             TonalCountChipStyler.apply(binding.countChip)
             binding.folderMetaTextView.text = formatMeta(folder)
@@ -50,8 +62,15 @@ class FolderAdapter(private val onFolderClick: (MediaFolder) -> Unit) :
                 binding.thumbnailImageView.setImageResource(iconRes)
             }
 
-            binding.root.setOnClickListener {
-                onFolderClick(folder)
+            binding.root.setOnClickListener { onFolderClick(folder) }
+            if (!folder.indexing && !MediaSourceRegistry.isManaged(folder.path)) {
+                binding.root.setOnLongClickListener {
+                    onFolderActions(folder)
+                    true
+                }
+            } else {
+                binding.root.setOnLongClickListener(null)
+                binding.root.isLongClickable = false
             }
         }
 

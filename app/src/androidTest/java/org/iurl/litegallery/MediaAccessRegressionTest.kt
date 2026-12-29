@@ -6,6 +6,7 @@ import android.os.SystemClock
 import android.provider.MediaStore
 import android.view.View
 import android.widget.TextView
+import androidx.recyclerview.widget.ConcatAdapter
 import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
@@ -16,6 +17,7 @@ import java.text.NumberFormat
 
 /**
  * Opt in on a dedicated device with -e accessCase IMAGES|VIDEOS|LIMITED|NONE|MEDIA|ALL_FILES.
+ * With -e checkPins true, compare rendered local folders with the assigned keys after a grant change.
  * The caller selects the grant before launch. Never changes permissions or removes files.
  */
 class MediaAccessRegressionTest {
@@ -85,6 +87,21 @@ class MediaAccessRegressionTest {
                 val photoCount = home.findViewById<TextView>(R.id.statPhotos) ?: return@await false
                 val videoCount = home.findViewById<TextView>(R.id.statVideos) ?: return@await false
                 photoCount.isShown && photoCount.text == photoText && videoCount.text == videoText
+            }
+            if (args.getString("checkPins") == "true") {
+                val (paths, pins) = runBlocking {
+                    val pinDao = MediaIndexDatabase.getInstance(context).folderPreferenceDao()
+                    dao.getFolders().map { it.path }.toSet() to pinDao.pinnedKeys().toSet()
+                }
+                check(pins.isNotEmpty())
+                await(scenario, "only authorized folders can be pinned") { home ->
+                    val grid = home.findViewById<RecyclerView>(R.id.recyclerView)
+                    val adapter = (grid.adapter as ConcatAdapter).adapters.filterIsInstance<FolderAdapter>().single()
+                    val local = adapter.currentList.filterNot { MediaSourceRegistry.isManaged(it.path) }
+                    local.map { it.path }.toSet() == paths && local.none { it.indexing } &&
+                        local.all { it.pinned == (it.path in pins) } &&
+                        local.takeWhile { it.pinned }.size == pins.intersect(paths).size
+                }
             }
             runBlocking {
                 check(dao.getMediaCount() == total)

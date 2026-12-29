@@ -568,4 +568,9 @@
     <string name="search_square">正方形</string>
     <string name="search_unverified">影片長度與尺寸篩選需要完整存取權及最新的本機資料夾索引。</string>
     <string name="search_reset_metadata">無法驗證資料夾索引，已清除影片長度與尺寸條件。</string>
+    <string name="folder_pin">釘選到頂端</string>
+    <string name="folder_unpin">取消釘選</string>
+    <string name="folder_pinned_description">%1$s，已釘選</string>
+    <string name="folder_pin_save_failed">無法儲存資料夾釘選設定，請再試一次。</string>
+    <string name="folder_pin_read_failed">無法載入釘選設定，請下拉重新整理。</string>
 </resources>
