@@ -9,8 +9,8 @@ jacoco {
     toolVersion = '0.8.11'
 }
 
-def appVersionName = "6.1"
-def appVersionCode = 610
+def appVersionName = "6.2.0"
+def appVersionCode = 620
 def releaseTag = providers.gradleProperty('releaseTag').orNull
 if (releaseTag != null) {
     // Reserve two decimal places each for minor and patch so version codes sort by release.
