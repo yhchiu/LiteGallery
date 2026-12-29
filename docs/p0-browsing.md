@@ -131,7 +131,7 @@ adb shell am instrument -w -e p0Images 100000 -e class "$pkg.P0RegressionTest#fi
 adb logcat -d -s P0Bench:I IndexPerf:I
 ```
 
-若要診斷短滑，可複製 [Perfetto 設定](../scripts/search-frames.pbtxt)，將緩衝調成 65,536 KiB，錄製 22,000 ms，Android log 只保留 `P0Bench`。錄製開始一秒後單獨執行一次 `indexedScroll` 短滑。每次各產生一份追蹤，待所有計時結束再以 `trace_processor_shell -q scripts/album-scroll.sql <trace>` 匯出資料。追蹤會改變執行時序，驗收用的短滑與長滑須關閉追蹤。
+若要診斷短滑，可使用[相簿捲動的 Perfetto 設定](../scripts/album-scroll.pbtxt)，緩衝 65,536 KiB，錄製 22,000 ms，Android log 只保留 `P0Bench`。錄製開始一秒後單獨執行一次 `indexedScroll` 短滑。每次各產生一份追蹤，待所有計時結束再以 `trace_processor_shell query -f scripts/album-scroll.sql <trace>` 匯出資料。追蹤會改變執行時序，驗收用的短滑與長滑須關閉追蹤。
 
 ### 重測長時間瀏覽
 
