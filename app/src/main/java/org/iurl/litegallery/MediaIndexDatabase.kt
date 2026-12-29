@@ -35,6 +35,10 @@ abstract class MediaIndexDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: MediaIndexDatabase? = null
 
+        // IO-only scheduling hint. Room still validates the schema, access scope and source.
+        internal fun hasDatabaseFile(context: Context): Boolean =
+            INSTANCE?.isOpen == true || context.getDatabasePath(DATABASE_NAME).exists()
+
         fun getInstance(context: Context): MediaIndexDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(

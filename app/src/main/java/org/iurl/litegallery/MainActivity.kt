@@ -25,6 +25,7 @@ import org.iurl.litegallery.theme.ThemeVariant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -629,23 +630,21 @@ class MainActivity : AppCompatActivity() {
         accessScope = LocalMediaAccess.scope(this)
         folderJob = lifecycleScope.launch {
             try {
-                val sourceEntries = withContext(Dispatchers.IO) {
-                    MediaSourceRegistry.all().mapNotNull { it.homeEntry(this@MainActivity) }
+                // A previous preview cannot identify the current partial selection.
+                val allowPreview = currentHomeFolders.isEmpty() && accessScope?.fullLibrary == true
+                val (sourceEntries, firstScan) = withContext(Dispatchers.IO) {
+                    val entries = MediaSourceRegistry.all().mapNotNull { it.homeEntry(this@MainActivity) }
+                    // Only a new library should start indexing ahead of the first UI traversal.
+                    // An early cached result can compete with the first shortcut tap for a frame.
+                    val folders = if (allowPreview && !MediaIndexDatabase.hasDatabaseFile(this@MainActivity)) {
+                        scanWithHomePreviews(entries)
+                    } else null
+                    entries to folders
                 }
-                // A preview from an earlier sync has no selection identifier.
-                val preview = if (currentHomeFolders.isEmpty() && accessScope?.fullLibrary == true) launch {
-                    mediaScanner.folderPreviews.collect { folders ->
-                        if (folders.isNotEmpty() && accessScope == LocalMediaAccess.scope(this@MainActivity)) {
-                            currentHomeFolders = folders + sourceEntries
-                            headerAdapter.submitStats(null)
-                            applyHomeDisplayTransform(scrollToTop = false)
-                        }
-                    }
-                } else null
-                val scannedFolders = try {
-                    mediaScanner.scanMediaFolders()
-                } finally {
-                    preview?.cancel()
+                val scannedFolders = when {
+                    firstScan != null -> firstScan
+                    allowPreview -> scanWithHomePreviews(sourceEntries)
+                    else -> mediaScanner.scanMediaFolders()
                 }
                 if (!hasStoragePermissions() || accessScope != LocalMediaAccess.scope(this@MainActivity)) {
                     clearHomeCache()
@@ -670,6 +669,22 @@ class MainActivity : AppCompatActivity() {
                     binding.swipeRefresh.isRefreshing = false
                 }
             }
+        }
+    }
+
+    private suspend fun scanWithHomePreviews(sourceEntries: List<MediaFolder>) = coroutineScope {
+        val preview = launch(Dispatchers.Main.immediate) {
+            mediaScanner.folderPreviews.collect { folders ->
+                if (folders.isEmpty() || accessScope != LocalMediaAccess.scope(this@MainActivity)) return@collect
+                currentHomeFolders = folders + sourceEntries
+                headerAdapter.submitStats(null)
+                applyHomeDisplayTransform(scrollToTop = false)
+            }
+        }
+        try {
+            mediaScanner.scanMediaFolders()
+        } finally {
+            preview.cancel()
         }
     }
 

@@ -23,6 +23,7 @@ import androidx.viewpager2.widget.ViewPager2
 import kotlinx.coroutines.runBlocking
 import org.junit.Assume.assumeTrue
 import org.junit.Test
+import java.text.NumberFormat
 import java.util.concurrent.FutureTask
 
 /** Use firstBrowseImages on a fresh pre-granted install, or refreshImages after indexing. */
@@ -50,6 +51,49 @@ class FirstBrowseTest {
     private fun visibleThumbnail(row: View): Boolean {
         val image = row.findViewById<ImageView>(R.id.thumbnailImageView) ?: return false
         return row.isClickable && image.isShown && image.width > 0 && image.drawable is BitmapDrawable
+    }
+
+    /** Fresh, fully granted LiteGalleryBench photo fixture. Recreate before Room publishes. */
+    @Test
+    fun recreateDuringIndexPreview() {
+        val expected = InstrumentationRegistry.getArguments().getString("recreateIndexImages")?.toIntOrNull() ?: 0
+        assumeTrue(expected >= 1000)
+        check(LocalMediaAccess.scope(instrumentation.targetContext).fullLibrary)
+        val actions = intArrayOf(R.id.openPhotos, R.id.openVideos, R.id.searchFolders)
+        val formatted = NumberFormat.getNumberInstance().format(expected)
+
+        fun awaitPreview() = await("preview with inactive shortcuts") {
+            val home = resumed() as? MainActivity ?: return@await false
+            val total = home.findViewById<TextView>(R.id.overviewTotal) ?: return@await false
+            if (!total.isShown) return@await false
+            check(total.text == "…") { "Expected a fresh index still in progress" }
+            check(actions.none { home.findViewById<View>(it).isEnabled })
+            val grid = home.findViewById<RecyclerView>(R.id.recyclerView)
+            (0 until grid.childCount).any { i ->
+                val row = grid.getChildAt(i)
+                row.findViewById<TextView>(R.id.folderNameTextView)?.text == "LiteGalleryBench" &&
+                    visibleThumbnail(row)
+            }
+        }
+
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            awaitPreview()
+            val db = MediaIndexDatabase.getInstance(instrumentation.targetContext)
+            check(db.previews.subscriptionCount.value == 1)
+            scenario.recreate()
+            awaitPreview()
+            check(db.previews.subscriptionCount.value == 1) { "Previous home still collecting previews" }
+            await("published counts and shortcuts") {
+                val home = resumed() as? MainActivity ?: return@await false
+                val total = home.findViewById<TextView>(R.id.overviewTotal) ?: return@await false
+                total.isShown && total.text == formatted &&
+                    home.findViewById<TextView>(R.id.statPhotos).text == formatted &&
+                    actions.all { home.findViewById<View>(it).isEnabled }
+            }
+            check(db.previews.subscriptionCount.value == 0) { "Preview collector survived publication" }
+            check(db.previews.value.isEmpty())
+            check(runBlocking { db.mediaIndexDao().getMediaCount() } == expected)
+        }
     }
 
     @Test
