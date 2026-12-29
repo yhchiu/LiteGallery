@@ -45,6 +45,10 @@ internal data class SearchFilterState(
     val sizeRangeBytes: LongRange? = null,
     val details: SearchDetails = SearchDetails()
 ) {
+    val hasFilters: Boolean
+        get() = typeFilter != MediaTypeFilter.ALL || dateRange != null ||
+            sizeRangeBytes != null || details.count != 0
+
     fun withDetails(next: SearchDetails) = copy(
         typeFilter = if (next.length == VideoLength.ANY) typeFilter else MediaTypeFilter.VIDEOS,
         details = next

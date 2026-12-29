@@ -1,6 +1,10 @@
 package org.iurl.litegallery
 
 object HomeSearchQueryFactory {
+    // Home only needs to reject an empty submission. Compile the matcher once in the results screen.
+    internal fun canSubmit(name: String, filters: SearchFilterState): Boolean =
+        filters.hasFilters || NameMatcher.normalizePattern(name).isNotEmpty()
+
     fun buildGlobalMediaQuery(
         normalizedName: String,
         typeFilter: MediaTypeFilter,

@@ -8,6 +8,7 @@ import android.text.TextWatcher
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewStub
 import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -17,6 +18,8 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.chip.Chip
+import org.iurl.litegallery.databinding.SearchFilterChipsBinding
+import org.iurl.litegallery.theme.CustomThemeApplier
 import java.text.DateFormat
 import java.time.LocalDate
 import java.time.ZoneId
@@ -32,10 +35,55 @@ object SearchFilterUi {
     private val RANGE_10_TO_100_MB = (10L * MB) until (100L * MB)
     private val RANGE_GT_100_MB = (100L * MB)..Long.MAX_VALUE
 
+    internal fun inflateChips(
+        activity: AppCompatActivity,
+        stub: ViewStub,
+        current: () -> SearchFilterState,
+        change: (SearchFilterState) -> Unit,
+        clear: () -> Unit
+    ): SearchFilterChipsBinding {
+        val chips = SearchFilterChipsBinding.bind(stub.inflate())
+        CustomThemeApplier.applyInflatedView(chips.root)
+        chips.searchTypeChip.setOnClickListener {
+            val filters = current()
+            val next = when (filters.typeFilter) {
+                MediaTypeFilter.ALL -> MediaTypeFilter.IMAGES
+                MediaTypeFilter.IMAGES -> MediaTypeFilter.VIDEOS
+                MediaTypeFilter.VIDEOS -> MediaTypeFilter.ALL
+            }
+            change(filters.withType(next))
+        }
+        chips.searchDateChip.setOnClickListener {
+            showDateRangeDialog(activity, current().dateRange) { range ->
+                change(current().copy(dateRange = range))
+            }
+        }
+        chips.searchSizeChip.setOnClickListener {
+            showSizeRangeDialog(activity, current().sizeRangeBytes) { range ->
+                change(current().copy(sizeRangeBytes = range))
+            }
+        }
+        chips.searchClearChip.setOnClickListener { clear() }
+        return chips
+    }
+
+    internal fun updateChips(chips: SearchFilterChipsBinding, state: SearchFilterState, canClear: Boolean) {
+        val context = chips.root.context
+        chips.searchTypeChip.setText(when (state.typeFilter) {
+            MediaTypeFilter.ALL -> R.string.search_chip_type_all
+            MediaTypeFilter.IMAGES -> R.string.search_chip_type_images
+            MediaTypeFilter.VIDEOS -> R.string.search_chip_type_videos
+        })
+        chips.searchDateChip.text = formatDateRange(context, state.dateRange)
+        chips.searchSizeChip.text = formatSizeRange(context, state.sizeRangeBytes)
+        chips.searchClearChip.visibility = if (canClear) View.VISIBLE else View.GONE
+    }
+
     /** Inflate extra controls only when the search bar is expanded. */
     fun insertChip(before: View, onClick: () -> Unit): Chip {
         val row = before.parent as ViewGroup
         val chip = LayoutInflater.from(before.context).inflate(R.layout.item_search_chip, row, false) as Chip
+        CustomThemeApplier.applyInflatedView(chip)
         row.addView(chip, row.indexOfChild(before))
         chip.setOnClickListener { onClick() }
         return chip

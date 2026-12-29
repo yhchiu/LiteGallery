@@ -265,6 +265,9 @@ class SearchPerformanceTest {
             scenario.recreate()
             await("restored filters") { complete(100) }
             scenario.onActivity { activity ->
+                val type = activity.findViewById<android.widget.TextView>(R.id.searchTypeChip)
+                check(type.isShown && type.text == activity.getString(R.string.search_chip_type_images))
+                check(activity.findViewById<android.view.View>(R.id.searchClearChip).isShown)
                 val toolbar = activity.findViewById<androidx.appcompat.widget.Toolbar>(R.id.toolbar)
                 val search = toolbar.menu.findItem(R.id.action_search).actionView as androidx.appcompat.widget.SearchView
                 search.setQuery("IMG*", true)
@@ -342,7 +345,9 @@ class SearchPerformanceTest {
             scenario.onActivity { activity ->
                 val toolbar = activity.findViewById<androidx.appcompat.widget.Toolbar>(R.id.toolbar)
                 val action = toolbar.menu.findItem(R.id.action_search)
+                check(activity.findViewById<android.view.View>(R.id.searchTypeChip) == null)
                 check(action.expandActionView())
+                check(activity.findViewById<android.view.View>(R.id.searchTypeChip).isShown)
                 (action.actionView as androidx.appcompat.widget.SearchView).setQuery("IMG_0001*", true)
             }
             var selected = ""
@@ -401,6 +406,7 @@ class SearchPerformanceTest {
             }
             lateinit var search: androidx.appcompat.widget.SearchView
             var expandMs = 0L
+            var dispatchMs = 0L
             scenario.onActivity { home ->
                 val toolbar = home.findViewById<androidx.appcompat.widget.Toolbar>(R.id.toolbar)
                 val action = toolbar.menu.findItem(R.id.action_search)
@@ -423,7 +429,10 @@ class SearchPerformanceTest {
             try {
                 scenario.onActivity {
                     probe?.start()
-                    check(search.findViewById<android.view.View>(androidx.appcompat.R.id.search_mag_icon).performClick())
+                    val icon = search.findViewById<android.view.View>(androidx.appcompat.R.id.search_mag_icon)
+                    val clicked = now()
+                    check(icon.performClick())
+                    dispatchMs = now() - clicked
                 }
                 await("complete home search") {
                     val results = resumed() as? GlobalSearchResultsActivity ?: return@await false
@@ -439,7 +448,7 @@ class SearchPerformanceTest {
                     thumbnail.drawable is BitmapDrawable && thumbnail.getGlobalVisibleRect(Rect())
                 }
                 if (probe != null) await("first thumbnail frame submitted") { probe.committed }
-                Log.i("QuickFilterTest", "expandMs=$expandMs")
+                Log.i("QuickFilterTest", "expandMs=$expandMs dispatchMs=$dispatchMs")
             } finally {
                 onMain {
                     probe?.stop()

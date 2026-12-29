@@ -98,6 +98,28 @@ class CustomThemeColorResolutionTest {
     }
 
     @Test
+    fun lateInflationAppliesCustomPaletteOnlyToTheNewControls() {
+        PreferenceManager.getDefaultSharedPreferences(app).edit()
+            .putString(ThemeHelper.THEME_PACK_PREFERENCE_KEY, ThemePack.CUSTOM.key)
+            .commit()
+        CustomThemeStore.setColor(app, CustomThemeStore.KEY_TEXT, Color.GREEN)
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val original = TextView(activity).apply { setTextColor(app.getColorCompat(R.color.custom_text)) }
+        val controls = LinearLayout(activity)
+        val child = TextView(activity).apply { setTextColor(original.currentTextColor) }
+        controls.addView(child)
+        activity.setContentView(LinearLayout(activity).apply {
+            addView(original)
+            addView(controls)
+        })
+
+        CustomThemeApplier.applyInflatedView(controls)
+
+        assertEquals(Color.GREEN, child.currentTextColor)
+        assertEquals(app.getColorCompat(R.color.custom_text), original.currentTextColor)
+    }
+
+    @Test
     fun runtimeApplierMapsPlaceholderGradientBackgroundToStoredCustomColor() {
         PreferenceManager.getDefaultSharedPreferences(app).edit()
             .putString(ThemeHelper.THEME_PACK_PREFERENCE_KEY, ThemePack.CUSTOM.key)

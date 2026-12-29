@@ -37,11 +37,11 @@
             tools:visibility="visible">
 
             <ViewStub
-                android:id="@+id/homeSearchChipsStub"
+                android:id="@+id/searchChipsStub"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout="@layout/home_search_chips"
-                tools:layout="@layout/home_search_chips" />
+                android:layout="@layout/search_filter_chips"
+                tools:layout="@layout/search_filter_chips" />
         </HorizontalScrollView>
 
     </com.google.android.material.appbar.AppBarLayout>

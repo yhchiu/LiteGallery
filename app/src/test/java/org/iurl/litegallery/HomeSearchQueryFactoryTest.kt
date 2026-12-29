@@ -7,6 +7,28 @@ import org.junit.Test
 class HomeSearchQueryFactoryTest {
 
     @Test
+    fun homeValidationAgreesWithCompiledQueries() {
+        val cases = listOf(
+            SearchFilterState(),
+            SearchFilterState(typeFilter = MediaTypeFilter.VIDEOS),
+            SearchFilterState(dateRange = TimeRange(1, 2)),
+            SearchFilterState(sizeRangeBytes = 0L..0L),
+            SearchFilterState(details = SearchDetails(extension = "jpg")),
+            SearchFilterState(details = SearchDetails(folderPath = "/Pictures")),
+            SearchFilterState(details = SearchDetails(orientation = MediaOrientation.LANDSCAPE))
+        )
+        for (name in listOf("", "  ", " ** ", " * * ", "IMG", "  台北***.jpg ")) {
+            for (state in cases) {
+                val query = HomeSearchQueryFactory.buildGlobalMediaQuery(
+                    NameMatcher.normalizePattern(name), state.typeFilter, state.dateRange,
+                    state.sizeRangeBytes, state.details
+                )
+                assertEquals("$name / $state", query != null, HomeSearchQueryFactory.canSubmit(name, state))
+            }
+        }
+    }
+
+    @Test
     fun globalMediaQueryReturnsNullOnlyWhenAllMediaFiltersAreEmpty() {
         assertNull(
             HomeSearchQueryFactory.buildGlobalMediaQuery(

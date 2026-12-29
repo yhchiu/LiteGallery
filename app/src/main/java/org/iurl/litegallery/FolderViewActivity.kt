@@ -86,8 +86,18 @@ class FolderViewActivity : AppCompatActivity() {
     private var deferGridForSearch = false
     private var filteredViewerKey: String? = null
     private var savedListState: android.os.Parcelable? = null
+    private val filterChips by lazy(LazyThreadSafetyMode.NONE) {
+        SearchFilterUi.inflateChips(
+            this, binding.searchChipsStub, current = { currentSearchFilters },
+            change = {
+                currentSearchFilters = it
+                applyFolderSearchNow(scrollToTop = true)
+            },
+            clear = { clearFolderSearch(collapseSearchView = false) }
+        )
+    }
     private val moreFilters by lazy(LazyThreadSafetyMode.NONE) {
-        SearchFilterUi.insertChip(binding.searchDateChip) {
+        SearchFilterUi.insertChip(filterChips.searchDateChip) {
             lifecycleScope.launch {
                 val available = try {
                     mediaScanner.canFilterMetadata(folderPath)
@@ -203,7 +213,7 @@ class FolderViewActivity : AppCompatActivity() {
         setupRecyclerView()
         binding.recyclerView.timeFirstThumbnail("thumbnailMs", startedAt)
         setupSwipeRefresh()
-        setupSearchFilters()
+        binding.folderClearFiltersButton.setOnClickListener { clearFolderSearch(collapseSearchView = false) }
         setupFastScroller()
         ThemeHelper.applyRuntimeCustomColors(this)
         applyFolderHeroGradientAccent()
@@ -637,36 +647,6 @@ class FolderViewActivity : AppCompatActivity() {
         view.clearFocus()
     }
 
-    private fun setupSearchFilters() {
-        binding.searchTypeChip.setOnClickListener {
-            val nextType = when (currentSearchFilters.typeFilter) {
-                MediaTypeFilter.ALL -> MediaTypeFilter.IMAGES
-                MediaTypeFilter.IMAGES -> MediaTypeFilter.VIDEOS
-                MediaTypeFilter.VIDEOS -> MediaTypeFilter.ALL
-            }
-            currentSearchFilters = currentSearchFilters.withType(nextType)
-            applyFolderSearchNow(scrollToTop = true)
-        }
-        binding.searchDateChip.setOnClickListener {
-            SearchFilterUi.showDateRangeDialog(this, currentSearchFilters.dateRange) { range ->
-                currentSearchFilters = currentSearchFilters.copy(dateRange = range)
-                applyFolderSearchNow(scrollToTop = true)
-            }
-        }
-        binding.searchSizeChip.setOnClickListener {
-            SearchFilterUi.showSizeRangeDialog(this, currentSearchFilters.sizeRangeBytes) { range ->
-                currentSearchFilters = currentSearchFilters.copy(sizeRangeBytes = range)
-                applyFolderSearchNow(scrollToTop = true)
-            }
-        }
-        binding.searchClearChip.setOnClickListener {
-            clearFolderSearch(collapseSearchView = false)
-        }
-        binding.folderClearFiltersButton.setOnClickListener {
-            clearFolderSearch(collapseSearchView = false)
-        }
-    }
-
     private fun clearFolderSearch(collapseSearchView: Boolean) {
         currentSearchName = ""
         currentSearchFilters = SearchFilterState()
@@ -719,21 +699,13 @@ class FolderViewActivity : AppCompatActivity() {
     }
 
     private fun updateSearchFilterChips() {
-        if (binding.searchFilterRow.visibility == View.VISIBLE) {
-            moreFilters.text = SearchFilterUi.moreLabel(this, currentSearchFilters.details)
-        }
-        binding.searchTypeChip.text = when (currentSearchFilters.typeFilter) {
-            MediaTypeFilter.ALL -> getString(R.string.search_chip_type_all)
-            MediaTypeFilter.IMAGES -> getString(R.string.search_chip_type_images)
-            MediaTypeFilter.VIDEOS -> getString(R.string.search_chip_type_videos)
-        }
-        binding.searchDateChip.text = SearchFilterUi.formatDateRange(this, currentSearchFilters.dateRange)
-        binding.searchSizeChip.text = SearchFilterUi.formatSizeRange(this, currentSearchFilters.sizeRangeBytes)
-        binding.searchClearChip.visibility = if (hasAnySearchInput()) View.VISIBLE else View.GONE
+        if (binding.searchFilterRow.visibility != View.VISIBLE) return
+        moreFilters.text = SearchFilterUi.moreLabel(this, currentSearchFilters.details)
+        SearchFilterUi.updateChips(filterChips, currentSearchFilters, hasAnySearchInput())
     }
 
     private fun hasAnySearchInput(): Boolean =
-        currentSearchName.isNotBlank() || currentSearchFilters != SearchFilterState()
+        currentSearchName.isNotBlank() || currentSearchFilters.hasFilters
 
     private fun synchronizeMediaIndexInBackground() {
         if (!::mediaScanner.isInitialized || isLoadingMediaItems || MediaSourceRegistry.isManaged(folderPath)) return

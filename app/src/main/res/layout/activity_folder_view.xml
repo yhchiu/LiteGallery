@@ -28,55 +28,13 @@
         android:visibility="gone"
         tools:visibility="visible">
 
-        <LinearLayout
+        <ViewStub
+            android:id="@+id/searchChipsStub"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
-
-            <com.google.android.material.chip.Chip
-                android:id="@+id/searchTypeChip"
-                style="@style/Widget.Material3.Chip.Assist"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="8dp"
-                android:minHeight="36dp"
-                android:text="@string/search_chip_type_all"
-                app:ensureMinTouchTargetSize="true" />
-
-            <com.google.android.material.chip.Chip
-                android:id="@+id/searchDateChip"
-                style="@style/Widget.Material3.Chip.Assist"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="8dp"
-                android:minHeight="36dp"
-                android:text="@string/search_chip_date_any"
-                app:ensureMinTouchTargetSize="true" />
-
-            <com.google.android.material.chip.Chip
-                android:id="@+id/searchSizeChip"
-                style="@style/Widget.Material3.Chip.Assist"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="8dp"
-                android:minHeight="36dp"
-                android:text="@string/search_chip_size_any"
-                app:ensureMinTouchTargetSize="true" />
-
-            <com.google.android.material.chip.Chip
-                android:id="@+id/searchClearChip"
-                style="@style/Widget.Material3.Chip.Assist"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="8dp"
-                android:minHeight="36dp"
-                android:text="@string/search_clear_filters"
-                android:visibility="gone"
-                app:ensureMinTouchTargetSize="true"
-                tools:visibility="visible" />
-
-        </LinearLayout>
+            android:layout_marginEnd="8dp"
+            android:layout="@layout/search_filter_chips"
+            tools:layout="@layout/search_filter_chips" />
     </HorizontalScrollView>
 
     <androidx.coordinatorlayout.widget.CoordinatorLayout

@@ -73,8 +73,18 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
     private var lastSwipeRefreshAtMs = 0L
     private var loadJob: Job? = null
     private var transformJob: Job? = null
+    private val filterChips by lazy(LazyThreadSafetyMode.NONE) {
+        SearchFilterUi.inflateChips(
+            this, binding.searchChipsStub, current = { currentSearchFilters },
+            change = {
+                currentSearchFilters = it
+                submitGlobalSearch(scrollToTop = true)
+            },
+            clear = { clearGlobalSearch() }
+        )
+    }
     private val moreFilters by lazy(LazyThreadSafetyMode.NONE) {
-        SearchFilterUi.insertChip(binding.searchDateChip) {
+        SearchFilterUi.insertChip(filterChips.searchDateChip) {
             lifecycleScope.launch {
                 val folders = try {
                     mediaScanner.getCachedMediaFolders()
@@ -173,7 +183,7 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
         setupToolbar()
         setupRecyclerView()
         setupSwipeRefresh()
-        setupSearchFilters()
+        binding.folderClearFiltersButton.setOnClickListener { clearGlobalSearch() }
         setupFastScroller()
         ThemeHelper.applyRuntimeCustomColors(this)
         applyFolderHeroGradientAccent()
@@ -291,7 +301,6 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
             } finally {
                 suppressSearchEvents = false
             }
-            updateSearchFilterChips()
         }
         return true
     }
@@ -488,38 +497,6 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
         imm?.hideSoftInputFromWindow(view.windowToken, 0)
     }
 
-    private fun setupSearchFilters() {
-        binding.searchTypeChip.setOnClickListener {
-            val nextType = when (currentSearchFilters.typeFilter) {
-                MediaTypeFilter.ALL -> MediaTypeFilter.IMAGES
-                MediaTypeFilter.IMAGES -> MediaTypeFilter.VIDEOS
-                MediaTypeFilter.VIDEOS -> MediaTypeFilter.ALL
-            }
-            currentSearchFilters = currentSearchFilters.withType(nextType)
-            updateSearchFilterChips()
-            submitGlobalSearch(scrollToTop = true)
-        }
-        binding.searchDateChip.setOnClickListener {
-            SearchFilterUi.showDateRangeDialog(this, currentSearchFilters.dateRange) { range ->
-                currentSearchFilters = currentSearchFilters.copy(dateRange = range)
-                submitGlobalSearch(scrollToTop = true)
-            }
-        }
-        binding.searchSizeChip.setOnClickListener {
-            SearchFilterUi.showSizeRangeDialog(this, currentSearchFilters.sizeRangeBytes) { range ->
-                currentSearchFilters = currentSearchFilters.copy(sizeRangeBytes = range)
-                submitGlobalSearch(scrollToTop = true)
-            }
-        }
-        binding.searchClearChip.setOnClickListener {
-            clearGlobalSearch()
-        }
-        binding.folderClearFiltersButton.setOnClickListener {
-            clearGlobalSearch()
-        }
-        updateSearchFilterChips()
-    }
-
     private fun buildQuery(): MediaSearchQuery? =
         HomeSearchQueryFactory.buildGlobalMediaQuery(
             normalizedName = NameMatcher.normalizePattern(currentSearchName),
@@ -533,8 +510,14 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
         val query: MediaSearchQuery,
         val scope: LocalMediaAccess,
         val startedAt: Long,
-        val pages: ReceiveChannel<LoadEvent>
+        val pages: ReceiveChannel<SearchPage>
     )
+
+    private fun searchPages(query: MediaSearchQuery, run: Long) =
+        mediaScanner.searchIndexedMediaStreamed(query, currentSortOrder, run)
+            .prepareSearchPages(currentSortOrder, currentGroupBy, folderDisplayLabels()) {
+                mediaScanner.publishedRevision
+            }
 
     // Only after an explicit launch. Run the same verified query while inflating the screen.
     // Bound read-ahead while the main thread lays out the first frame. Waiting for each
@@ -546,7 +529,7 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
         if (scope.mustRefresh) return null
         val run = if (BuildConfig.DEBUG) intent.getLongExtra(DEBUG_HOME_START, 0L) else 0L
         val startedAt = SystemClock.elapsedRealtime()
-        val pages = mediaScanner.searchIndexedMediaStreamed(query, currentSortOrder, run)
+        val pages = searchPages(query, run)
             .buffer(INITIAL_BUFFER_PAGES).produceIn(lifecycleScope)
         return InitialSearch(query, scope, startedAt, pages)
     }
@@ -590,21 +573,13 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
     }
 
     private fun updateSearchFilterChips() {
-        if (binding.searchFilterRow.visibility == View.VISIBLE) {
-            moreFilters.text = SearchFilterUi.moreLabel(this, currentSearchFilters.details)
-        }
-        binding.searchTypeChip.text = when (currentSearchFilters.typeFilter) {
-            MediaTypeFilter.ALL -> getString(R.string.search_chip_type_all)
-            MediaTypeFilter.IMAGES -> getString(R.string.search_chip_type_images)
-            MediaTypeFilter.VIDEOS -> getString(R.string.search_chip_type_videos)
-        }
-        binding.searchDateChip.text = SearchFilterUi.formatDateRange(this, currentSearchFilters.dateRange)
-        binding.searchSizeChip.text = SearchFilterUi.formatSizeRange(this, currentSearchFilters.sizeRangeBytes)
-        binding.searchClearChip.visibility = if (hasAnySearchInput()) View.VISIBLE else View.GONE
+        if (binding.searchFilterRow.visibility != View.VISIBLE) return
+        moreFilters.text = SearchFilterUi.moreLabel(this, currentSearchFilters.details)
+        SearchFilterUi.updateChips(filterChips, currentSearchFilters, hasAnySearchInput())
     }
 
     private fun hasAnySearchInput(): Boolean =
-        currentSearchName.isNotBlank() || currentSearchFilters != SearchFilterState()
+        currentSearchName.isNotBlank() || currentSearchFilters.hasFilters
 
     private fun loadSearchResults(
         query: MediaSearchQuery,
@@ -651,13 +626,12 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
                     }
                 }
             }
-            val loadedSkeletons = ArrayList<MediaItemSkeleton>()
             try {
                 val events = prepared?.pages?.consumeAsFlow()
-                    ?: mediaScanner.searchIndexedMediaStreamed(query, currentSortOrder, homeStart)
+                    ?: searchPages(query, homeStart)
                 events
-                    .collect { event ->
-                        when (event) {
+                    .collect { page ->
+                        when (val event = page.event) {
                             is LoadEvent.FirstScreen -> {
                                 if (generation != displayGeneration) return@collect
                                 indexing.cancel()
@@ -665,8 +639,6 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
                                 if (BuildConfig.DEBUG && event.items.isNotEmpty()) {
                                     binding.recyclerView.timeFirstThumbnail("searchThumbMs", startedAt, homeStart)
                                 }
-                                loadedSkeletons.clear()
-                                loadedSkeletons.addAll(event.items)
                                 unfilteredMediaItems = emptyList()
                                 mediaItems = emptyList()
                                 submitLoadingSkeletons(event.items, scrollToTop)
@@ -686,7 +658,6 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
                             is LoadEvent.Progress -> {
                                 if (generation != displayGeneration) return@collect
                                 if (event.deltaItems.isNotEmpty()) {
-                                    loadedSkeletons.addAll(event.deltaItems)
                                     mediaAdapter.appendSkeletons(event.deltaItems)
                                     binding.progressBar.visibility = View.GONE
                                     binding.emptyView.visibility = View.GONE
@@ -694,9 +665,11 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
                                 }
 
                                 if (event.isFinal) {
-                                    loadedRevision = mediaScanner.publishedRevision
+                                    val snapshot = checkNotNull(page.snapshot)
+                                    val loadedSkeletons = snapshot.items
+                                    loadedRevision = snapshot.revision
                                     val readMs = SystemClock.elapsedRealtime() - startedAt
-                                    val displayResult = buildDisplayResultForCurrentState(loadedSkeletons)
+                                    val displayResult = buildDisplayResultForCurrentState(snapshot)
                                     if (generation != displayGeneration) return@collect
                                     deferFastScrollerUntilFinalLoad = false
                                     unfilteredMediaItems = loadedSkeletons
@@ -752,20 +725,11 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
         }
     }
 
-    private suspend fun buildDisplayResultForCurrentState(items: List<MediaItemSkeleton>): FolderDisplayResult {
+    private suspend fun buildDisplayResultForCurrentState(snapshot: SearchSnapshot): FolderDisplayResult {
         while (true) {
             val sortOrderSnapshot = currentSortOrder
             val groupBySnapshot = currentGroupBy
-            val labels = folderDisplayLabels()
-            val result = withContext(Dispatchers.Default) {
-                FolderDisplayBuilder.build(
-                    items = items,
-                    sortOrder = sortOrderSnapshot,
-                    groupBy = groupBySnapshot,
-                    labels = labels,
-                    ensureActive = { coroutineContext.ensureActive() }
-                )
-            }
+            val result = snapshot.displayFor(sortOrderSnapshot, groupBySnapshot)
             if (sortOrderSnapshot == currentSortOrder && groupBySnapshot == currentGroupBy) {
                 return result
             }
@@ -1287,10 +1251,20 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
             sizeRangeBytes: LongRange?,
             indexedMediaTotalCount: Int,
             details: SearchDetails = SearchDetails()
+        ): Intent = createIntent(
+            context, nameQuery, SearchFilterState(typeFilter, dateRange, sizeRangeBytes, details),
+            indexedMediaTotalCount
+        )
+
+        internal fun createIntent(
+            context: Context,
+            nameQuery: String,
+            filters: SearchFilterState,
+            indexedMediaTotalCount: Int
         ): Intent {
             return Intent(context, GlobalSearchResultsActivity::class.java).apply {
                 putExtra(EXTRA_NAME_QUERY, nameQuery)
-                putExtra(EXTRA_FILTERS, SearchFilterState(typeFilter, dateRange, sizeRangeBytes, details).save())
+                if (filters.hasFilters) putExtra(EXTRA_FILTERS, filters.save())
                 putExtra(EXTRA_INDEXED_MEDIA_TOTAL_COUNT, indexedMediaTotalCount)
             }
         }

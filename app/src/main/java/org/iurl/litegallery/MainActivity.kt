@@ -20,7 +20,6 @@ import androidx.preference.PreferenceManager
 import androidx.recyclerview.widget.ConcatAdapter
 import androidx.recyclerview.widget.GridLayoutManager
 import org.iurl.litegallery.databinding.ActivityMainBinding
-import org.iurl.litegallery.databinding.HomeSearchChipsBinding
 import org.iurl.litegallery.theme.ThemeColorResolver
 import org.iurl.litegallery.theme.ThemeVariant
 import kotlinx.coroutines.Dispatchers
@@ -57,7 +56,14 @@ class MainActivity : AppCompatActivity() {
 
     private var folderSearch = false
     private val filterChips by lazy(LazyThreadSafetyMode.NONE) {
-        HomeSearchChipsBinding.bind(binding.homeSearchChipsStub.inflate()).also(::setupSearchFilters)
+        SearchFilterUi.inflateChips(
+            this, binding.searchChipsStub, current = { currentHomeFilters },
+            change = {
+                currentHomeFilters = it
+                updateHomeSearchChips()
+            },
+            clear = { clearHomeSearch(collapseSearchView = false) }
+        )
     }
     private val scopeChip by lazy(LazyThreadSafetyMode.NONE) {
         SearchFilterUi.insertChip(filterChips.searchTypeChip) {
@@ -399,33 +405,6 @@ class MainActivity : AppCompatActivity() {
         view.clearFocus()
     }
 
-    private fun setupSearchFilters(chips: HomeSearchChipsBinding) {
-        chips.searchTypeChip.setOnClickListener {
-            val nextType = when (currentHomeFilters.typeFilter) {
-                MediaTypeFilter.ALL -> MediaTypeFilter.IMAGES
-                MediaTypeFilter.IMAGES -> MediaTypeFilter.VIDEOS
-                MediaTypeFilter.VIDEOS -> MediaTypeFilter.ALL
-            }
-            currentHomeFilters = currentHomeFilters.withType(nextType)
-            updateHomeSearchChips()
-        }
-        chips.searchDateChip.setOnClickListener {
-            SearchFilterUi.showDateRangeDialog(this, currentHomeFilters.dateRange) { range ->
-                currentHomeFilters = currentHomeFilters.copy(dateRange = range)
-                updateHomeSearchChips()
-            }
-        }
-        chips.searchSizeChip.setOnClickListener {
-            SearchFilterUi.showSizeRangeDialog(this, currentHomeFilters.sizeRangeBytes) { range ->
-                currentHomeFilters = currentHomeFilters.copy(sizeRangeBytes = range)
-                updateHomeSearchChips()
-            }
-        }
-        chips.searchClearChip.setOnClickListener {
-            clearHomeSearch(collapseSearchView = false)
-        }
-    }
-
     private fun clearHomeSearch(collapseSearchView: Boolean) {
         val restoreFolders = folderSearch
         if (binding.searchFilterRow.visibility != View.VISIBLE) folderSearch = false
@@ -461,33 +440,19 @@ class MainActivity : AppCompatActivity() {
         filterChips.searchSizeChip.visibility = mediaOnly
         moreFilters.visibility = mediaOnly
         moreFilters.text = SearchFilterUi.moreLabel(this, currentHomeFilters.details)
-        filterChips.searchTypeChip.text = when (currentHomeFilters.typeFilter) {
-            MediaTypeFilter.ALL -> getString(R.string.search_chip_type_all)
-            MediaTypeFilter.IMAGES -> getString(R.string.search_chip_type_images)
-            MediaTypeFilter.VIDEOS -> getString(R.string.search_chip_type_videos)
-        }
-        filterChips.searchDateChip.text = SearchFilterUi.formatDateRange(this, currentHomeFilters.dateRange)
-        filterChips.searchSizeChip.text = SearchFilterUi.formatSizeRange(this, currentHomeFilters.sizeRangeBytes)
-        filterChips.searchClearChip.visibility = if (hasAnyHomeSearchInput()) View.VISIBLE else View.GONE
+        SearchFilterUi.updateChips(filterChips, currentHomeFilters, hasAnyHomeSearchInput())
     }
 
     private fun hasAnyHomeSearchInput(): Boolean =
         currentHomeSearchName.isNotBlank() ||
-            currentHomeFilters != SearchFilterState()
+            currentHomeFilters.hasFilters
 
     private fun openGlobalSearchResultsIfReady(
         submittedAt: Long,
         name: String,
         filters: SearchFilterState
     ): Boolean {
-        val query = HomeSearchQueryFactory.buildGlobalMediaQuery(
-            normalizedName = NameMatcher.normalizePattern(name),
-            typeFilter = filters.typeFilter,
-            dateRange = filters.dateRange,
-            sizeRangeBytes = filters.sizeRangeBytes,
-            details = filters.details
-        )
-        if (query == null) {
+        if (!HomeSearchQueryFactory.canSubmit(name, filters)) {
             android.widget.Toast.makeText(
                 this,
                 R.string.search_global_media_prompt_subtitle,
@@ -499,11 +464,8 @@ class MainActivity : AppCompatActivity() {
         val intent = GlobalSearchResultsActivity.createIntent(
             context = this,
             nameQuery = name,
-            typeFilter = query.typeFilter,
-            dateRange = query.dateRange,
-            sizeRangeBytes = query.sizeRangeBytes,
-            indexedMediaTotalCount = currentHomeIndexedMediaTotalCount,
-            details = query.details
+            filters = filters,
+            indexedMediaTotalCount = currentHomeIndexedMediaTotalCount
         )
         if (BuildConfig.DEBUG) intent.putExtra(GlobalSearchResultsActivity.DEBUG_HOME_START, submittedAt)
         folderViewLauncher.launch(intent)

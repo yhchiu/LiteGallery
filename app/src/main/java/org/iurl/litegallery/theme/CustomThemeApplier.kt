@@ -40,6 +40,12 @@ object CustomThemeApplier {
         content.post { applyToView(content, palette, defaults, generation) }
     }
 
+    /** Apply the current palette only to controls inflated after the initial activity pass. */
+    internal fun applyInflatedView(view: View) {
+        val palette = ThemeColorResolver.customPaletteOrNull(view.context) ?: return
+        applyToView(view, palette, CustomThemePalette.resourcePlaceholders(view.context), CustomThemeStore.getGeneration())
+    }
+
     fun apply(dialog: AlertDialog) {
         applyDialog(dialog) { which -> dialog.getButton(which) }
     }
