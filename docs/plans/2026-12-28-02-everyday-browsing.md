@@ -22,7 +22,7 @@
 
 目前 [HomeFolderSorter](../../app/src/main/java/org/iurl/litegallery/HomeFolderSorter.kt) 有日期、名稱與大小各兩方向，網路入口有獨立位置。[FolderAdapter](../../app/src/main/java/org/iurl/litegallery/FolderAdapter.kt) 綁定 `MediaFolder.thumbnail`，索引更新會刷新原始封面。把偏好寫回 `folder_index` 短期簡單，但下一次重建會丟失。採獨立偏好，在顯示層組合。
 
-已提供[本機資料夾釘選](../folder-pins.md)及[從首頁隱藏與復原](../folder-visibility.md)。長按本機資料夾可釘選、取消釘選或從首頁隱藏。更多選單可管理目前可讀的隱藏資料夾。接續處理自訂順序和封面。
+已提供[本機資料夾釘選](../folder-pins.md)及[從首頁隱藏與復原](../folder-visibility.md)。長按本機資料夾可釘選、取消釘選或從首頁隱藏。更多選單可管理目前可讀的隱藏資料夾。[自訂順序](../folder-order.md)從首頁排序按鈕進入，釘選區和一般區分開調整，完成後一次寫入。先追查固定短滑與首屏慢幀，再處理自訂封面。
 
 1. 長按本機資料夾或開啟更多選單，可釘選、取消釘選、從首頁隱藏、設定／重設封面。隱藏後提供復原與「管理隱藏資料夾」，即使全部隱藏仍有入口。
 2. **隱藏只改首頁及首頁資料夾搜尋**。全域媒體搜尋、收藏與統計仍涵蓋全部可讀本機媒體。操作前明示這點，不將它描述成保密功能。若要全域排除，須另行評估查詢及統計成本。
@@ -57,7 +57,7 @@
 
 | 表或設定 | 最少資料 | 寫入及讀取策略 |
 | --- | --- | --- |
-| `folder_preferences` | folderKey 主鍵、pinned、customRank、hidden、可空的 coverRef | 只存有偏好的資料夾。拖曳結束以交易寫變動區段，順位留間距，擠滿才重排。自動封面仍由原索引管理 |
+| `folder_preferences` | folderKey 主鍵、pinned、customRank、hidden、可空的 coverRef | 只存有偏好的資料夾。拖曳或按箭頭只改草稿，按完成以交易寫變更鍵，順位留間距，擠滿才重排。自動封面仍由原索引管理 |
 | `folder_positions` | folderKey 主鍵、anchorRef、offset、排序／分組／檢視模式、更新時間 | 以單一資料夾鍵查詢。取消功能後不再讀寫，清除不影響釘選 |
 | `playback_history` | mediaKey 主鍵、ref 驗證欄位、positionMs、durationMs、lastPlayedAt、completed | 以媒體查單筆，有限筆數容許頁面排序。清除時使待寫入的舊工作失效 |
 | Plus `nas_shortcuts_v1` | shortcutId、serverId、相對路徑、標籤、rank | 使用獨立私有偏好，僅加星才寫。不含密碼、完整登入 URL 或快取縮圖。重新指定時驗證不越出分享根目錄 |
@@ -69,7 +69,7 @@
 | 批次 | 預計修改 | 預計新增 |
 | --- | --- | --- |
 | A | `MainActivity.kt`、`HomeOverviewAdapter.kt`、`header_home_overview.xml`、`OverviewStats.kt`、三語系字串、`SearchPerformanceTest.kt`、`MediaAccessRegressionTest.kt`。沿用 `HomeSearchQueryFactory.kt` | `HomeQuickFilterTest.kt` |
-| B、C | `MediaIndexDatabase.kt`、`FolderAdapter.kt`、`HomeFolderSorter.kt`、`FolderViewActivity.kt`、`SettingsActivity.kt`、`pref_display.xml` | `FolderPreferenceDao.kt`、`HomeFolderPreferences.kt`、`HomeFolderActions.kt`、`PersonalMediaChange.kt`、`FolderPositionStore.kt`、`FolderAnchorResolver.kt`、管理與封面選擇介面 |
+| B、C | `MediaIndexDatabase.kt`、`FolderAdapter.kt`、`HomeFolderSorter.kt`、`FolderViewActivity.kt`、`SettingsActivity.kt`、`pref_display.xml` | `FolderPreferenceDao.kt`、`HomeFolderPreferences.kt`、`HomeFolderActions.kt`、`FolderOrderDraft.kt`、`FolderOrderAdapter.kt`、`PersonalMediaChange.kt`、`FolderPositionStore.kt`、`FolderAnchorResolver.kt`、管理與封面選擇介面 |
 | D | `MediaViewerActivity.kt`、`VideoViewHolder.kt`、`MediaViewerAdapter.kt`、`pref_video.xml` | `PlaybackSessionController.kt`、`ViewerGestureController.kt`、`PlaybackHistoryDao.kt`、`PlaybackHistoryActivity.kt` 與版面 |
 | E | Plus `NetworkBrowseActivity.kt`、`NetworkConfigStore.kt`、`SmbClient.kt`、`NfsFileClient.kt`、`activity_network_browse.xml` | Plus `NetworkShortcutStore.kt`、`RemoteLocation.kt`、`NetworkShortcutTest.kt` |
 
@@ -83,7 +83,10 @@
 - [x] B　[量測首次開庫、首批預覽與畫面繪製，追蹤影片首批慢樣本](../index-preview.md)。略過未使用的垃圾桶資料庫、按需建立清除按鈕。預設搜尋單次整理統計與快捲月份。最終首批中位數照片 179.5 ms、影片 188 ms，完整照片搜尋提早 82.5 ms。
 - [ ] B　實機追蹤首張封面的顯示幀、鍵盤切換和搜尋慢樣本。模擬器覆測的封面 P95 方向不一致，最終照片、影片各 20 次仍有 4、3 次首批超過 200 ms。
 - [x] B　Core、Plus 驗證[首頁隱藏與復原](../folder-visibility.md)，含釘選保留、名稱篩選、全隱藏、兩個管理入口及重建畫面。Plus 驗證跨程序、授權切換、預覽、全域搜尋、讀取失敗、重試及重設交易失敗。
-- [ ] B　補驗大量資料夾的實際繪製、實體記憶卡卸載與重掛、非空部分授權、寫入中斷與磁碟滿。另驗自訂重排中斷、移除封面及撤權。
+- [x] B　[自訂順序](../folder-order.md)支援分區拖曳及上下移、取消與重建中斷、跨程序保留及切換排序。測 1 萬個資料夾的順位運算、跨批次回滾與授權切換保留順位。
+- [ ] B　自訂順序版在一般排序、無索引時，首次封面預繪 P95 在完整建庫和獨立覆測分別增加 128、85 ms。模擬器已追蹤繪製、解碼與系統媒體服務等待。加入自訂封面前先確認實機首屏與預覽排程。
+- [ ] B　一般排序的固定短滑初測及兩輪合併 P95 均增加 6.25%，超出 5% 門檻。先用同一 APK 對照兩組測試變異，再比對前後版的網格繪製、綁定及排程。
+- [ ] B　補驗大量資料夾的實際繪製、實體記憶卡卸載與重掛、非空部分授權、寫入中殺程序與磁碟滿。另驗自訂封面選取、重設、移除及撤權。
 - [ ] C　測十萬張的頭、中、尾、六種排序與各分組。覆蓋新增照片、目標消失、旋轉、返回、快捲與搜尋清除。每次進入最多自動定位一次，無額外媒體讀取。
 - [ ] D　測共用播放器跳頁、播畢、短片、精確拖曳、旋轉、重開程序、關閉歷史與清空競態。檢查寫入次數、首幀與網路播放回歸，禁止每秒落盤。
 - [ ] E　測兩個帳號同主機、相同 share、NFS 巢狀 export、離線、改密碼與刪除連線。未點擊捷徑時遠端連線、列目錄和檔案讀取皆為 0。
