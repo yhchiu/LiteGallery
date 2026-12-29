@@ -1,4 +1,7 @@
--- One Debug MainActivity launch with one local JPEG cover on the test volume.
+-- One Debug MainActivity launch. The first local cover must follow the header.
+-- coverBindMs is the second RV bind. This assumes the header is bound exactly once.
+-- previewClassMs is a runtime verification event, not a preview publication.
+-- longestBinderMs includes all binder calls on dispatcher workers.
 -- Capture the IndexPerf log and gfx, view and FrameTimeline tracks.
 -- Milestones are milliseconds from MainActivity.onCreate. Durations are sums
 -- across slices before pre-draw. Leave unmatched frames NULL and reject multi-launch traces.
@@ -35,6 +38,11 @@ WITH marker AS (
 SELECT
     (thumb - origin) / 1000000 AS coverMs,
     (SELECT min(ts - origin) FROM work WHERE main AND name = 'RV CreateView') / 1000000 AS firstRowMs,
+    (SELECT min(ts - origin) FROM work WHERE name = 'VerifyClass org.iurl.litegallery.IndexPreview') / 1000000 AS previewClassMs,
+    (SELECT max(dur) FROM work WHERE name = 'binder transaction' AND thread GLOB 'DefaultDisp*') / 1000000 AS longestBinderMs,
+    (SELECT min(ts - origin) FROM work WHERE main AND name = 'RV OnBindView' AND ts > (SELECT min(ts) FROM work WHERE main AND name = 'RV OnBindView')) / 1000000 AS coverBindMs,
+    (SELECT max(dur) FROM work WHERE thread = 'RenderThread' AND name GLOB 'DrawFrames *') / 1000000 AS longestRenderMs,
+    (SELECT max(dur) FROM work WHERE main AND name GLOB 'Choreographer#doFrame [0-9]*') / 1000000 AS longestFrameMs,
     (SELECT min(ts - origin) FROM work WHERE thread GLOB 'glide-disk*') / 1000000 AS glideDiskMs,
     (SELECT max(ts + dur - origin) FROM work WHERE thread GLOB 'glide*' AND name = 'decodeBitmap') / 1000000 AS decodedMs,
     (SELECT sum(dur) FROM work WHERE thread GLOB 'glide*' AND name = 'decodeBitmap') / 1000000 AS decodeMs,
