@@ -4,15 +4,15 @@
 
 在首頁**長按本機資料夾 → 釘選到頂端**，名稱前會出現圖釘。再次長按可取消。釘選與一般區分別沿用日期、名稱或大小的升降冪，Plus 網路入口留在最後。資料夾名稱篩選只顯示符合的本機資料夾，清除後恢復原本的分區順序。統計、全域搜尋、相簿內媒體順序都不變。
 
-建立索引的預覽期間仍可開啟資料夾，等正式清單就緒才可編輯釘選。離開畫面會關閉選單。自訂順序、隱藏、封面與 NAS 捷徑留待後續批次。
+建立索引的預覽期間仍可開啟資料夾，等正式清單就緒才可編輯釘選。離開畫面會關閉選單。後續已支援[從首頁隱藏與復原](folder-visibility.md)，自訂順序、封面與 NAS 捷徑仍待開發。
 
 ## 身分與儲存
 
-- [Room v5](../app/src/main/java/org/iurl/litegallery/MediaIndexDatabase.kt) 從 v4 升級只新增空白的 [folder_preferences](../app/src/main/java/org/iurl/litegallery/FolderPreferenceDao.kt)。以 `folderKey` 為主鍵，只有自訂過的資料夾有一筆。只啟用 `pinned`，保留 `hidden`、`customRank`、`coverRef`。未新增次要索引、外鍵、第三方依賴或整庫回填。
+- [Room v5](../app/src/main/java/org/iurl/litegallery/MediaIndexDatabase.kt) 從 v4 升級只新增空白的 [folder_preferences](../app/src/main/java/org/iurl/litegallery/FolderPreferenceDao.kt)。以 `folderKey` 為主鍵，只有自訂過的資料夾有一筆。釘選首批只啟用 `pinned`，保留 `hidden`、`customRank`、`coverRef`。未新增次要索引、外鍵、第三方依賴或整庫回填。
 - 資料夾鍵沿用現有本機完整路徑（含掛載點）或具體儲存區的 `mediastore-folder://` 參照，保留大小寫。只有索引或當次掃描提供的合法資料夾能被排序。偏好無法新增資料夾，也不用來開檔、查詢 NAS 或繞過權限。
 - 拔卡、撤權、移除或改名時保留舊鍵，在看不到原路徑時不顯示。相同鍵再次可見會沿用舊釘選，也可能套用到後來新建的同路徑資料夾。沒有可靠對照時不猜測新名稱。
-- [FolderPins](../app/src/main/java/org/iurl/litegallery/FolderPins.kt) 以互斥鎖協調讀寫。未釘選時沿用首頁偏好設定，略過 Room 偏好查詢。首次釘選先在 IO 執行緒確認 `home_has_pins` 寫入成功，再交易更新單筆與取回鍵集合。取消時保留其他非預設欄位。交易成功且不再有釘選才清除旗標。中途中止可能讓後續載入多做一次批量查詢，旗標不包含路徑。
-- [首頁](../app/src/main/java/org/iurl/litegallery/MainActivity.kt) 只在當次授權範圍內排序，沿用大量資料夾的背景處理。讀取失敗保留上次已知排序、提示下拉重試。寫入失敗不預先變更畫面。重建索引只動衍生資料表。依現有規則，資料庫與旗標都排除於系統備份、裝置轉移與設定匯出。
+- [HomeFolderPreferences](../app/src/main/java/org/iurl/litegallery/HomeFolderPreferences.kt) 以互斥鎖協調讀寫。未釘選且未隱藏時沿用首頁偏好設定，略過 Room 偏好查詢。首次釘選先在 IO 執行緒確認 `home_has_pins` 寫入成功，再交易更新單筆與取回鍵集合。取消時保留其他非預設欄位。交易成功且不再有釘選才清除旗標。中途中止可能讓後續載入多做一次批量查詢，旗標不包含路徑。
+- [首頁](../app/src/main/java/org/iurl/litegallery/MainActivity.kt) 只在當次授權範圍內排序，沿用大量資料夾的背景處理。僅使用釘選時讀取失敗保留上次已知排序、提示下拉重試。寫入失敗不預先變更畫面。重建索引只動衍生資料表。依現有規則，資料庫與旗標都排除於系統備份、裝置轉移與設定匯出。
 - 回退時保留 v5 資料表與遷移，在相容版本停用長按和分區。不要直接安裝僅認得 v4 的版本或清空資料。測試時各版本使用獨立資料庫，沒有讓舊版開啟 v5。
 
 ## 釘選時的等待
