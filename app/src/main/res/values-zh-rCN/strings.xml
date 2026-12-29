@@ -400,10 +400,18 @@
     <!-- Home -->
     <string name="home_overview_label">总览</string>
     <string name="home_overview_unit">段回忆</string>
-    <string name="home_stat_photos">照片</string>
-    <string name="home_stat_videos">视频</string>
-    <string name="home_stat_folders">文件夹</string>
+    <string name="home_stat_photos">照片\u00a0›</string>
+    <string name="home_stat_videos">视频\u00a0›</string>
+    <string name="home_stat_folders">文件夹\u00a0›</string>
     <string name="home_stat_size">大小</string>
+    <string name="home_browse_photos">浏览照片（%1$s）</string>
+    <string name="home_browse_videos">浏览视频（%1$s）</string>
+    <string name="home_search_folders">搜索文件夹（%1$s）</string>
+    <string name="home_no_photos">当前授权范围内没有照片</string>
+    <string name="home_no_videos">当前授权范围内没有视频</string>
+    <string name="home_no_folders">当前没有可浏览的本地媒体文件夹</string>
+    <string name="home_photos_not_granted">尚未授权访问照片</string>
+    <string name="home_videos_not_granted">尚未授权访问视频</string>
     <string name="home_section_folders">文件夹</string>
     <string name="home_sort_recent">最近</string>
     <string name="home_sort_recent_content_description">排序：最近</string>

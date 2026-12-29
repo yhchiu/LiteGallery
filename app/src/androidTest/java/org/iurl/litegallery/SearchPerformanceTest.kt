@@ -6,8 +6,13 @@ import android.graphics.Rect
 import android.graphics.drawable.BitmapDrawable
 import android.os.SystemClock
 import android.util.Log
+import android.view.View
 import android.view.ViewTreeObserver
 import android.widget.ImageView
+import android.widget.TextView
+import androidx.appcompat.widget.SearchView
+import androidx.appcompat.widget.Toolbar
+import androidx.recyclerview.widget.ConcatAdapter
 import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
@@ -532,6 +537,139 @@ class SearchPerformanceTest {
             await("filtered out") { !showsAlbum() }
             scenario.onActivity { search.setQuery("litegallery*", false) }
             await("folder name match") { showsAlbum() }
+        }
+    }
+
+    /** An indexed, fully granted fixture with default sort/grouping. No second full result list. */
+    @Test
+    fun homeQuickFilterMatchesManualQuery() {
+        val mode = args.getString("quickCase")
+        assumeTrue(mode == "images" || mode == "videos")
+        val videos = mode == "videos"
+        val expected = if (videos) args.getString("searchVideos")?.toIntOrNull() ?: 0 else count
+        check(expected > 0)
+        val type = if (videos) MediaTypeFilter.VIDEOS else MediaTypeFilter.IMAGES
+        val actionId = if (videos) R.id.openVideos else R.id.openPhotos
+        val countId = if (videos) R.id.statVideos else R.id.statPhotos
+        val formatted = java.text.NumberFormat.getNumberInstance().format(expected)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            await("ready shortcut") {
+                val home = resumed() as? MainActivity ?: return@await false
+                val action = home.findViewById<View>(actionId) ?: return@await false
+                action.isShown && action.isEnabled && home.findViewById<TextView>(countId).text == formatted
+            }
+            var offset = 0
+            scenario.onActivity { home ->
+                if (args.getString("quickDraft") == "true") {
+                    val item = home.findViewById<Toolbar>(R.id.toolbar).menu.findItem(R.id.action_search)
+                    check(item.expandActionView())
+                    (item.actionView as SearchView).setQuery("missing_file", false)
+                    check(home.findViewById<View>(R.id.searchTypeChip).performClick())
+                } else if (args.getString("quickScroll") == "true") {
+                    // Stress the transition with a scroll and a click in the same main-thread task.
+                    home.findViewById<RecyclerView>(R.id.recyclerView).scrollBy(0, 32)
+                }
+                offset = checkNotNull(home.headerTop())
+                Log.i("QuickFilterTest", "tap=$mode offset=$offset")
+                check(home.findViewById<View>(actionId).performClick())
+            }
+            try {
+                lateinit var actual: List<MediaItemSkeleton>
+                await("complete shortcut results") {
+                    val results = resumed() as? GlobalSearchResultsActivity ?: return@await false
+                    val grid = results.findViewById<RecyclerView>(R.id.recyclerView)
+                    if (!grid.isShown || !results.findViewById<View>(R.id.folderStatsTextView).isShown) {
+                        return@await false
+                    }
+                    actual = (grid.adapter as MediaAdapter).currentList
+                    check(actual.size == expected) { "Expected $expected rows, got ${actual.size}" }
+                    true
+                }
+                val query = checkNotNull(HomeSearchQueryFactory.buildGlobalMediaQuery("", type, null, null))
+                val repo = MediaIndexRepository(instrumentation.targetContext)
+                var checked = 0
+                var done = false
+                runBlocking {
+                    repo.searchMediaStreamed(query, "date_desc").collect { event ->
+                        val page = when (event) {
+                            is LoadEvent.FirstScreen -> event.items
+                            is LoadEvent.Progress -> {
+                                done = event.isFinal
+                                event.deltaItems
+                            }
+                            is LoadEvent.Failed -> throw event.error
+                        }
+                        for (row in page) {
+                            check(row.isVideo == videos && actual[checked] == row) { "Mismatch at $checked" }
+                            checked++
+                        }
+                    }
+                }
+                check(done && checked == expected)
+            } finally {
+                onMain { (resumed() as? GlobalSearchResultsActivity)?.onBackPressedDispatcher?.onBackPressed() }
+            }
+            await("same home position") {
+                val home = resumed() as? MainActivity ?: return@await false
+                val item = home.findViewById<Toolbar>(R.id.toolbar).menu.findItem(R.id.action_search)
+                val card = home.findViewById<View>(R.id.heroOverviewCard) ?: return@await false
+                home.hasWindowFocus() && !item.isActionViewExpanded && card.isShown && home.headerTop() == offset
+            }
+        }
+    }
+
+    private fun MainActivity.headerTop() = findViewById<RecyclerView>(R.id.recyclerView)
+        .findViewHolderForAdapterPosition(0)?.itemView?.top
+
+    @Test
+    fun homeFolderShortcutFocusesAndRestoresOrder() {
+        assumeTrue(args.getString("quickCase") == "folders" && count >= 1000)
+        fun folders(home: MainActivity): List<String> {
+            val grid = home.findViewById<RecyclerView>(R.id.recyclerView)
+            val adapter = (grid.adapter as ConcatAdapter).adapters.filterIsInstance<FolderAdapter>().single()
+            return adapter.currentList.map { it.path }
+        }
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            await("home folders") {
+                val home = resumed() as? MainActivity ?: return@await false
+                val action = home.findViewById<View>(R.id.searchFolders) ?: return@await false
+                action.isShown && action.isEnabled && folders(home).any { it.endsWith("/LiteGalleryBench") }
+            }
+            lateinit var original: List<String>
+            lateinit var search: SearchView
+            scenario.onActivity { home ->
+                original = folders(home)
+                val item = home.findViewById<Toolbar>(R.id.toolbar).menu.findItem(R.id.action_search)
+                if (args.getString("quickDraft") == "true") {
+                    check(item.expandActionView())
+                    (item.actionView as SearchView).setQuery("missing_file", false)
+                    check(home.findViewById<View>(R.id.searchTypeChip).performClick())
+                }
+                check(home.findViewById<View>(R.id.searchFolders).performClick())
+                check(item.isActionViewExpanded)
+                search = item.actionView as SearchView
+                check(search.query.isEmpty() && search.queryHint == home.getString(R.string.search_folders_hint))
+                check(!home.findViewById<View>(R.id.searchTypeChip).isShown)
+            }
+            await("folder input") {
+                search.isShown && search.hasFocus() && (args.getString("searchIme") != "true" ||
+                    android.os.Build.VERSION.SDK_INT < 30 ||
+                    search.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) == true)
+            }
+            scenario.onActivity { search.setQuery("litegallery*", false) }
+            await("only the matching local album and any navigation entries") {
+                val home = resumed() as? MainActivity ?: return@await false
+                folders(home) == original.filter { MediaSourceRegistry.isManaged(it) || it.endsWith("/LiteGalleryBench") }
+            }
+            scenario.onActivity { home ->
+                check(home.findViewById<View>(R.id.searchFolders).performClick())
+                check(search.query.toString() == "litegallery*")
+                check(home.findViewById<View>(R.id.searchClearChip).performClick())
+            }
+            await("restored folder order") {
+                val home = resumed() as? MainActivity ?: return@await false
+                search.query.isEmpty() && folders(home) == original
+            }
         }
     }
 

@@ -400,10 +400,18 @@
     <!-- Home -->
     <string name="home_overview_label">總覽</string>
     <string name="home_overview_unit">段回憶</string>
-    <string name="home_stat_photos">照片</string>
-    <string name="home_stat_videos">影片</string>
-    <string name="home_stat_folders">資料夾</string>
+    <string name="home_stat_photos">照片\u00a0›</string>
+    <string name="home_stat_videos">影片\u00a0›</string>
+    <string name="home_stat_folders">資料夾\u00a0›</string>
     <string name="home_stat_size">大小</string>
+    <string name="home_browse_photos">瀏覽照片（%1$s）</string>
+    <string name="home_browse_videos">瀏覽影片（%1$s）</string>
+    <string name="home_search_folders">搜尋資料夾（%1$s）</string>
+    <string name="home_no_photos">目前授權範圍內沒有照片</string>
+    <string name="home_no_videos">目前授權範圍內沒有影片</string>
+    <string name="home_no_folders">目前沒有可瀏覽的本機媒體資料夾</string>
+    <string name="home_photos_not_granted">尚未授權存取照片</string>
+    <string name="home_videos_not_granted">尚未授權存取影片</string>
     <string name="home_section_folders">資料夾</string>
     <string name="home_sort_recent">最近</string>
     <string name="home_sort_recent_content_description">排序：最近</string>

@@ -400,10 +400,18 @@
     <!-- Home -->
     <string name="home_overview_label">Overview</string>
     <string name="home_overview_unit">memories</string>
-    <string name="home_stat_photos">Photos</string>
-    <string name="home_stat_videos">Videos</string>
-    <string name="home_stat_folders">Folders</string>
+    <string name="home_stat_photos">Photos\u00a0›</string>
+    <string name="home_stat_videos">Videos\u00a0›</string>
+    <string name="home_stat_folders">Folders\u00a0›</string>
     <string name="home_stat_size">Size</string>
+    <string name="home_browse_photos">Browse photos (%1$s)</string>
+    <string name="home_browse_videos">Browse videos (%1$s)</string>
+    <string name="home_search_folders">Search folders (%1$s)</string>
+    <string name="home_no_photos">No photos available with current access</string>
+    <string name="home_no_videos">No videos available with current access</string>
+    <string name="home_no_folders">No local media folders available</string>
+    <string name="home_photos_not_granted">Photo access has not been granted</string>
+    <string name="home_videos_not_granted">Video access has not been granted</string>
     <string name="home_section_folders">Folders</string>
     <string name="home_sort_recent">Recent</string>
     <string name="home_sort_recent_content_description">Sort: Recent</string>

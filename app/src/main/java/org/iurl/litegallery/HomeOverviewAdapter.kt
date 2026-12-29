@@ -6,6 +6,8 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import android.widget.Toast
+import androidx.annotation.StringRes
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.card.MaterialCardView
 import java.text.NumberFormat
@@ -16,21 +18,20 @@ import org.iurl.litegallery.theme.ThemeColorResolver
  * Single-item adapter for the Home screen hero overview (Phase 1).
  *
  * Renders the masthead overview card and the "Folders" section header above the
- * folder grid. Always displays exactly one viewholder, regardless of stat
- * values; an empty state simply shows zeros.
+ * folder grid. A null snapshot keeps all shortcuts inactive during indexing.
  */
 class HomeOverviewAdapter(
-    private val onSortClick: () -> Unit
+    private val onSortClick: () -> Unit,
+    private val onMediaClick: (MediaTypeFilter) -> Unit,
+    private val onFoldersClick: () -> Unit
 ) : RecyclerView.Adapter<HomeOverviewAdapter.HeaderViewHolder>() {
 
-    private var stats: OverviewStats = OverviewStats.EMPTY
-    private var indexing = false
+    private var stats: OverviewStats? = null
     private var sortLabel: String? = null
     private var sortContentDescription: String? = null
 
-    fun submitStats(newStats: OverviewStats, indexing: Boolean = false) {
-        if (stats == newStats && this.indexing == indexing) return
-        this.indexing = indexing
+    fun submitStats(newStats: OverviewStats?) {
+        if (stats == newStats) return
         stats = newStats
         notifyItemChanged(0)
     }
@@ -49,19 +50,22 @@ class HomeOverviewAdapter(
     }
 
     override fun onBindViewHolder(holder: HeaderViewHolder, position: Int) {
-        holder.bind(stats, sortLabel, sortContentDescription, onSortClick, indexing)
+        holder.bind()
     }
 
     override fun getItemCount(): Int = 1
 
     override fun getItemViewType(position: Int): Int = HEADER_VIEW_TYPE
 
-    class HeaderViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
+    inner class HeaderViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
         private val heroCard: MaterialCardView = itemView.findViewById(R.id.heroOverviewCard)
         private val heroInnerLayout: ViewGroup = itemView.findViewById(R.id.heroInnerLayout)
         private val divider: View = itemView.findViewById(R.id.overviewDivider)
         private val totalView: TextView = itemView.findViewById(R.id.overviewTotal)
         private val overviewLabel: TextView = itemView.findViewById(R.id.overviewLabel)
+        private val openPhotos: View = itemView.findViewById(R.id.openPhotos)
+        private val openVideos: View = itemView.findViewById(R.id.openVideos)
+        private val searchFolders: View = itemView.findViewById(R.id.searchFolders)
         private val photosView: TextView = itemView.findViewById(R.id.statPhotos)
         private val videosView: TextView = itemView.findViewById(R.id.statVideos)
         private val foldersView: TextView = itemView.findViewById(R.id.statFolders)
@@ -71,26 +75,59 @@ class HomeOverviewAdapter(
 
         init {
             applyGradientIfAvailable()
+            sortLabelView.setOnClickListener { onSortClick() }
         }
 
-        fun bind(
-            stats: OverviewStats,
-            sortLabel: String?,
-            sortContentDescription: String?,
-            onSortClick: () -> Unit,
-            indexing: Boolean = false
-        ) {
-            overviewLabel.setText(if (indexing) R.string.scanning_for_media else R.string.home_overview_label)
-            totalView.text = if (indexing) "…" else numberFormat.format(stats.totalItems)
-            photosView.text = if (indexing) "…" else numberFormat.format(stats.totalPhotos)
-            videosView.text = if (indexing) "…" else numberFormat.format(stats.totalVideos)
-            foldersView.text = if (indexing) "…" else numberFormat.format(stats.totalFolders)
-            sizeView.text = if (indexing) "…" else Formatter.formatShortFileSize(itemView.context, stats.totalSizeBytes)
+        fun bind() {
+            val snapshot = stats
+            overviewLabel.setText(if (snapshot == null) R.string.scanning_for_media else R.string.home_overview_label)
+            totalView.text = snapshot?.let { numberFormat.format(it.totalItems) } ?: "…"
+            sizeView.text = snapshot?.let { Formatter.formatShortFileSize(itemView.context, it.totalSizeBytes) } ?: "…"
+            bindAction(openPhotos, photosView, snapshot?.totalPhotos, R.string.home_browse_photos,
+                if (snapshot?.totalPhotos == null) R.string.home_photos_not_granted else R.string.home_no_photos
+            ) { onMediaClick(MediaTypeFilter.IMAGES) }
+            bindAction(openVideos, videosView, snapshot?.totalVideos, R.string.home_browse_videos,
+                if (snapshot?.totalVideos == null) R.string.home_videos_not_granted else R.string.home_no_videos
+            ) { onMediaClick(MediaTypeFilter.VIDEOS) }
+            bindAction(searchFolders, foldersView, snapshot?.totalFolders, R.string.home_search_folders,
+                R.string.home_no_folders, onFoldersClick)
             val label = sortLabel ?: itemView.context.getString(R.string.folder_sort_chip_date_desc)
             sortLabelView.text = label
             sortLabelView.contentDescription = sortContentDescription
                 ?: itemView.context.getString(R.string.folder_sort_content_description, label)
-            sortLabelView.setOnClickListener { onSortClick() }
+        }
+
+        private fun bindAction(
+            action: View,
+            value: TextView,
+            count: Int?,
+            @StringRes label: Int,
+            @StringRes unavailable: Int,
+            open: () -> Unit
+        ) {
+            val snapshot = stats
+            val context = itemView.context
+            val text = when {
+                snapshot == null -> "…"
+                count == null -> "—"
+                else -> numberFormat.format(count)
+            }
+            value.text = text
+            action.contentDescription = when {
+                snapshot == null -> context.getString(label, overviewLabel.text)
+                count == null -> context.getString(unavailable)
+                else -> context.getString(label, text)
+            }
+            action.isEnabled = snapshot != null
+            action.setOnClickListener {
+                // The adapter can receive a new snapshot before RecyclerView rebinds.
+                if (snapshot == null || snapshot !== stats) return@setOnClickListener
+                if (count == null || count == 0) {
+                    Toast.makeText(context, unavailable, Toast.LENGTH_SHORT).show()
+                } else {
+                    open()
+                }
+            }
         }
 
         private fun applyGradientIfAvailable() {

@@ -76,14 +76,15 @@ class MediaAccessRegressionTest {
         args.getString("expectedRows")?.toIntOrNull()?.let { check(total == it) }
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             val format = NumberFormat.getNumberInstance()
+            val photoText = if (scope == LocalMediaAccess.VIDEOS) "—" else format.format(photos)
+            val videoText = if (scope == LocalMediaAccess.IMAGES) "—" else format.format(clips)
             await(scenario, "home counts") { home ->
                 val progress = home.findViewById<View>(R.id.progressBar)
                 if (progress.isShown) return@await false
                 if (total == 0 && home.findViewById<View>(R.id.emptyView).isShown) return@await true
                 val photoCount = home.findViewById<TextView>(R.id.statPhotos) ?: return@await false
                 val videoCount = home.findViewById<TextView>(R.id.statVideos) ?: return@await false
-                photoCount.isShown && photoCount.text == format.format(photos) &&
-                    videoCount.text == format.format(clips)
+                photoCount.isShown && photoCount.text == photoText && videoCount.text == videoText
             }
             runBlocking {
                 check(dao.getMediaCount() == total)

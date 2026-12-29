@@ -256,7 +256,12 @@ class MainActivity : AppCompatActivity() {
     
     private fun setupRecyclerView() {
         headerAdapter = HomeOverviewAdapter(
-            onSortClick = { showHomeSortDialog() }
+            onSortClick = ::showHomeSortDialog,
+            onMediaClick = { type ->
+                val submittedAt = if (BuildConfig.DEBUG) SystemClock.elapsedRealtime() else 0L
+                openGlobalSearchResultsIfReady(submittedAt, "", SearchFilterState(typeFilter = type))
+            },
+            onFoldersClick = ::openFolderSearch
         )
         updateHomeSortIndicator()
 
@@ -336,11 +341,7 @@ class MainActivity : AppCompatActivity() {
             override fun onMenuItemActionExpand(item: MenuItem): Boolean {
                 binding.searchFilterRow.visibility = View.VISIBLE
                 updateHomeSearchChips()
-                view.post {
-                    view.requestFocus()
-                    val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-                    imm?.showSoftInput(view.findFocus() ?: view, InputMethodManager.SHOW_IMPLICIT)
-                }
+                focusHomeSearch(view)
                 return true
             }
 
@@ -352,12 +353,38 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
+    private fun focusHomeSearch(view: SearchView) {
+        view.post {
+            if (searchView !== view || searchMenuItem?.isActionViewExpanded != true) return@post
+            view.requestFocus()
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.showSoftInput(view.findFocus() ?: view, InputMethodManager.SHOW_IMPLICIT)
+        }
+    }
+
+    private fun openFolderSearch() {
+        val item = searchMenuItem ?: return
+        val view = searchView ?: return
+        if (!item.isActionViewExpanded) {
+            folderSearch = true
+            if (!item.expandActionView()) folderSearch = false
+            return
+        }
+        if (!folderSearch) {
+            // A file name or media filter should not hide folders on entry.
+            clearHomeSearch(collapseSearchView = false)
+            folderSearch = true
+            updateHomeSearchChips()
+        }
+        focusHomeSearch(view)
+    }
+
     private fun submitHomeSearchFromView(view: SearchView) {
         val submittedAt = if (BuildConfig.DEBUG) SystemClock.elapsedRealtime() else 0L
         currentHomeSearchName = view.query?.toString().orEmpty()
         if (folderSearch) {
             filterHomeFolders()
-        } else if (openGlobalSearchResultsIfReady(submittedAt)) {
+        } else if (openGlobalSearchResultsIfReady(submittedAt, currentHomeSearchName, currentHomeFilters)) {
             // The results window takes focus. Avoid starting an IME transition in the
             // outgoing window as well. Returning here already collapses the search.
             return
@@ -413,16 +440,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun buildGlobalMediaQueryOrNull(normalizedName: String): MediaSearchQuery? {
-        return HomeSearchQueryFactory.buildGlobalMediaQuery(
-            normalizedName = normalizedName,
-            typeFilter = currentHomeFilters.typeFilter,
-            dateRange = currentHomeFilters.dateRange,
-            sizeRangeBytes = currentHomeFilters.sizeRangeBytes,
-            details = currentHomeFilters.details
-        )
-    }
-
     private fun filterHomeFolders() {
         if (accessScope != null && currentHomeFolders.isNotEmpty()) {
             applyHomeDisplayTransform(scrollToTop = true)
@@ -455,9 +472,18 @@ class MainActivity : AppCompatActivity() {
         currentHomeSearchName.isNotBlank() ||
             currentHomeFilters != SearchFilterState()
 
-    private fun openGlobalSearchResultsIfReady(submittedAt: Long): Boolean {
-        val normalizedName = NameMatcher.normalizePattern(currentHomeSearchName)
-        val query = buildGlobalMediaQueryOrNull(normalizedName)
+    private fun openGlobalSearchResultsIfReady(
+        submittedAt: Long,
+        name: String,
+        filters: SearchFilterState
+    ): Boolean {
+        val query = HomeSearchQueryFactory.buildGlobalMediaQuery(
+            normalizedName = NameMatcher.normalizePattern(name),
+            typeFilter = filters.typeFilter,
+            dateRange = filters.dateRange,
+            sizeRangeBytes = filters.sizeRangeBytes,
+            details = filters.details
+        )
         if (query == null) {
             android.widget.Toast.makeText(
                 this,
@@ -469,12 +495,12 @@ class MainActivity : AppCompatActivity() {
 
         val intent = GlobalSearchResultsActivity.createIntent(
             context = this,
-            nameQuery = currentHomeSearchName,
-            typeFilter = currentHomeFilters.typeFilter,
-            dateRange = currentHomeFilters.dateRange,
-            sizeRangeBytes = currentHomeFilters.sizeRangeBytes,
+            nameQuery = name,
+            typeFilter = query.typeFilter,
+            dateRange = query.dateRange,
+            sizeRangeBytes = query.sizeRangeBytes,
             indexedMediaTotalCount = currentHomeIndexedMediaTotalCount,
-            details = currentHomeFilters.details
+            details = query.details
         )
         if (BuildConfig.DEBUG) intent.putExtra(GlobalSearchResultsActivity.DEBUG_HOME_START, submittedAt)
         folderViewLauncher.launch(intent)
@@ -611,7 +637,7 @@ class MainActivity : AppCompatActivity() {
                     mediaScanner.folderPreviews.collect { folders ->
                         if (folders.isNotEmpty() && accessScope == LocalMediaAccess.scope(this@MainActivity)) {
                             currentHomeFolders = folders + sourceEntries
-                            headerAdapter.submitStats(OverviewStats.EMPTY, indexing = true)
+                            headerAdapter.submitStats(null)
                             applyHomeDisplayTransform(scrollToTop = false)
                         }
                     }
@@ -657,7 +683,7 @@ class MainActivity : AppCompatActivity() {
         currentHomeFolders = emptyList()
         currentHomeIndexedMediaTotalCount = 0
         folderAdapter.submitList(emptyList())
-        headerAdapter.submitStats(OverviewStats.EMPTY)
+        headerAdapter.submitStats(null)
         FolderMediaRepository.clear()
         MediaMetadataCache.clear()
     }
@@ -844,7 +870,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun buildOverviewStats(scannedFolders: List<MediaFolder>): OverviewStats {
-        if (scannedFolders.isEmpty()) return OverviewStats.EMPTY
         var photos = 0
         var videos = 0
         var size = 0L
@@ -855,8 +880,8 @@ class MainActivity : AppCompatActivity() {
         }
         return OverviewStats(
             totalItems = photos + videos,
-            totalPhotos = photos,
-            totalVideos = videos,
+            totalPhotos = if (accessScope == LocalMediaAccess.VIDEOS) null else photos,
+            totalVideos = if (accessScope == LocalMediaAccess.IMAGES) null else videos,
             totalFolders = scannedFolders.size,
             totalSizeBytes = size
         )

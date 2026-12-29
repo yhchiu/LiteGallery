@@ -74,17 +74,23 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
+            android:layout_marginTop="8dp"
             android:orientation="horizontal"
             android:weightSum="4">
 
             <LinearLayout
+                android:id="@+id/openPhotos"
+                android:background="?attr/selectableItemBackground"
+                android:focusable="true"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
+                android:gravity="center_vertical"
+                android:minHeight="48dp"
                 android:orientation="vertical">
 
                 <TextView
+                    android:importantForAccessibility="no"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="@string/home_stat_photos"
@@ -92,6 +98,7 @@
                     android:textColor="?attr/colorOnSurfaceVariant" />
 
                 <TextView
+                    android:importantForAccessibility="no"
                     android:id="@+id/statPhotos"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
@@ -103,12 +110,18 @@
             </LinearLayout>
 
             <LinearLayout
+                android:id="@+id/openVideos"
+                android:background="?attr/selectableItemBackground"
+                android:focusable="true"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
+                android:gravity="center_vertical"
+                android:minHeight="48dp"
                 android:orientation="vertical">
 
                 <TextView
+                    android:importantForAccessibility="no"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="@string/home_stat_videos"
@@ -116,6 +129,7 @@
                     android:textColor="?attr/colorOnSurfaceVariant" />
 
                 <TextView
+                    android:importantForAccessibility="no"
                     android:id="@+id/statVideos"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
@@ -127,12 +141,18 @@
             </LinearLayout>
 
             <LinearLayout
+                android:id="@+id/searchFolders"
+                android:background="?attr/selectableItemBackground"
+                android:focusable="true"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
+                android:gravity="center_vertical"
+                android:minHeight="48dp"
                 android:orientation="vertical">
 
                 <TextView
+                    android:importantForAccessibility="no"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="@string/home_stat_folders"
@@ -140,6 +160,7 @@
                     android:textColor="?attr/colorOnSurfaceVariant" />
 
                 <TextView
+                    android:importantForAccessibility="no"
                     android:id="@+id/statFolders"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
@@ -154,6 +175,8 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
+                android:gravity="center_vertical"
+                android:minHeight="48dp"
                 android:orientation="vertical">
 
                 <TextView
