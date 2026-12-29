@@ -52,6 +52,7 @@ Both editions share all local-gallery functionality; only the optional network-s
 - **Fast media scanning** - Quickly scan and display all your media files
 
 ### Search and filters
+- Tap **Photos** or **Videos** in the home overview to browse everything of that type you can access locally. Tap **Folders** to search the loaded folder names. The shortcuts become available when indexing finishes.
 - On the home screen, tap Search and submit a filename or combine filters. Use `*` as a wildcard, for example `IMG*` or `*.jpg`. Tap **All media** to switch to folder names.
 - Filter by media type, modified date or size. **More filters** lets you choose one folder, an extension, video length, minimum resolution or orientation. Dimensions and duration come from the existing local index. Unknown values are excluded when a filter requires them.
 - Open a photo as soon as it appears. When the rest of the results are ready, swipe through the matches. In a folder, clear search to return to the full album.
@@ -171,6 +172,8 @@ LiteGallery uses JVM and Robolectric tests under `app/src/test` and `app/src/tes
 The [P0 follow-up](docs/p0-search-overlap.md) compares initial search scheduling, first-time indexing and scrolling on the 100,000-photo fixture. It separates the first batch submitted to the grid from the first visible thumbnail.
 
 The [grid rendering report](docs/first-screen-performance.md) covers thumbnail clipping, first-frame timing, short and long scroll checks, and Viewer recovery when Android destroys the folder screen during loading. The [memory and storage report](docs/p0-memory-and-sources.md) compares two 30-minute runs and documents changes to selected photos and removable storage. The [large album and playback report](docs/p0-browsing.md) includes 30-minute album rotation and local video tests, memory diagnostics, and indexing and scrolling measurements. The [album tuning report](docs/p0-album-tuning.md) compares allocations, memory after collection, fixed-distance scrolling, cold starts, and search latency. The [grid sizing report](docs/p0-grid-sizing.md) measures thumbnail preload matches and checks that a closed grid can release an evicted album.
+
+The [home shortcut report](docs/home-quick-filters.md) checks result order, access changes and startup cost on a large library.
 
 ### Run all unit tests
 

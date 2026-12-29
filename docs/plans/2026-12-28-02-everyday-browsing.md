@@ -8,7 +8,7 @@
 
 ### A　統計卡片快速入口
 
-[HomeOverviewAdapter](../../app/src/main/java/org/iurl/litegallery/HomeOverviewAdapter.kt) 已顯示總數、照片、影片、資料夾、容量與排序，只有排序提供點擊回呼。[MainActivity](../../app/src/main/java/org/iurl/litegallery/MainActivity.kt) 已分開本機統計與虛擬入口。[HomeSearchQueryFactory](../../app/src/main/java/org/iurl/litegallery/HomeSearchQueryFactory.kt) 可建立只有類型的查詢，完全空白會回傳 null。
+[HomeOverviewAdapter](../../app/src/main/java/org/iurl/litegallery/HomeOverviewAdapter.kt) 原先只允許點擊排序。02A 增加照片、影片及資料夾入口，詳見[實作及驗證紀錄](../home-quick-filters.md)。[MainActivity](../../app/src/main/java/org/iurl/litegallery/MainActivity.kt) 已分開本機統計與虛擬入口。[HomeSearchQueryFactory](../../app/src/main/java/org/iurl/litegallery/HomeSearchQueryFactory.kt) 可建立只有類型的查詢，完全空白會回傳 null。
 
 | 點擊 | 目的地及返回行為 |
 | --- | --- |
@@ -66,12 +66,13 @@
 
 | 批次 | 預計修改 | 預計新增 |
 | --- | --- | --- |
-| A | `MainActivity.kt`、`HomeOverviewAdapter.kt`、`header_home_overview.xml`、`HomeSearchQueryFactory.kt` | `HomeQuickFilterTest.kt` |
+| A | `MainActivity.kt`、`HomeOverviewAdapter.kt`、`header_home_overview.xml`、`OverviewStats.kt`、三語系字串、`SearchPerformanceTest.kt`、`MediaAccessRegressionTest.kt`。沿用 `HomeSearchQueryFactory.kt` | `HomeQuickFilterTest.kt` |
 | B、C | `MediaIndexDatabase.kt`、`FolderAdapter.kt`、`HomeFolderSorter.kt`、`FolderViewActivity.kt`、`SettingsActivity.kt`、`pref_display.xml` | `FolderPreferenceDao.kt`、`FolderPreferences.kt`、`PersonalMediaChange.kt`、`FolderPositionStore.kt`、`FolderAnchorResolver.kt`、管理與封面選擇介面 |
 | D | `MediaViewerActivity.kt`、`VideoViewHolder.kt`、`MediaViewerAdapter.kt`、`pref_video.xml` | `PlaybackSessionController.kt`、`ViewerGestureController.kt`、`PlaybackHistoryDao.kt`、`PlaybackHistoryActivity.kt` 與版面 |
 | E | Plus `NetworkBrowseActivity.kt`、`NetworkConfigStore.kt`、`SmbClient.kt`、`NfsFileClient.kt`、`activity_network_browse.xml` | Plus `NetworkShortcutStore.kt`、`RemoteLocation.kt`、`NetworkShortcutTest.kt` |
 
-- [ ] A　核對照片、影片結果與現有同條件查詢逐筆一致。點擊前新增分類 SQL／掃描均為 0，索引中與無權限不顯示假數字。
+- [x] A　核對照片、影片結果與現有同條件查詢逐筆一致。點擊前新增分類 SQL／掃描均為 0，索引中與無權限不顯示假數字。見[首頁驗證紀錄](../home-quick-filters.md)。
+- [ ] A　補驗低記憶體實機的首次可點封面、捲動後立即點擊與短滑 P95。模擬器的短滑首輪超標，獨立複測通過。
 - [ ] B　測空表升級、重建不清偏好、同名資料夾、全隱藏、預覽切換、重排中斷、移除封面及撤權。記錄有／無偏好時的首次可點封面時間。
 - [ ] C　測十萬張的頭、中、尾、六種排序與各分組。覆蓋新增照片、目標消失、旋轉、返回、快捲與搜尋清除。每次進入最多自動定位一次，無額外媒體讀取。
 - [ ] D　測共用播放器跳頁、播畢、短片、精確拖曳、旋轉、重開程序、關閉歷史與清空競態。檢查寫入次數、首幀與網路播放回歸，禁止每秒落盤。
