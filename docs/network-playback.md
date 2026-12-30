@@ -1,6 +1,8 @@
 # Network playback checks for LiteGallery Plus
 
-`NetworkPlaybackTest` runs the real viewer against read-only SMB and NFSv3 shares. It skips unless the instrumentation argument `share` is set to `smb` or `nfs`. Use a dedicated Android emulator with no existing bookmark for the test protocol on `10.0.2.2`. The test creates a temporary guest or NFS bookmark and removes it on exit.
+`NetworkPlaybackTest` runs the real viewer against read-only SMB and NFSv3 shares. It skips unless the instrumentation argument `share` is set to `smb` or `nfs`. Use a dedicated Android emulator with no existing saved connection for the test protocol on `10.0.2.2`. The test creates a temporary guest or NFS connection and removes it on exit.
+
+Add `-e shortcutRoute true` to exercise folder shortcuts with the same playback checks. This option also verifies that each photo and video retains the selected connection in its path. See the [shortcut checks](nas-shortcuts.md) for the separate UI and identity tests.
 
 ## Test setup
 

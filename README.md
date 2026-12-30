@@ -74,8 +74,9 @@ While the feature is on, use the folder's overflow menu to clear its saved posit
 - **NFS browsing** - Browse photos and videos on NFSv3 exports (auto-lists server exports; the NAS must allow connections from non-privileged ports)
 - **Streaming playback** - Stream videos directly from a share with seek support
 - **Saved servers** - Use a guest or named SMB account, or an NFS export with optional UID/GID.
+- **Favorite folders** - Open a saved SMB share or NFS export and tap the star to save the current folder. Rename, reorder, or remove shortcuts without changing the server. If a connection disappears, select a replacement before opening the shortcut.
 - **SMB passwords** - Save an encrypted password using Android Keystore, or choose **Connect once** for a share. If saving fails, you can retry or connect just for this visit. Returning to the server list ends a one-time login.
-- **Upgrading** - Open Network Shares to migrate older saved passwords. If the device cannot protect an old password, the bookmark is kept and you will be asked to enter the password again. A storage error means migration could not be confirmed. Restart and check the saved servers. Settings exports exclude server credentials.
+- **Upgrading** - Open Network Shares to migrate older saved passwords. If the device cannot protect an old password, the saved connection is kept and you will be asked to enter the password again. A storage error means migration could not be confirmed. Restart and check the saved servers. Settings exports exclude server credentials.
 
 ### File Management
 - **Quick rename** - Easily rename files with prefix/suffix shortcuts
