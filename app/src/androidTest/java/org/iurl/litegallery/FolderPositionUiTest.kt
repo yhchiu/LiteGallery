@@ -141,7 +141,8 @@ class FolderPositionUiTest {
     @Test
     fun positions() {
         val mode = InstrumentationRegistry.getArguments().getString("positionUi")
-        assumeTrue(mode in listOf("seed", "fast", "race", "rotate", "resume", "reset", "enable", "disable", "changes"))
+        assumeTrue(mode in listOf("seed", "fast", "race", "rotate", "resume", "reset", "enable", "disable", "changes",
+            "frame", "frameMiss"))
         check(LocalMediaAccess.scope(context).fullLibrary)
         val entry = runBlocking { MediaIndexRepository(context).getFolders().single { it.path == folder } }
         check(entry.itemCount == 100_000)
@@ -152,6 +153,10 @@ class FolderPositionUiTest {
                 waitFor("cleared test positions") { saved() == null }
             }
             "changes" -> mediaChanges()
+            "frame", "frameMiss" -> {
+                check(Build.VERSION.SDK_INT >= 30)
+                restoreFrame(mode == "frameMiss")
+            }
             "seed" -> seed()
             "enable", "disable" -> {
                 val on = mode == "enable"
@@ -162,6 +167,33 @@ class FolderPositionUiTest {
             "race" -> delayedRestore()
             "rotate" -> rotationAndFlatList()
             "resume" -> restoreAndClear()
+        }
+    }
+
+    /** One new process per trace after seed. Only the disposable hint changes in the miss case. */
+    @androidx.annotation.RequiresApi(30)
+    private fun restoreFrame(miss: Boolean) {
+        val original = checkNotNull(saved())
+        check(prefs.getBoolean(REMEMBER_POSITIONS, false) && original.adapterHint > 50_000)
+        val target = FolderScrollTarget(original.adapterHint, original.offsetPx)
+        val stored = if (miss) original.copy(adapterHint = original.adapterHint - 1) else original
+        val probe = FolderPositionFrameProbe(original) { grid ->
+            val adapter = grid.adapter as? GroupedMediaAdapter
+            val item = adapter?.currentList?.getOrNull(original.adapterHint) as? FolderDisplayItem.Media
+            item?.skeleton?.id == original.mediaStoreId && grid.target() == target
+        }
+        try {
+            if (miss) runBlocking { dao.save(stored) }
+            probe.start()
+            album().use { screen ->
+                probe.awaitCommit()
+                SystemClock.sleep(400)
+                screen.awaitGrid("stable after restore") { it == target }
+            }
+            check(saved() == stored)
+        } finally {
+            probe.close()
+            if (miss) runBlocking { dao.save(original) }
         }
     }
 
