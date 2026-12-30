@@ -220,10 +220,10 @@ class FolderPositionUiTest {
             val publish = ContentValues().apply { put(MediaColumns.IS_PENDING, 0) }
             check(resolver.update(uri, publish, null, null) == 1)
         }
+        val repo = MediaIndexRepository(context)
         fun sync() {
             // MediaProvider can still advance its generation just after publishing JPEGs.
             // Exercise the indexed path only after a stable checkpoint, as on a later visit.
-            val repo = MediaIndexRepository(context)
             waitFor("published album of ${created.size} images") {
                 val found = runBlocking { repo.getFolders() }.singleOrNull { it.name == key }
                     ?: return@waitFor false
@@ -234,14 +234,28 @@ class FolderPositionUiTest {
             }
         }
 
+        // A later MediaStore change can invalidate even a verified index during launch.
+        // Reopen only on proven source churn, never retry a failed position assertion.
+        fun <T> indexedAlbum(label: String, action: (ActivityScenario<FolderViewActivity>) -> T): T {
+            repeat(3) {
+                sync()
+                val checkpoint = repo.readMediaStoreCheckpoint()
+                album().use { screen ->
+                    screen.awaitGrid(label)
+                    if (FolderMediaRepository.getCompleteSkeleton(folder)?.stamp != null) return action(screen)
+                    check(repo.readMediaStoreCheckpoint() != checkpoint ||
+                        !runBlocking { repo.canFilterMetadata(folder) }) { "Stable album bypassed Room" }
+                    android.util.Log.i("PositionUi", "Source changed during $label, reopening after sync")
+                }
+            }
+            error("MediaStore did not settle during $label")
+        }
+
         try {
             settings(R.string.folder_positions_title)
             repeat(64) { insert("base-$it.jpg") }
-            sync()
-            check(saved() == null)
-            val original = album().use { screen ->
-                screen.awaitGrid("new album")
-                checkNotNull(FolderMediaRepository.getCompleteSkeleton(folder)?.stamp)
+            val original = indexedAlbum("new album") { screen ->
+                check(saved() == null)
                 screen.onActivity { it.grid().swipe() }
                 screen.awaitGrid("new album swipe") { it.adapterPosition > 1 }
             }
@@ -254,8 +268,7 @@ class FolderPositionUiTest {
             // Cross a whole second so the new row sorts ahead of every original item.
             SystemClock.sleep(1100)
             repeat(row.spanCount) { insert("new-$it.jpg") }
-            sync()
-            album().use { screen ->
+            indexedAlbum("added photos") { screen ->
                 val shifted = original.copy(adapterPosition = original.adapterPosition + row.spanCount)
                 screen.awaitGrid("new photos shift the saved row") { it == shifted }
                 screen.onActivity {
@@ -269,17 +282,14 @@ class FolderPositionUiTest {
             check(resolver.delete(photo, null, null) == 1)
             created.remove(photo)
             insert(filename.substringAfterLast('/'))
-            sync()
-            val replacement = runBlocking {
-                MediaIndexDatabase.getInstance(context).mediaIndexDao().getMediaInFolder(folder)
-                    .single { it.path == filename }
-            }
-            check(replacement.mediaStoreId != row.mediaStoreId)
             val wrongTarget = CountDownLatch(1)
             FolderPositionController.beforeApplyForTest = { wrongTarget.countDown() }
-            album().use { screen ->
-                screen.awaitGrid("replacement loaded")
-                checkNotNull(FolderMediaRepository.getCompleteSkeleton(folder)?.stamp)
+            indexedAlbum("replacement loaded") { screen ->
+                val replacement = runBlocking {
+                    MediaIndexDatabase.getInstance(context).mediaIndexDao().getMediaInFolder(folder)
+                        .single { it.path == filename }
+                }
+                check(replacement.mediaStoreId != row.mediaStoreId)
                 check(!wrongTarget.await(2, TimeUnit.SECONDS))
                 check(screen.awaitGrid("same path replacement stays at top").adapterPosition == 1)
             }
