@@ -2,7 +2,20 @@
 
 2026-12-30 ・ [日常操作計畫](plans/2026-12-28-02-everyday-browsing.md) ・ [共用驗收條件](plans/2026-12-28-roadmap.md)
 
-**本次只完成資料層和位置換算。** 首頁、相簿、Viewer 和設定頁都維持原行為。安裝後不會自動儲存或還原位置。現有的 `savedListState` 繼續負責清除搜尋時回到原處。
+**預設關閉。** 在 Android 11 以上的「設定 → 顯示設定」啟用「記住各資料夾的瀏覽位置」。在符合條件的本機相簿捲動並停下來，離開時會記住第一個可見媒體。下次開啟同一相簿，等完整清單就緒且身分核對成功才定位。若先碰觸網格或開始快捲，就留在使用者選的位置。
+
+- 在已啟用的本機相簿開啟更多選單，確認「清除此資料夾的瀏覽位置」後，當前畫面留在原處。再捲動並離開才會留下新紀錄。
+- 關閉功能後停止跨次記錄及還原，舊資料保留。隨時可從「顯示設定」確認「清除所有資料夾的瀏覽位置」。兩種清除都不會刪除媒體或改動資料夾偏好。
+- 既有系統備份與裝置轉移規則排除資料庫及共用偏好。手動設定匯出也排除開關與位置。[匯入測試](../app/src/test/java/org/iurl/litegallery/SettingsExportImportHelperTest.kt)驗證即使設定檔明列啟用，匯入仍會略過。
+
+## 相簿畫面的處理順序
+
+1. [FolderViewActivity](../app/src/main/java/org/iurl/litegallery/FolderViewActivity.kt) 建立時檢查本機路徑、系統版本和開關。功能關閉時不建立控制器、不增加捲動監聽、不查位置表。沒有新增首頁工作、媒體掃描或背景排程。
+2. [FolderPositionController](../app/src/main/java/org/iurl/litegallery/FolderPositionController.kt) 只保留最後一批的憑證與筆數，去掉可能參照整個來源的 `deltaItems`。等同一次提交完成，且畫面仍在前景、沒有搜尋或更新時才非同步讀取。清單顯示不等資料庫。讀取完成再核對顯示內容、配置、索引發布序號和畫面狀態。使用者觸碰、開始快捲、展開搜尋、變更檢視、排序或分組、刷新、開啟 Viewer 或離開都會取消還原。
+3. 計算偏移時，從列頂端扣除外邊距及內容上方留白。快捲若仍在等待排版，下一次預繪才擷取。只有手動捲動停止或快捲結束才更新候選。旋轉與畫面重建優先採用當前畫面的小型狀態，核對來源、世代、位置、類型、ID、排序與分組。驗證失敗不再嘗試較舊的磁碟紀錄。清除搜尋仍用原有 `savedListState`。
+4. [FolderPositionActions](../app/src/main/java/org/iurl/litegallery/FolderPositionActions.kt) 依序處理 `onPause` 提交與清除，從應用程式取得資料庫，寫入交易在背景完成。立即重開會在定位前等待前一筆提交。關閉畫面時解除監聽與清單參照。寫入或清除失敗顯示提示，使用者可再操作一次。
+
+**已知限制**　若滑動尚未停下就退出，只會保留上次停穩的候選。若程序在寫入完成前被強制結束，最新位置可能遺失。這項取捨能避免逐幀寫入、離開時阻塞主執行緒或排入常駐工作。
 
 ## 如何認出同一個項目
 
@@ -39,7 +52,7 @@
 - 現有[備份規則](../app/src/main/res/xml/backup_rules.xml)與[資料轉移規則](../app/src/main/res/xml/data_extraction_rules.xml)排除資料庫。手動設定匯出沒有包含位置。未改第三方依賴或權限。
 - 回退時保留 v6 結構，以相容版本關閉入口。不要直接以僅支援 v5 的 APK 開啟 v6 資料庫，也不可刪除整個媒體庫檔案解決版本差異。
 
-## 測試與觀察
+## 接上相簿前的資料層測試
 
 `16561b4` 的 Core 和 Plus 已在遠端建置 Debug、Release 及 Android 測試 APK。兩個 Core APK 均未宣告 `INTERNET` 和 `ACCESS_NETWORK_STATE`。兩版 Release 的 R8 移除清單都包含 `FolderPositionStore`、`FolderPositionGrid` 及 `FolderAnchorResolver`。資料庫仍有 v6 建表與驗證程式。
 
@@ -80,10 +93,64 @@ adb shell am instrument -w -e positionRun "$run" \
 
 中位數增加 **0.09%**，本次未啟用時的對照符合 3% 門檻。每組樣本少，每版 P95 等於最大值。正式樣本不含首次遷移，`TotalTime` 也不代表首張縮圖可點或實機顯示時間。
 
-## 接上相簿前的檢查表
+## 接上相簿後的驗證
 
-- [ ] 加入預設關閉的設定與清除入口。關閉時停止擷取、取消在途工作，提供清除全部。清除失敗須可重試。沒有明確啟用前不要建立 Visit、讀位置表或新增捲動監聽。
-- [ ] 把最後一批憑證、完整清單、排序、分組及顯示世代綁在同一次提交。先顯示正常首屏，不等還原。只在該次提交仍有效時使用 `scrollToPositionWithOffset`。
-- [ ] 旋轉、指定目標、返回 Viewer、開始手動或快速捲動、變更排序分組、搜尋及刷新的優先權較高。呼叫 `cancelRestore` 並取消對應工作。套用結果前再次核對生命週期、顯示世代及授權。不要將自動定位或搜尋結果當成新的捲動候選。
-- [ ] 只擷取第一個可見媒體相對內容區域的頂端偏移。離開時用能完成最後提交的工作範圍處理寫入，協調同一相簿跨畫面重開與寫入的順序。另測強制結束、磁碟滿與清除競態。
-- [ ] 量測開關兩種狀態的首屏、實際定位幀、首次建庫、冷啟動、搜尋及長短滑。保留[固定短滑及首屏等待的實機待驗項目](order-performance-check.md)。本輪未重跑首次建庫 P95、一般相簿捲動、搜尋或長時間記憶體測試。
+`9e9c651` 的 Core 與 Plus 均在遠端建置 Debug、Release 與 Android 測試 APK。兩版單元測試各 356、444 項，全數通過，沒有略過。Core Debug 與 Release 仍無 `INTERNET`、`ACCESS_NETWORK_STATE`。兩版 Release 保留控制器，R8 移除 Debug 專用的還原等待點。
+
+### 實際操作
+
+使用同規格的 Android 14 唯讀模擬器，開啟有完整讀取權限的 10 萬張測試相簿。每個模式分開執行，跨次保留應用程式資料。**只在可丟棄的專用環境執行**，[FolderPositionUiTest](../app/src/androidTest/java/org/iurl/litegallery/FolderPositionUiTest.kt) 會變更開關及清除位置。開始前應使用預設分組、排序、關閉位置開關且無紀錄。確認每次輸出含實際執行標記 `:.` 及 `OK (1 test)`，另核對 `PositionUi` 和 `IndexPerf`。
+
+```sh
+pkg=org.iurl.litegallery
+for mode in seed fast race rotate resume changes; do
+  adb shell am instrument -w -e positionUi "$mode" \
+    -e class "$pkg.FolderPositionUiTest" \
+    "$pkg.test/androidx.test.runner.AndroidJUnitRunner"
+done
+```
+
+| 模式 | Core 與 Plus 結果 |
+| --- | --- |
+| seed | 關閉時捲動不寫入。從設定打開，快捲再手滑，離開前沒有落盤，離開後儲存 adapter 位置 62,165、偏移 −139 px |
+| fast | 新程序還原相同位置及偏移。回到頂端後只拖快捲條並放開，記住位置 62,159、偏移 0 |
+| race | 刻意暫停讀取後的套用，手滑到位置 7、偏移 −102 px，解除暫停仍留在原處。搜尋 `IMG_0001*` 再清除也留在該處 |
+| rotate | 將畫面移到位置 40,000、偏移 −33 px，實際切換橫向再回直向。兩次寬度變更都顯示同一媒體，偏移歸零。取消分組後捲動、改為檔名排序會回頂端，原分組不套用無分組紀錄 |
+| resume | 從 Viewer 返回保留位置。畫面重建保留位置 40,000、偏移 −28 px。清除單一資料夾不跳動，重新捲動可再儲存。關閉後從頂端開啟，捲動不覆寫，仍可清除全部 |
+| changes | 在獨立測試相簿放入 64 張測試圖。新增 3 張後位置從 7 變為 10，仍是同一個 ID、路徑及 −102 px 偏移。再刪除原圖並寫入同名新圖，ID 已變，畫面留在頂端 |
+
+第一次測新相簿時，日誌顯示 `source=folderStore`。即時清單沒有已驗證的索引憑證，離開不會儲存，測試因此逾時。改由測試等待索引穩定，核對 Room 憑證後再操作。兩版均從 Room 依序讀到 64、67、67 筆，清理後位置表為空，測試資料庫回到原先的 100,001 筆。正式版沒有為此增加等待、重查或重試。**新拍攝或移入照片後的首次開啟，若走即時來源，該次就不會定位。**
+
+另外在開啟功能時執行 [P0RegressionTest](../app/src/androidTest/java/org/iurl/litegallery/P0RegressionTest.kt) 的 `switchingGroupingDropsInactiveRowsAndPreservesOrder` 及 `destroyedAlbumReleasesRows`。兩版都通過。關閉相簿並移除快照後，回收檢查的 `displayRows` 與 `snapshotRows` 都是 0。這項檢查只涵蓋指定的弱參照。
+
+### 十萬張相簿短滑
+
+[逐輪資料](folder-position-scroll.csv)來自同一個 Plus Debug APK（SHA-256 前 12 碼 `6247cf5d9854`），Android 14 x86_64、4 vCPU、SwiftShader、720 × 1280、320 dpi，應用程式 heap 成長上限 192 MiB。測試相簿有 100,000 張圖片，Room 另有一張 App 目錄的圖片。只開啟相簿。停掉 Gradle 後依序關、開、開、關，用 `positionUi disable` 或 `enable` 設定。只安裝一次，沿用同一套縮圖快取。每組暖身 1 次（`iteration=0`）再測 5 次。
+
+每輪強制停止程序，在隔離測試庫中清除該合成相簿的舊位置，讓每次都從相同頂端開始。執行下列測試，完整清單就緒後等待 2 秒。重設 `gfxinfo` 後在 x=360 處由 y=1,040 滑到 922，正反向各 10 次，每次 60 ms，間隔 300 ms。最後等 1 秒，再讀取幀時間。逐輪核對同一程序只從 Room 讀取一次，共 21 次分頁，媒體筆數為 100,000。另在結束後讀取位置表的列數（`after`）。
+
+```sh
+adb shell am instrument -w -e p0Images 100000 -e p0Motion short \
+  -e class "$pkg.P0RegressionTest#indexedScroll" \
+  "$pkg.test/androidx.test.runner.AndroidJUnitRunner"
+```
+
+| 中位數 | 關閉，10 次 | 開啟，10 次 | 變化 |
+| --- | ---: | ---: | ---: |
+| 每輪捲動 P95（ms） | 42 | 42 | 0% |
+| 每輪捲動 P99（ms） | 75 | 71 | -5.33% |
+| 每輪慢幀比例（%） | 5.53 | 4.17 | -1.36 個百分點 |
+| 滑動距離（px） | 7791 | 7943 | +1.95% |
+| 首張可見縮圖預繪（ms） | 1323 | 1231 | -6.95% |
+| 完整清單提交（ms） | 2187 | 2123.5 | -2.9% |
+| 捲動後 PSS（KiB） | 145174 | 145482 | +0.21% |
+| 量測區間內配置（bytes） | 4300672 | 4348952 | +1.12% |
+
+**短滑 P95 持平。** 關閉時各輪 P95 為 36–57 ms，開啟時為 36–53 ms。含暖身在內，關閉後各輪位置表均為 0 筆，開啟時離開後均為 1 筆。首張縮圖預繪自畫面建立起算，完整提交自載入起算，兩者都沒有量到最終顯示幀。每輪 PSS 只取相簿開啟中的單點。
+
+這輪只比較同一版開關切換與沒有舊位置時的短滑。手勢產生的慣性距離有差異，單輪首批耗時也介於 38–763 ms，不能從這批數據推論功能加快載入或降低慢幀率。仍須以舊版為基準驗證未啟用的成本，並補測有紀錄的定位幀、長滑和實機。
+
+## 後續驗收
+
+- [ ] 以舊版為基準，量測開關兩種狀態的冷啟動、首次建庫、搜尋、長滑、已有紀錄時的定位幀與長時間記憶體。保留[固定短滑及首屏等待的實機待驗項目](order-performance-check.md)。
+- [ ] 在裝置上驗證強制結束、磁碟滿及快速清除與重開。資料層已有交易失敗和清除競態測試，畫面層仍需確認錯誤提示及重試。

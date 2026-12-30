@@ -36,7 +36,7 @@ Both editions share all local-gallery functionality; only the optional network-s
 - ✅ **No background services** - No sneaky background activities
 - ✅ **Only storage permissions** - We only access what's necessary to show your media
 - ✅ **No ads, no tracking** - 100% ad-free and tracker-free
-- ✅ **No data collection** - We don't collect, store, or share any personal information
+- ✅ **No data collection** - Your browsing history stays on your device. Settings exports exclude saved positions and the switch that enables them.
 - ✅ **Offline-only** - Works completely offline, no server connections ever
 
 **All your photos and videos stay on your device, always.**
@@ -50,6 +50,11 @@ Both editions share all local-gallery functionality; only the optional network-s
 - **Multiple view modes** - Switch between Grid, List, and Detailed views
 - **Flexible sorting** - Sort by date or name, in ascending or descending order
 - **Fast media scanning** - Quickly scan and display all your media files
+
+### Remember where you stopped
+On Android 11 or later, open **Settings → Display Settings → Remember position in each folder**. This is off by default. It works in indexed local folders on a single primary storage volume with full access to photos or videos. After you scroll and let the view settle, the app saves the first visible item when you leave. Touching the grid cancels a pending jump.
+
+While the feature is on, use the folder's overflow menu to clear its saved position. Turning the feature off keeps existing positions. You can still clear all of them in Display Settings. See [supported folders and test results](docs/folder-positions.md).
 
 ### Search and filters
 - Tap **Photos** or **Videos** in the home overview to browse everything of that type you can access locally. Tap **Folders** to search the loaded folder names. The shortcuts become available when indexing finishes.

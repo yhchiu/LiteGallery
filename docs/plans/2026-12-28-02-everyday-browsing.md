@@ -31,9 +31,9 @@
 
 ### C　記住每本相簿的位置
 
-[FolderViewActivity](../../app/src/main/java/org/iurl/litegallery/FolderViewActivity.kt) 的 `savedListState` 用於清除篩選後回到原處，並未提供跨次開啟的持久位置。[02C 資料層](../folder-positions.md)已能按需記錄與換算位置，尚未接入設定與相簿畫面。單存列表序號便宜，新增照片或分組標題則會指錯。**保存第一個可見媒體的身分與相對偏移**，序號只作提示。
+[FolderViewActivity](../../app/src/main/java/org/iurl/litegallery/FolderViewActivity.kt) 的 `savedListState` 繼續負責清除篩選後回到原處。[02C 瀏覽位置](../folder-positions.md)已接入設定與相簿，跨次開啟時核對**第一個可見媒體的身分與相對偏移**。新增照片或分組標題會改變序號，因此只將序號當作提示。
 
-- 設定提供「記住資料夾位置」、清除目前資料夾與清除全部。預設關閉。旋轉時現有狀態優先，指定開啟項目、使用者主動捲動和切換排序優先於磁碟紀錄。
+- 「顯示設定」提供「記住各資料夾的瀏覽位置」及清除全部。預設關閉，關閉後保留舊紀錄。啟用時可從相簿選單清除單一資料夾。旋轉時現有狀態優先，指定開啟項目、使用者主動捲動和切換排序優先於磁碟紀錄。
 - 僅在完整、未篩選的本機網格停止捲動時更新記憶體中的候選錨點，離開／背景化時才合併寫入。不要在每幀、每個 bind 或載入首批時寫入。
 - 先顯示正常首屏。目標出現後用既有身分定位與分組映射還原一次。若使用者已操作，禁止晚到的還原搶走位置。佈局、欄數或密度改變時只對準媒體。目標消失時保留預設位置，避免跳向錯誤媒體。不可為定位重新掃描全庫。
 
@@ -69,7 +69,7 @@
 | 批次 | 預計修改 | 預計新增 |
 | --- | --- | --- |
 | A | `MainActivity.kt`、`HomeOverviewAdapter.kt`、`header_home_overview.xml`、`OverviewStats.kt`、三語系字串、`SearchPerformanceTest.kt`、`MediaAccessRegressionTest.kt`。沿用 `HomeSearchQueryFactory.kt` | `HomeQuickFilterTest.kt` |
-| B、C | `MediaIndexDatabase.kt`、`FolderAdapter.kt`、`HomeFolderSorter.kt`、`FolderViewActivity.kt`、`SettingsActivity.kt`、`pref_display.xml` | `FolderPreferenceDao.kt`、`HomeFolderPreferences.kt`、`HomeFolderActions.kt`、`FolderOrderDraft.kt`、`FolderOrderAdapter.kt`、`FolderCoverRef.kt`、`FolderCoverStore.kt`、`PersonalMediaChange.kt`、`FolderPositionDao.kt`、`FolderPositionStore.kt`、`FolderAnchorResolver.kt`、管理與封面選擇介面 |
+| B、C | `MediaIndexDatabase.kt`、`FolderAdapter.kt`、`HomeFolderSorter.kt`、`FolderViewActivity.kt`、`SettingsActivity.kt`、`pref_display.xml` | `FolderPreferenceDao.kt`、`HomeFolderPreferences.kt`、`HomeFolderActions.kt`、`FolderOrderDraft.kt`、`FolderOrderAdapter.kt`、`FolderCoverRef.kt`、`FolderCoverStore.kt`、`PersonalMediaChange.kt`、`FolderPositionDao.kt`、`FolderPositionStore.kt`、`FolderAnchorResolver.kt`、`FolderPositionController.kt`、`FolderPositionActions.kt`、`FolderPositionUiTest.kt`、管理與封面選擇介面 |
 | D | `MediaViewerActivity.kt`、`VideoViewHolder.kt`、`MediaViewerAdapter.kt`、`pref_video.xml` | `PlaybackSessionController.kt`、`ViewerGestureController.kt`、`PlaybackHistoryDao.kt`、`PlaybackHistoryActivity.kt` 與版面 |
 | E | Plus `NetworkBrowseActivity.kt`、`NetworkConfigStore.kt`、`SmbClient.kt`、`NfsFileClient.kt`、`activity_network_browse.xml` | Plus `NetworkShortcutStore.kt`、`RemoteLocation.kt`、`NetworkShortcutTest.kt` |
 
@@ -91,7 +91,10 @@
 - [ ] B　補驗大量資料夾的實際繪製、實體記憶卡卸載與重掛、非空部分授權下的實際畫面、寫入中殺程序與磁碟滿。
 - [ ] B　加入自訂封面選取／重設介面及首頁顯示。驗證 App 垃圾桶、改名、移除、撤權後不閃現舊圖，未啟用時新增讀取為零，另測已啟用時的首屏與捲動。
 - [x] C　[Room v6 與瀏覽位置資料層](../folder-positions.md)驗證中斷遷移與重開、改名、移出、同路徑換檔、清除競態、合併寫入及每次進入至多一次還原。Core、Plus 各測 10 萬張的六種排序、五種分組、頭中尾及提示失效。
-- [ ] C　加入預設關閉的開關、清除目前與全部。只在完整且未篩選的本機相簿取得當次可驗證的索引憑證時啟用。實際畫面驗證新增照片、目標消失、旋轉、返回、快捲、搜尋清除、在途取消及離開時寫入。未啟用零額外查詢，啟用後不增加 MediaStore 讀取，另測首屏及捲動。
+- [x] C　預設關閉，提供清除目前與全部。只對有可驗證索引憑證的完整未篩選本機相簿讀寫位置。開關與位置不隨手動備份轉移。已在兩版測試跨程序還原、旋轉、返回 Viewer、快捲、搜尋清除、在途取消、平面與分組切換及離開時寫入。
+- [x] C　Core、Plus 實際新增 3 張測試照片後，位置從 7 變成 10，仍顯示原圖。移除後以同名檔取代，不套用舊位置。即時清單無索引憑證時不記錄。
+- [x] C　同版 Plus Debug 的[短滑對照](../folder-positions.md)各 10 次，捲動 P95 中位數同為 42 ms，關閉時位置表維持空白。
+- [ ] C　完成啟用與關閉的效能回歸、強制結束、磁碟滿及實機驗收。
 - [ ] D　測共用播放器跳頁、播畢、短片、精確拖曳、旋轉、重開程序、關閉歷史與清空競態。檢查寫入次數、首幀與網路播放回歸，禁止每秒落盤。
 - [ ] E　測兩個帳號同主機、相同 share、NFS 巢狀 export、離線、改密碼與刪除連線。未點擊捷徑時遠端連線、列目錄和檔案讀取皆為 0。
 - [ ] 以[共用效能條件](2026-12-28-roadmap.md)驗證每批未使用及已啟用兩條路徑。失敗時分別關閉入口、定位或寫入，保留既有紀錄。隱藏規則讀取失敗時提供重試／重設，不自動展示原本隱藏的資料夾。不得因關閉捷徑而刪除連線。
