@@ -102,6 +102,8 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
     private var volumesChanged = false
     private var accessScope: LocalMediaAccess? = null
     private var snapshotKey = FolderMediaRepository.newSearchKey()
+    private var favorites: FavoriteResults? = null
+    private val eyebrow get() = if (favorites == null) R.string.global_search_eyebrow else R.string.favorites_eyebrow
     private var viewerRecovery: ViewerSearchRecovery? = null
     private var displayGeneration = 0
     private val metadataRequests by lazy(LazyThreadSafetyMode.NONE) {
@@ -126,7 +128,8 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
                 putExtra(MediaViewerActivity.RESULT_MEDIA_CHANGED, true)
             }
         )
-        appliedSearchQuery?.let { loadSearchResults(it, showBlockingLoading = false) }
+        if (favorites != null) loadSearchResults(null, showBlockingLoading = true)
+        else appliedSearchQuery?.let { loadSearchResults(it, showBlockingLoading = false) }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -153,7 +156,21 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
         savedInstanceState?.getString("sort")?.let { currentSortOrder = parseSortOrderPreference(it) }
         savedInstanceState?.getString("group")?.let { currentGroupBy = FolderGroupBy.fromPreference(it) }
 
-        val initial = if (savedInstanceState == null) startInitialSearch() else null
+        val initial = when {
+            intent.getBooleanExtra(EXTRA_FAVORITES, false) -> {
+                val collection = FavoriteResults(applicationContext)
+                favorites = collection
+                val scope = LocalMediaAccess.scope(this)
+                accessScope = scope
+                if (scope.mustRefresh) null else {
+                    val startedAt = SystemClock.elapsedRealtime()
+                    val pages = favoritePages(collection).buffer(1).produceIn(lifecycleScope)
+                    InitialSearch(null, scope, startedAt, pages)
+                }
+            }
+            savedInstanceState == null -> startInitialSearch()
+            else -> null
+        }
         binding = ActivityFolderViewBinding.inflate(layoutInflater)
         setContentView(binding.root)
         val inflatedAt = if (BuildConfig.DEBUG) SystemClock.elapsedRealtime() else 0L
@@ -176,7 +193,15 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
         setupToolbar()
         setupRecyclerView()
         setupSwipeRefresh()
-        SearchFilterUi.bindClearButton(binding.folderClearFiltersStub) { clearGlobalSearch() }
+        if (favorites == null) {
+            SearchFilterUi.bindClearButton(binding.folderClearFiltersStub) { clearGlobalSearch() }
+        } else {
+            binding.folderClearFiltersStub.setOnInflateListener { _, view ->
+                org.iurl.litegallery.theme.CustomThemeApplier.applyInflatedView(view)
+                (view as android.widget.TextView).setText(R.string.retry)
+                view.setOnClickListener { loadSearchResults(null, true, true) }
+            }
+        }
         grid.setupFastScroller()
         ThemeHelper.applyRuntimeCustomColors(this)
         applyFolderHeroGradientAccent()
@@ -193,9 +218,13 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
             clearDisplayedItems()
             indexedMediaTotalCount = 0
             volumesChanged = !resumed
-            if (resumed) appliedSearchQuery?.let { loadSearchResults(it, true, true) }
+            if (resumed && (favorites != null || appliedSearchQuery != null)) {
+                loadSearchResults(appliedSearchQuery, true, true)
+            }
         }
-        if (hasAnySearchInput()) {
+        if (favorites != null) {
+            loadSearchResults(null, true, true, initial)
+        } else if (hasAnySearchInput()) {
             submitGlobalSearch(scrollToTop = true, initial = initial)
             // The initial query always opens the editor. Give its controls space on the first layout.
             showSearchFilters()
@@ -240,6 +269,30 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
         val previous = accessScope
         val scope = LocalMediaAccess.scope(this)
         accessScope = scope
+        val collection = favorites
+        if (collection != null) {
+            if (volumesChanged || previous != null && previous != scope) {
+                volumesChanged = false
+                MediaMetadataCache.clear()
+                clearDisplayedItems()
+                loadSearchResults(null, true, true)
+            } else if (previous != null && hasCompletedSearch && !isLoadingMediaItems) {
+                val generation = displayGeneration
+                resumeCheck?.cancel()
+                resumeCheck = lifecycleScope.launch {
+                    try {
+                        if (!collection.stillCurrent() && generation == displayGeneration) {
+                            loadSearchResults(null, true)
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        if (generation == displayGeneration) showSearchError()
+                    }
+                }
+            }
+            return
+        }
         if (scope == LocalMediaAccess.NONE) {
             clearDisplayedItems()
             MediaMetadataCache.clear()
@@ -274,10 +327,25 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
         }
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && favorites != null && accessScope != LocalMediaAccess.scope(this)) {
+            accessScope = LocalMediaAccess.scope(this)
+            MediaMetadataCache.clear()
+            clearDisplayedItems()
+            loadSearchResults(null, true, true)
+        }
+    }
+
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
         menuInflater.inflate(R.menu.global_search_menu, menu)
         sortMenuItem = menu.findItem(R.id.action_sort)
         searchMenuItem = menu.findItem(R.id.action_search)
+        if (favorites != null) {
+            searchMenuItem?.isVisible = false
+            updateSortIndicator()
+            return true
+        }
         setupSearchMenuItem(searchMenuItem)
         updateSortIndicator()
         if (hasAnySearchInput()) {
@@ -321,7 +389,7 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
             setDisplayShowHomeEnabled(true)
             title = ""
         }
-        binding.folderEyebrowTextView.setText(R.string.global_search_eyebrow)
+        binding.folderEyebrowTextView.setText(eyebrow)
         bindSearchTitle()
         binding.folderHeroDivider.visibility = View.GONE
         binding.folderStatsTextView.visibility = View.GONE
@@ -383,7 +451,9 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
             }
             lastSwipeRefreshAtMs = now
             val query = appliedSearchQuery
-            if (query == null) {
+            if (favorites != null) {
+                loadSearchResults(null, showBlockingLoading = false)
+            } else if (query == null) {
                 binding.swipeRefresh.isRefreshing = false
                 showSearchPrompt()
             } else {
@@ -485,11 +555,16 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
         )
 
     private class InitialSearch(
-        val query: MediaSearchQuery,
+        val query: MediaSearchQuery?,
         val scope: LocalMediaAccess,
         val startedAt: Long,
         val pages: ReceiveChannel<SearchPage>
     )
+
+    private fun favoritePages(collection: FavoriteResults) =
+        collection.pages().prepareSearchPages(currentSortOrder, currentGroupBy, folderDisplayLabels()) {
+            mediaScanner.publishedRevision
+        }
 
     private fun searchPages(query: MediaSearchQuery, run: Long) =
         mediaScanner.searchIndexedMediaStreamed(query, currentSortOrder, run)
@@ -546,7 +621,8 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
     }
 
     private fun bindSearchTitle() {
-        val title = appliedSearchTitle.ifBlank { getString(R.string.global_search_title) }
+        val title = if (favorites != null) getString(R.string.favorites_title)
+            else appliedSearchTitle.ifBlank { getString(R.string.global_search_title) }
         binding.folderTitleTextView.text = title
     }
 
@@ -566,7 +642,7 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
         currentSearchName.isNotBlank() || currentSearchFilters.hasFilters
 
     private fun loadSearchResults(
-        query: MediaSearchQuery,
+        query: MediaSearchQuery?,
         showBlockingLoading: Boolean,
         scrollToTop: Boolean = false,
         initial: InitialSearch? = null
@@ -576,6 +652,10 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
         // If the grant changed during inflation, discard the private page before any bind.
         val prepared = initial?.takeIf { it.scope == LocalMediaAccess.scope(this) }
         if (prepared == null) initial?.pages?.cancel() else accessScope = prepared.scope
+        val collection = favorites?.let {
+            if (prepared != null) it else FavoriteResults(applicationContext).also { source -> favorites = source }
+        }
+        val anchor = if (collection != null && !scrollToTop) FavoriteAnchor.capture(binding.recyclerView, grid) else null
         val startedAt = prepared?.startedAt ?: SystemClock.elapsedRealtime()
         // One monotonic timestamp also identifies the run. Never reuse it on edits or retries.
         val homeStart = if (BuildConfig.DEBUG) intent.getLongExtra(DEBUG_HOME_START, 0L) else 0L
@@ -584,7 +664,7 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
             android.util.Log.i("SearchPerf", "run=$homeStart queryMs=${startedAt - homeStart}")
         }
         FolderMediaRepository.invalidate(snapshotKey)
-        snapshotKey = FolderMediaRepository.newSearchKey()
+        snapshotKey = if (collection == null) FolderMediaRepository.newSearchKey() else FolderMediaRepository.newFavoritesKey()
         viewerRecovery = null
         loadJob?.cancel()
         transformJob?.cancel()
@@ -612,17 +692,26 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
             }
             try {
                 val events = prepared?.pages?.consumeAsFlow()
-                    ?: searchPages(query, homeStart)
+                    ?: collection?.let(::favoritePages)
+                    ?: searchPages(checkNotNull(query), homeStart)
                 events
                     .collect { page ->
+                        if (collection != null) {
+                            if (generation != displayGeneration) return@collect
+                            check(collection.unchanged())
+                            if (page.event is LoadEvent.FirstScreen) {
+                                check(accessScope == LocalMediaAccess.scope(this@GlobalSearchResultsActivity))
+                            }
+                        }
                         when (val event = page.event) {
                             is LoadEvent.FirstScreen -> {
                                 if (generation != displayGeneration) return@collect
                                 indexing.cancel()
-                                binding.folderEyebrowTextView.setText(R.string.global_search_eyebrow)
+                                binding.folderEyebrowTextView.setText(eyebrow)
                                 if (BuildConfig.DEBUG && event.items.isNotEmpty()) {
                                     binding.recyclerView.timeFirstThumbnail("searchThumbMs", startedAt, homeStart)
                                 }
+                                if (anchor != null) return@collect
                                 unfilteredMediaItems = emptyList()
                                 mediaItems = emptyList()
                                 submitLoadingSkeletons(event.items, scrollToTop)
@@ -630,7 +719,7 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
                                 if (BuildConfig.DEBUG) {
                                     val at = SystemClock.elapsedRealtime()
                                     val home = if (homeStart > 0L) " run=$homeStart homeFirstMs=${at - homeStart}" else ""
-                                    android.util.Log.i("SearchPerf",
+                                    android.util.Log.i(if (collection != null) "FavoritePerf" else "SearchPerf",
                                         "firstMs=${at - startedAt} firstRows=${event.items.size}$home")
                                 }
                                 binding.progressBar.visibility = if (event.items.isEmpty()) View.VISIBLE else View.GONE
@@ -641,7 +730,9 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
                             }
                             is LoadEvent.Progress -> {
                                 if (generation != displayGeneration) return@collect
-                                if (event.deltaItems.isNotEmpty()) {
+                                // Favorites are read in primary-key order. Keep just the clickable
+                                // preview in the adapter until the final sorted list is ready.
+                                if (collection == null && event.deltaItems.isNotEmpty()) {
                                     mediaAdapter.appendSkeletons(event.deltaItems)
                                     binding.progressBar.visibility = View.GONE
                                     binding.emptyView.visibility = View.GONE
@@ -654,20 +745,23 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
                                     loadedRevision = snapshot.revision
                                     val readMs = SystemClock.elapsedRealtime() - startedAt
                                     val displayResult = buildDisplayResultForCurrentState(snapshot)
+                                    if (collection != null) check(collection.stillCurrent())
                                     if (generation != displayGeneration) return@collect
                                     grid.deferFastScrollerUntilFinalLoad = false
                                     unfilteredMediaItems = loadedSkeletons
                                     mediaItems = displayResult.sortedMediaItems
                                     cacheCurrentSearchMedia()
-                                    // The flat adapter already contains every delta in this order.
-                                    if (!displayResult.isGrouped && mediaItems === loadedSkeletons) {
+                                    // Skip a second submission if the flat adapter already contains every row in order.
+                                    if (anchor == null && !displayResult.isGrouped && mediaItems === loadedSkeletons &&
+                                        mediaAdapter.itemCount == mediaItems.size) {
                                         bindSearchStats(displayResult.stats)
                                         grid.commitSections(displayResult.fastScrollSections)
                                     } else {
                                         submitDisplayResult(displayResult, scrollToTop = false, bypassDiff = true)
+                                        anchor?.restore(binding.recyclerView, grid)
                                     }
                                     bindContentVisibility()
-                                    if (BuildConfig.DEBUG) android.util.Log.i("SearchPerf",
+                                    if (BuildConfig.DEBUG) android.util.Log.i(if (collection != null) "FavoritePerf" else "SearchPerf",
                                         "readMs=$readMs readyMs=${SystemClock.elapsedRealtime() - startedAt} rows=${mediaItems.size} run=$homeStart")
                                     hasCompletedSearch = true
                                     isLoadingMediaItems = false
@@ -699,7 +793,7 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
             } finally {
                 indexing.cancel()
                 if (generation == displayGeneration) {
-                    binding.folderEyebrowTextView.setText(R.string.global_search_eyebrow)
+                    binding.folderEyebrowTextView.setText(eyebrow)
                 }
                 if (generation == displayGeneration && !isLoadingMediaItems) {
                     binding.progressBar.visibility = View.GONE
@@ -724,6 +818,7 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
         transformJob?.cancel()
         if (isLoadingMediaItems) return
         if (unfilteredMediaItems.isEmpty()) {
+            if (favorites != null) return
             mediaItems = emptyList()
             clearDisplayedItems()
             if (appliedSearchQuery == null) {
@@ -784,7 +879,7 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
         transformJob?.cancel()
         unfilteredMediaItems = emptyList()
         mediaItems = emptyList()
-        binding.folderEyebrowTextView.setText(R.string.global_search_eyebrow)
+        binding.folderEyebrowTextView.setText(eyebrow)
         grid.resetSections()
         bindSearchStats(FolderDisplayStats.EMPTY)
         mediaAdapter.submitList(emptyList(), bypassDiff = true)
@@ -842,8 +937,8 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
 
     private fun showSearchEmptyState() {
         applyPromptEmptyLayout()
-        binding.folderEmptyTextView.setText(R.string.search_no_media)
-        binding.folderClearFiltersStub.visibility = View.VISIBLE
+        binding.folderEmptyTextView.setText(if (favorites != null) R.string.favorites_empty else R.string.search_no_media)
+        binding.folderClearFiltersStub.visibility = if (favorites != null) View.GONE else View.VISIBLE
         binding.emptyView.visibility = View.VISIBLE
         binding.progressBar.visibility = View.GONE
     }
@@ -851,7 +946,7 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
     private fun showSearchError() {
         clearDisplayedItems()
         applyPromptEmptyLayout()
-        binding.folderEmptyTextView.setText(R.string.search_global_media_error)
+        binding.folderEmptyTextView.setText(favorites?.error ?: R.string.search_global_media_error)
         binding.folderClearFiltersStub.visibility = View.VISIBLE
         binding.emptyView.visibility = View.VISIBLE
         binding.recyclerView.visibility = View.GONE
@@ -884,10 +979,14 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
 
     private fun openMediaViewer(skeleton: MediaItemSkeleton, position: Int) {
         if (accessScope != LocalMediaAccess.scope(this)) return
+        if (favorites?.unchanged() == false) {
+            loadSearchResults(null, true)
+            return
+        }
         if (isLoadingMediaItems) {
             if (!canOpenPartialResults) return
             val load = loadJob?.takeIf { it.isActive } ?: return
-            val recovery = ViewerSearchRecovery(appliedSearchQuery ?: return, currentSortOrder,
+            val recovery = if (favorites != null) null else ViewerSearchRecovery(appliedSearchQuery ?: return, currentSortOrder,
                 accessScope ?: return, mediaScanner.publishedRevision)
             viewerRecovery = recovery
             FolderMediaRepository.handOffWhileLoading(snapshotKey, skeleton, load, recovery)
@@ -898,6 +997,7 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
         val intent = Intent(this, MediaViewerActivity::class.java).apply {
             putExtra(MediaViewerActivity.EXTRA_MEDIA_PATH, skeleton.path)
             putExtra(MediaViewerActivity.EXTRA_FOLDER_PATH, snapshotKey)
+            if (favorites != null) putExtra(MediaViewerActivity.EXTRA_FAVORITE_SCOPE, accessScope?.name)
             putExtra(MediaViewerActivity.EXTRA_CURRENT_POSITION, position)
         }
         mediaViewerLauncher.launch(intent)
@@ -1017,7 +1117,7 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
                 currentSortOrder = parseSortOrderPreference(sortValues[which])
                 updateSortIndicator()
                 if (isLoadingMediaItems) {
-                    appliedSearchQuery?.let { loadSearchResults(it, showBlockingLoading = true, scrollToTop = true) }
+                    loadSearchResults(appliedSearchQuery, showBlockingLoading = true, scrollToTop = true)
                 } else {
                     applyDisplayTransform(scrollToTop = true, bypassDiff = true)
                 }
@@ -1066,6 +1166,10 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
     companion object {
         private const val INITIAL_BUFFER_PAGES = 4
         internal const val DEBUG_HOME_START = "debug_home_query_start"
+        private const val EXTRA_FAVORITES = "extra_favorites"
+        internal fun favoritesIntent(context: Context) =
+            Intent(context, GlobalSearchResultsActivity::class.java).putExtra(EXTRA_FAVORITES, true)
+
         private const val EXTRA_NAME_QUERY = "extra_name_query"
         private const val EXTRA_FILTERS = "extra_filters"
         private const val EXTRA_INDEXED_MEDIA_TOTAL_COUNT = "extra_indexed_media_total_count"

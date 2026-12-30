@@ -607,4 +607,16 @@
     <string name="folder_reset_hidden_message">要在首页显示所有可读取的文件夹吗？这会清除所有隐藏设置，包括未连接的存储设备。置顶和文件都会保留。</string>
     <string name="folder_hide_save_failed">无法保存文件夹显示设置，请重试。</string>
     <string name="folder_wait">请稍候，文件夹正在更新。</string>
+    <string name="favorites_title">我的收藏</string>
+    <string name="favorites_eyebrow">本地媒体库</string>
+    <string name="favorite_short">收藏</string>
+    <string name="favorite_saved">已收藏</string>
+    <string name="favorite_add">添加到我的收藏</string>
+    <string name="favorite_remove">移出我的收藏</string>
+    <string name="favorite_removed">已移出我的收藏</string>
+    <string name="favorite_error">无法更新收藏，请重试。</string>
+    <string name="favorites_empty">暂无可显示的收藏。打开照片或视频，点按星标即可添加。</string>
+    <string name="favorites_unavailable">收藏功能需要 Android 11 或更高版本，且只能挂载单个主存储卷。</string>
+    <string name="favorites_permission">请授予照片或视频的完整读取权限。收藏暂不支持仅授权所选项目。</string>
+    <string name="favorites_retry">媒体库已更改或仍在加载，请重试。</string>
 </resources>

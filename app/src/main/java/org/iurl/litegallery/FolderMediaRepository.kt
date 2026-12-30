@@ -35,6 +35,9 @@ object FolderMediaRepository {
     // Search snapshots are per operation. A name hash can collide or point to an
     // obsolete result after a refresh. A virtual folder must never be scanned.
     private const val SEARCH_PREFIX = "search://"
+    private const val FAVORITES_PREFIX = "search://favorites/"
+    internal fun newFavoritesKey() = FAVORITES_PREFIX + java.util.UUID.randomUUID()
+    internal fun isFavoritesKey(path: String?) = path?.startsWith(FAVORITES_PREFIX) == true
     internal fun newSearchKey() = SEARCH_PREFIX + java.util.UUID.randomUUID()
     internal fun isSearchKey(path: String) = path.startsWith(SEARCH_PREFIX)
 

@@ -269,6 +269,10 @@ class MainActivity : AppCompatActivity() {
                 startActivity(Intent(this, SettingsActivity::class.java))
                 true
             }
+            R.id.action_favorites -> {
+                folderViewLauncher.launch(GlobalSearchResultsActivity.favoritesIntent(this))
+                true
+            }
             R.id.action_trash_bin -> {
                 trashBinLauncher.launch(Intent(this, TrashBinActivity::class.java))
                 true

@@ -157,7 +157,13 @@ internal class FavoriteRepository(
         internal val afterId: Long
     )
 
-    data class Page(val items: List<MediaItemSkeleton>, val next: Cursor?)
+    data class Page(
+        val items: List<MediaItemSkeleton>,
+        val next: Cursor?,
+        val stamp: MediaIndexRepository.MediaStoreCheckpoint,
+        val published: Long,
+        val revision: Long
+    )
 
     suspend fun page(after: Cursor? = null): Page? = withContext(Dispatchers.IO) {
         if (after == null) recoverPending?.invoke()
@@ -186,6 +192,7 @@ internal class FavoriteRepository(
                 Cursor(source.stamp, source.published, revision, video, if (last.isVideo == video) last.id else 0L)
             }
         }
-        Page(if (next == null) page else page.subList(0, limit), next).takeIf { source.stillCurrent(revision) }
+        val items = if (next == null) page else page.subList(0, limit)
+        Page(items, next, source.stamp, source.published, revision).takeIf { source.stillCurrent(revision) }
     }
 }

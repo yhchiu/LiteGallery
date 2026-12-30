@@ -227,7 +227,12 @@ class FavoriteRepositoryTest {
         val first = checkNotNull(repo.page())
         assertEquals(images.map { it.toMediaItemSkeleton() }, first.items)
         val cursor = checkNotNull(first.next)
-        assertEquals(FavoriteRepository.Page(listOf(clip), null), repo.page(cursor))
+        val last = checkNotNull(repo.page(cursor))
+        assertEquals(listOf(clip), last.items)
+        assertNull(last.next)
+        assertEquals(first.stamp, last.stamp)
+        assertEquals(first.published, last.published)
+        assertEquals(first.revision, last.revision)
         current = original.copy(generation = 23)
         assertNull(repo.page(cursor))
         current = original

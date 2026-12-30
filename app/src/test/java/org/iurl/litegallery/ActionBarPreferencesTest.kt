@@ -9,11 +9,22 @@ class ActionBarPreferencesTest {
     private val supported = listOf(
         "delete",
         "rename",
+        ActionBarPreferences.ACTION_FAVORITE,
         "rotate_screen",
         "properties",
         ActionBarPreferences.ACTION_SCAN_QR,
         "reload_video"
     )
+
+    @Test
+    fun favoriteRespectsExplicitVisibilityAndPosition() {
+        val key = ActionBarPreferences.ACTION_FAVORITE
+        assertTrue(key in ActionBarPreferences.visible(null))
+        assertTrue(key !in ActionBarPreferences.visible("delete,rename"))
+        assertTrue(ActionBarPreferences.visible("").isEmpty())
+        assertTrue(key in ActionBarPreferences.visible("rename,favorite"))
+        assertEquals(key, ActionBarPreferences.resolveOrder("favorite,delete", supported).first())
+    }
 
     @Test
     fun resolveOrder_returnsDefaultsWhenNothingStored() {
@@ -37,6 +48,7 @@ class ActionBarPreferencesTest {
                 "delete",
                 "rotate_screen",
                 "reload_video",
+                ActionBarPreferences.ACTION_FAVORITE,
                 ActionBarPreferences.ACTION_SCAN_QR
             ),
             resolved
@@ -54,6 +66,7 @@ class ActionBarPreferencesTest {
             listOf(
                 "rename",
                 "delete",
+                ActionBarPreferences.ACTION_FAVORITE,
                 "rotate_screen",
                 "properties",
                 ActionBarPreferences.ACTION_SCAN_QR,

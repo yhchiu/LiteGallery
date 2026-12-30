@@ -32,6 +32,7 @@ internal object ViewerLocalFiles {
         val ref = MediaRefResolver.resolveFile(context.contentResolver, item)
         if (item.id > 0 && ref == null) return DeleteOperationResult(false)
         if (ref == null || item.id <= 0) return perform(file, ref?.uri)
+        FavoriteEdits.awaitIdle()
         val tracker = FavoriteMediaChanges.open(context) ?: return perform(file, ref.uri)
         val action = if (trash) MediaChangeAction.TRASH else MediaChangeAction.DELETE
         val change = tracker.prepare(item, ref, action) ?: return perform(file, ref.uri)
@@ -68,6 +69,7 @@ internal object ViewerLocalFiles {
         val old = item.getFile()
         if (target.parentFile != old.parentFile || target.name in listOf(".", "..")) return Rename.Failed
         if (target.exists()) return Rename.Exists
+        FavoriteEdits.awaitIdle()
         val tracker = if (item.id > 0) FavoriteMediaChanges.open(context) else null
         val change = tracker?.let {
             val ref = MediaRefResolver.resolveFile(context.contentResolver, item) ?: return Rename.Failed

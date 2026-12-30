@@ -607,4 +607,16 @@
     <string name="folder_reset_hidden_message">Show all readable folders on Home? This clears hiding for every folder, including disconnected storage. Pins and files are unchanged.</string>
     <string name="folder_hide_save_failed">Could not save folder visibility. Try again.</string>
     <string name="folder_wait">Please wait for the folder update to finish.</string>
+    <string name="favorites_title">Favorites</string>
+    <string name="favorites_eyebrow">LOCAL LIBRARY</string>
+    <string name="favorite_short">Favorite</string>
+    <string name="favorite_saved">Saved</string>
+    <string name="favorite_add">Add to favorites</string>
+    <string name="favorite_remove">Remove from favorites</string>
+    <string name="favorite_removed">Removed from favorites</string>
+    <string name="favorite_error">Could not update favorites. Try again.</string>
+    <string name="favorites_empty">No favorites to show. Open a photo or video and tap the star to save it here.</string>
+    <string name="favorites_unavailable">Favorites need Android 11 or later and a single primary storage volume.</string>
+    <string name="favorites_permission">Allow access to photos or videos to use favorites. Selected items only is not supported.</string>
+    <string name="favorites_retry">The library changed or is still loading. Try again.</string>
 </resources>

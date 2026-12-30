@@ -958,7 +958,6 @@ class SettingsActivity : AppCompatActivity(), PreferenceFragmentCompat.OnPrefere
 
             // Preferences for order/visibility
             val prefs = ctx.getSharedPreferences(ActionBarPreferences.PREFS_NAME, android.content.Context.MODE_PRIVATE)
-            val defaultOrder = ActionBarPreferences.DEFAULT_ACTION_ORDER
 
             data class Item(val key: String, val label: String)
             val labelMap = mapOf(
@@ -966,6 +965,7 @@ class SettingsActivity : AppCompatActivity(), PreferenceFragmentCompat.OnPrefere
                 //"share" to getString(R.string.share),
                 //"edit" to getString(R.string.edit),
                 "rename" to getString(R.string.rename),
+                ActionBarPreferences.ACTION_FAVORITE to getString(R.string.favorites_title),
                 "rotate_screen" to getString(R.string.rotate_screen),
                 "properties" to getString(R.string.properties),
                 ActionBarPreferences.ACTION_SCAN_QR to getString(R.string.scan_qr_code),
@@ -980,6 +980,7 @@ class SettingsActivity : AppCompatActivity(), PreferenceFragmentCompat.OnPrefere
                 //"share" to R.drawable.ic_share,
                 //"edit" to R.drawable.ic_edit,
                 "rename" to R.drawable.ic_rename,
+                ActionBarPreferences.ACTION_FAVORITE to R.drawable.ic_star_border,
                 "rotate_screen" to R.drawable.ic_rotate_right,
                 "properties" to R.drawable.ic_info,
                 ActionBarPreferences.ACTION_SCAN_QR to R.drawable.ic_qr_code,
@@ -995,11 +996,8 @@ class SettingsActivity : AppCompatActivity(), PreferenceFragmentCompat.OnPrefere
                 labelMap.keys
             ).toMutableList()
             // Existing visible set stays filtered to supported keys.
-            val visibleSet = prefs.getString(ActionBarPreferences.KEY_VISIBLE, null)
-                ?.split(',')
-                ?.filter { it.isNotBlank() && labelMap.containsKey(it) }
-                ?.toMutableSet()
-                ?: defaultOrder.toMutableSet()
+            val visibleSet = ActionBarPreferences.visible(prefs.getString(ActionBarPreferences.KEY_VISIBLE, null))
+                .filterTo(mutableSetOf()) { it in labelMap }
 
             val items = order.map { Item(it, labelMap[it] ?: it) }.toMutableList()
 
