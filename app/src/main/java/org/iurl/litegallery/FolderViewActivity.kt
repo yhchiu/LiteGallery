@@ -457,6 +457,7 @@ class FolderViewActivity : AppCompatActivity() {
             onDragStarted = { positions?.startDrag() },
             onDragStopped = { positions?.stopDrag() }
         )
+        if (folderPath.startsWith('/') && !MediaSourceRegistry.isManaged(folderPath)) grid.enableFavorites(this)
         grid.updateLayoutManager(currentViewMode)
     }
 

@@ -802,7 +802,7 @@ class MediaIndexRepository internal constructor(
             generation = generation,
             limited = limited || (Build.VERSION.SDK_INT >= 30 &&
                 (volumes.isNullOrEmpty() || version == null || (singlePrimary && generation < 0)))
-        )
+        ).also { database.favoriteSource.value = it.reusable }
     }
 
     private fun externalVolumeName(): String {

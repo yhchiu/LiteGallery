@@ -35,6 +35,8 @@ class GroupedMediaAdapter(
         }
     )
 
+    internal var favorites: GridFavorites? = null
+
     var viewMode: MediaAdapter.ViewMode = MediaAdapter.ViewMode.GRID
         set(value) {
             if (field == value) return
@@ -136,6 +138,7 @@ class GroupedMediaAdapter(
             is FolderDisplayItem.Header -> (holder as HeaderViewHolder).bind(item)
             is FolderDisplayItem.Media -> {
                 val skeleton = item.skeleton
+                favorites?.bind(holder.itemView, skeleton)
                 val metadata = if (skeleton.isVideo || holder is DetailedViewHolder) MediaMetadataCache.get(skeleton) else null
 
                 when (holder) {

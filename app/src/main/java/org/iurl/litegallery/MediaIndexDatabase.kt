@@ -42,6 +42,28 @@ abstract class MediaIndexDatabase : RoomDatabase() {
     // Favorites do not invalidate the media index or search snapshots.
     internal val favoriteRevision = java.util.concurrent.atomic.AtomicLong()
 
+    // null disables viewport work. A single EXISTS when Room opens covers pre-existing v9
+    // collections without a preferences mirror or a probe on every album/search page.
+    internal val favoriteSource = MutableStateFlow(false)
+    internal val favoriteWindows = MutableStateFlow<Long?>(null)
+    private var favoriteWrite = 0L
+    private var lastPublishedWrite = 0L
+
+    // Take the ticket inside the serialized Room transaction, publish only after commit.
+    // IO continuations can resume in a different order, including after the last deletion.
+    internal fun favoriteChange(present: Boolean): () -> Unit {
+        val ticket = ++favoriteWrite
+        return {
+            synchronized(favoriteRevision) {
+                if (ticket > lastPublishedWrite) {
+                    lastPublishedWrite = ticket
+                    val revision = favoriteRevision.incrementAndGet()
+                    favoriteWindows.value = revision.takeIf { present }
+                }
+            }
+        }
+    }
+
     internal val previews = MutableStateFlow<List<MediaFolder>>(emptyList())
 
     // Local edits can change search results without moving the MediaStore watermark.
@@ -60,15 +82,27 @@ abstract class MediaIndexDatabase : RoomDatabase() {
 
         fun getInstance(context: Context): MediaIndexDatabase {
             return INSTANCE ?: synchronized(this) {
-                INSTANCE ?: Room.databaseBuilder(
+                INSTANCE?.let { return it }
+                lateinit var instance: MediaIndexDatabase
+                instance = Room.databaseBuilder(
                     context.applicationContext,
                     MediaIndexDatabase::class.java,
                     DATABASE_NAME
                 )
                     .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5,
                         MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
+                    .addCallback(object : Callback() {
+                        override fun onOpen(db: SupportSQLiteDatabase) {
+                            db.query(FAVORITE_PRESENT_SQL).use {
+                                if (it.moveToFirst() && it.getInt(0) != 0) {
+                                    instance.favoriteWindows.value = instance.favoriteRevision.get()
+                                }
+                            }
+                        }
+                    })
                     .build()
-                    .also { INSTANCE = it }
+                INSTANCE = instance
+                instance
             }
         }
 

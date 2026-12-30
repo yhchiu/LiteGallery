@@ -138,6 +138,49 @@ class FavoriteChangesDeviceTest {
         sync()
     }
 
+    @Test fun unrelatedChangeBlocksStaleEditsUntilIndexRefresh() {
+        assumeTrue(Build.VERSION.SDK_INT >= 30 && Build.PRODUCT.startsWith("sdk_") &&
+            arguments.getString("favoriteChanges") == "true")
+        check(LocalMediaAccess.scope(context).fullLibrary)
+        check(!runBlocking { db.favoriteDao().hasEntries() })
+        try {
+            val uri = insert("saved.jpg")
+            val id = ContentUris.parseId(uri)
+            val path = resolver.query(uri, arrayOf(MediaColumns.DATA), null, null, null)!!.use {
+                check(it.moveToFirst())
+                it.getString(0)
+            }
+            sync()
+            runBlocking {
+                val row = db.mediaIndexDao().findByPaths(listOf(path)).single().toMediaItemSkeleton()
+                check(row.id == id)
+                val target = checkNotNull(favorites.selection(row))
+                check(favorites.set(target, true, 1234))
+                val before = checkNotNull(favorites.selection(row))
+                check(before.selected)
+                check(favorites.visible(listOf(row)) == setOf(row))
+
+                // The provider generation can move again after a system trash operation.
+                // Force that condition deterministically without relying on a timer.
+                val unrelated = insert("unrelated.jpg")
+                check(favorites.selection(row) == null)
+                check(favorites.visible(listOf(row)) == null)
+                check(!favorites.set(before, false, 0))
+                check(current(id)?.addedAtMs == 1234L)
+                check(current(ContentUris.parseId(unrelated)) == null)
+
+                MediaIndexRepository(context).synchronizeIndexIfNeeded()
+                check(favorites.selection(row) == before)
+                check(favorites.visible(listOf(row)) == setOf(row))
+                check(checkNotNull(favorites.page()).items.single() == row)
+                check(favorites.set(before, false, 0))
+                check(!db.favoriteDao().hasEntries())
+            }
+        } finally {
+            cleanUp()
+        }
+    }
+
     @Test fun renameTrashRestoreAndPurge() {
         assumeTrue(Build.VERSION.SDK_INT >= 30 && Build.PRODUCT.startsWith("sdk_") &&
             InstrumentationRegistry.getArguments().getString("favoriteChanges") == "true")

@@ -5,8 +5,10 @@ import android.content.Intent
 import android.os.Build
 import android.os.SystemClock
 import android.util.Log
+import android.view.MotionEvent
 import android.view.View
 import android.widget.TextView
+import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.espresso.Espresso.onView
@@ -223,11 +225,163 @@ class FavoriteFlowTest {
                        sizeBytes, dateModifiedMs, ?, 'active' FROM media_items
                 WHERE folderPath = ? AND generationAdded > 0 LIMIT ?
             """.trimIndent(), arrayOf(version, marker, folder, count))
-            db.favoriteRevision.incrementAndGet()
+            db.favoriteChange(count > 0).invoke()
             body()
         } finally {
             raw.execSQL("DELETE FROM favorites WHERE sourceVersion = ? AND addedAtMs = ?", arrayOf(version, marker))
-            db.favoriteRevision.incrementAndGet()
+            db.favoriteChange(false).invoke()
+        }
+    }
+
+    private fun browser() = resumed()?.findViewById<RecyclerView>(R.id.recyclerView)
+
+    private fun options(position: Int): View? =
+        browser()?.findViewHolderForAdapterPosition(position)?.itemView?.findViewById(R.id.favoriteOptions)
+
+    private fun expectOptions(position: Int, saved: Boolean) {
+        waitFor("favorite options at $position, saved=$saved") {
+            val button = options(position) ?: return@waitFor false
+            button.isShown && button.isActivated == saved && button.contentDescription == context.getString(
+                if (saved) R.string.favorite_saved_options else R.string.favorite_options
+            )
+        }
+    }
+
+    private fun toggle(position: Int, saved: Boolean) {
+        expectOptions(position, saved)
+        waitFor("interactive grid") {
+            val list = browser() ?: return@waitFor false
+            list.hasWindowFocus() && !list.isLayoutRequested && !list.hasPendingAdapterUpdates()
+        }
+        main { check(options(position)!!.performClick()) }
+        waitFor("popup") { resumed()?.hasWindowFocus() == false }
+        onView(withText(if (saved) R.string.favorite_remove else R.string.favorite_add)).perform(click())
+    }
+
+    @Test fun badgesFollowRowsAcrossAlbumSearchAndUndo() {
+        prepare()
+        val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(context)
+        val viewMode = prefs.getString("default_view_mode", null)
+        val group = prefs.getString("default_group_by", null)
+        var added: MediaItemSkeleton? = null
+        try {
+            prefs.edit().putString("default_view_mode", "grid").putString("default_group_by", "date").commit()
+            val intent = Intent(context, FolderViewActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .putExtra(FolderViewActivity.EXTRA_FOLDER_PATH, folder)
+                .putExtra(FolderViewActivity.EXTRA_FOLDER_NAME, "LiteGalleryBench")
+            ActivityScenario.launch<FolderViewActivity>(intent).use {
+                waitFor("grouped album") {
+                    val list = browser() ?: return@waitFor false
+                    list.adapter is GroupedMediaAdapter && list.adapter!!.itemCount > 100_000 &&
+                        !list.hasPendingAdapterUpdates() && options(1)?.isShown == true
+                }
+                val item = main {
+                    check(options(0) == null)
+                    val rows = (browser()!!.adapter as GroupedMediaAdapter).currentList
+                    (rows[1] as FolderDisplayItem.Media).skeleton
+                }
+                added = item
+                check(db.favoriteWindows.value == null)
+                toggle(1, false)
+                check(selected(item))
+                expectOptions(1, true)
+                expectOptions(2, false)
+                main { browser()!!.scrollToPosition(90_000) }
+                expectOptions(90_000, false)
+                main {
+                    val list = browser()!!
+                    for (i in 0 until list.childCount) {
+                        check(list.getChildAt(i).findViewById<View>(R.id.favoriteOptions)?.isActivated != true)
+                    }
+                    repeat(30) { list.scrollToPosition(it * 2100) }
+                    list.scrollToPosition(0)
+                }
+                expectOptions(1, true)
+                expectOptions(2, false)
+                main { check(browser()!!.findViewHolderForAdapterPosition(1)!!.itemView.performClick()) }
+                showControls()
+                expectStar(true)
+                main {
+                    check(star()!!.performClick())
+                    resumed()!!.finish()
+                }
+                expectOptions(1, false)
+                check(!selected(item))
+                toggle(1, false)
+                expectOptions(1, true)
+            }
+
+            prefs.edit().putString("default_view_mode", "list").putString("default_group_by", "none").commit()
+            val search = GlobalSearchResultsActivity.createIntent(context, checkNotNull(added).name,
+                MediaTypeFilter.IMAGES, null, null, 100_000).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            ActivityScenario.launch<GlobalSearchResultsActivity>(search).use {
+                expectOptions(0, true)
+                main {
+                    check((grid()!!.adapter as MediaAdapter).currentList.single() == added)
+                    val view = grid()!!.findViewHolderForAdapterPosition(0)!!.itemView
+                    check(view.findViewById<View>(R.id.fileNameTextView).isShown)
+                }
+                toggle(0, true)
+                expectOptions(0, false)
+                check(db.favoriteWindows.value == null)
+                onView(withText(R.string.folder_undo)).perform(click())
+                expectOptions(0, true)
+            }
+
+            prefs.edit().putString("default_view_mode", "detailed").commit()
+            ActivityScenario.launch<GlobalSearchResultsActivity>(GlobalSearchResultsActivity.favoritesIntent(context)).use {
+                expectGrid(1)
+                expectOptions(0, true)
+                main { check(grid()!!.findViewById<View>(R.id.resolutionTextView) != null) }
+                toggle(0, true)
+                expectGrid(0)
+                onView(withText(R.string.folder_undo)).perform(click())
+                expectGrid(1)
+                expectOptions(0, true)
+                check(selected(checkNotNull(added)))
+            }
+        } finally {
+            prefs.edit().putString("default_view_mode", viewMode).putString("default_group_by", group).commit()
+            runBlocking {
+                FavoriteEdits.awaitIdle()
+                if (added != null && db.favoriteDao().hasEntries()) {
+                    // A delayed provider change may have invalidated the index during a failed run.
+                    MediaIndexRepository(context).synchronizeIndexIfNeeded()
+                    repo.selection(checkNotNull(added))?.takeIf { it.selected }?.let { repo.set(it, false, 0) }
+                }
+            }
+        }
+    }
+
+    @Test fun fastDragOnlyMarksTheSettledSearchWindow() = seed(100_000) {
+        val search = GlobalSearchResultsActivity.createIntent(context, "IMG", MediaTypeFilter.IMAGES,
+            null, null, 100_000).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ActivityScenario.launch<GlobalSearchResultsActivity>(search).use { scenario ->
+            expectOptions(1, true)
+            val start = SystemClock.uptimeMillis()
+            fun motion(action: Int) = scenario.onActivity { screen ->
+                val fast = screen.findViewById<FolderFastScrollerView>(R.id.fastScrollerView)
+                val down = action == MotionEvent.ACTION_DOWN
+                if (down) fast.show()
+                val y = if (down) 28f * screen.resources.displayMetrics.density else fast.height * 0.61f
+                val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, fast.width - 10f, y, 0)
+                try { check(fast.dispatchTouchEvent(event)) } finally { event.recycle() }
+            }
+            motion(MotionEvent.ACTION_DOWN)
+            motion(MotionEvent.ACTION_MOVE)
+            var position = -1
+            waitFor("fast drag to another window") {
+                val list = grid() ?: return@waitFor false
+                position = (list.layoutManager as LinearLayoutManager).findFirstVisibleItemPosition()
+                if (position !in 50_000..70_000) return@waitFor false
+                if (options(position) == null) position++
+                options(position)?.isShown == true
+            }
+            // Hold longer than the debounce. The RecyclerView itself stays IDLE during a thumb drag.
+            SystemClock.sleep(400)
+            main { check(options(position)!!.isActivated == false) }
+            motion(MotionEvent.ACTION_UP)
+            expectOptions(position, true)
         }
     }
 
@@ -316,6 +470,7 @@ class FavoriteFlowTest {
         check(LocalMediaAccess.scope(context).fullLibrary)
         ActivityScenario.launch<GlobalSearchResultsActivity>(GlobalSearchResultsActivity.favoritesIntent(context)).use {
             expectGrid(1)
+            expectOptions(0, true)
         }
         runBlocking {
             val saved = checkNotNull(repo.page()).items.single()

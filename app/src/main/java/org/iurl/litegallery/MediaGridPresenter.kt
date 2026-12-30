@@ -23,7 +23,24 @@ internal class MediaGridPresenter(
     private val onDragStarted: (() -> Unit)? = null,
     private val onDragStopped: (() -> Unit)? = null
 ) {
+    private var favorites: GridFavorites? = null
+
+    fun enableFavorites(
+        owner: androidx.appcompat.app.AppCompatActivity,
+        collectionCurrent: (() -> Boolean)? = null,
+        collectionChanged: (() -> Unit)? = null
+    ) {
+        if (android.os.Build.VERSION.SDK_INT < 30) return
+        favorites = GridFavorites(owner, binding.recyclerView, ::itemAt, collectionCurrent, collectionChanged)
+        mediaAdapter.favorites = favorites
+        groupedMediaAdapter.favorites = favorites
+    }
+
     var deferFastScrollerUntilFinalLoad = false
+        set(value) {
+            field = value
+            favorites?.loading(value)
+        }
     var fastScrollStartedAt = 0L
     private var fastScrollSections: List<FastScrollSection> = emptyList()
     private lateinit var rows: MediaGridSpanLookup
@@ -88,6 +105,9 @@ internal class MediaGridPresenter(
     fun release() {
         // Framework callbacks may retain the stopped view hierarchy.
         binding.fastScrollerView.setDragListener(null)
+        favorites?.release()
+        mediaAdapter.favorites = null
+        groupedMediaAdapter.favorites = null
         binding.recyclerView.adapter = null
         mediaAdapter.releaseItems()
         groupedMediaAdapter.releaseItems()
@@ -122,6 +142,7 @@ internal class MediaGridPresenter(
                 val range = scrollableRange()
                 if (range <= 0) return false
                 list.stopScroll()
+                favorites?.dragging(true)
                 onDragStarted?.invoke()
                 dragRange = range
                 swipeRefreshEnabledBeforeFastScroll = binding.swipeRefresh.isEnabled
@@ -147,6 +168,7 @@ internal class MediaGridPresenter(
             override fun onDragStopped() {
                 dragRange = 0
                 binding.swipeRefresh.isEnabled = swipeRefreshEnabledBeforeFastScroll
+                favorites?.dragging(false)
                 onDragStopped?.invoke()
             }
         })
@@ -220,6 +242,7 @@ internal class MediaGridPresenter(
     }
 
     fun resetSections() {
+        favorites?.reset()
         fastScrollSections = emptyList()
         binding.fastScrollerView.setSections(emptyList())
         binding.fastScrollerView.setCurrentSectionTitle(null)
@@ -227,6 +250,7 @@ internal class MediaGridPresenter(
     }
 
     fun commitSections(sections: List<FastScrollSection>) {
+        favorites?.settle()
         fastScrollSections = sections
         binding.fastScrollerView.setSections(sections)
         val manager = binding.recyclerView.layoutManager as LinearLayoutManager

@@ -29,6 +29,7 @@ internal class MediaChangeCoordinator(private val db: MediaIndexDatabase) {
 
     suspend fun prepare(key: FavoriteIdentity, action: MediaChangeAction): PendingMediaChange? {
         val change = PendingMediaChange(session + UUID.randomUUID(), action, System.currentTimeMillis(), source = key)
+        var publish: (() -> Unit)? = null
         val marked = db.withTransaction {
             val row = favorite(key) ?: return@withTransaction false
             check(row.identity == key) { "Favorite metadata changed" }
@@ -38,9 +39,10 @@ internal class MediaChangeCoordinator(private val db: MediaIndexDatabase) {
                 (inTrash && row.state == "trash" && row.trashKey == key.trashKey()))
             dao.insert(change)
             check(dao.update(row.copy(state = "pending")) == 1)
+            publish = db.favoriteChange(true)
             true
         }
-        if (marked) db.favoriteRevision.incrementAndGet()
+        publish?.invoke()
         return change.takeIf { marked }
     }
 
@@ -56,6 +58,7 @@ internal class MediaChangeCoordinator(private val db: MediaIndexDatabase) {
 
     suspend fun resolve(change: PendingMediaChange, outcome: Outcome): Boolean {
         val key = change.source
+        var publish: (() -> Unit)? = null
         var playbackChanged = false
         val committed = db.withTransaction {
             if (dao.pending(change.operationId) != change) return@withTransaction false
@@ -97,11 +100,12 @@ internal class MediaChangeCoordinator(private val db: MediaIndexDatabase) {
                 check(dao.update(next) == 1)
             }
             check(dao.complete(change.operationId) == 1)
+            publish = db.favoriteChange(next != null || favorites.hasEntries())
             true
         }
         if (committed) {
             if (playbackChanged) db.playbackRevision++
-            db.favoriteRevision.incrementAndGet()
+            publish?.invoke()
         }
         return committed
     }

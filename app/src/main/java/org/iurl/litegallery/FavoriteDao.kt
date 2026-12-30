@@ -28,9 +28,11 @@ internal const val FAVORITE_PAGE_SQL = "SELECT " + SKELETON +
     " FROM favorites f CROSS JOIN media_items m WHERE f.mediaType = :type AND f.mediaStoreId > :afterId AND " +
     VISIBLE + " ORDER BY f.mediaStoreId LIMIT :limit"
 
+internal const val FAVORITE_PRESENT_SQL = "SELECT EXISTS(SELECT 1 FROM favorites)"
+
 @Dao
 interface FavoriteDao {
-    @Query("SELECT EXISTS(SELECT 1 FROM favorites)")
+    @Query(FAVORITE_PRESENT_SQL)
     suspend fun hasEntries(): Boolean
 
     @Query("""

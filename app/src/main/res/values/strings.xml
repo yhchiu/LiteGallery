@@ -611,6 +611,8 @@
     <string name="favorites_eyebrow">LOCAL LIBRARY</string>
     <string name="favorite_short">Favorite</string>
     <string name="favorite_saved">Saved</string>
+    <string name="favorite_options">Favorite options</string>
+    <string name="favorite_saved_options">Saved, favorite options</string>
     <string name="favorite_add">Add to favorites</string>
     <string name="favorite_remove">Remove from favorites</string>
     <string name="favorite_removed">Removed from favorites</string>

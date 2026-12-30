@@ -69,6 +69,26 @@ class FavoriteRepositoryTest {
         assertFalse(favorites.hasEntries())
     }
 
+    @Test fun viewportWorkStopsAfterLastRemoval() = runBlocking {
+        assertNull(db.favoriteWindows.value)
+        val first = save()
+        val second = save(clip)
+        assertEquals(2L, db.favoriteWindows.value)
+        assertTrue(repo.set(first, false, 0))
+        assertEquals(3L, db.favoriteWindows.value)
+        assertTrue(repo.set(second, false, 0))
+        assertNull(db.favoriteWindows.value)
+    }
+
+    @Test fun delayedPublicationCannotReenableAnEmptyCollection() {
+        val inserted = db.favoriteChange(true)
+        val removed = db.favoriteChange(false)
+        removed()
+        inserted()
+        assertNull(db.favoriteWindows.value)
+        assertEquals(1L, db.favoriteRevision.get())
+    }
+
     @Test fun targetWritesAreIdempotentAndSeparateTypesSharingAnId() = runBlocking {
         val target = save()
         assertTrue(repo.set(target, true, 2000))

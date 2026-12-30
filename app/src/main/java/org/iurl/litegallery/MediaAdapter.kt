@@ -40,6 +40,8 @@ class MediaAdapter(
             pathIndex = index
         }
 
+    internal var favorites: GridFavorites? = null
+
     var viewMode: ViewMode = ViewMode.GRID
         set(value) {
             if (field == value) return
@@ -181,6 +183,7 @@ class MediaAdapter(
 
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
         val skeleton = getItem(position)
+        favorites?.bind(holder.itemView, skeleton)
         val metadata = if (skeleton.isVideo || holder is DetailedViewHolder) MediaMetadataCache.get(skeleton) else null
 
         when (holder) {

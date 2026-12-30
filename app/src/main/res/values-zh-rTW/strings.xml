@@ -611,6 +611,8 @@
     <string name="favorites_eyebrow">本機媒體庫</string>
     <string name="favorite_short">收藏</string>
     <string name="favorite_saved">已收藏</string>
+    <string name="favorite_options">收藏選項</string>
+    <string name="favorite_saved_options">已收藏，收藏選項</string>
     <string name="favorite_add">加入我的最愛</string>
     <string name="favorite_remove">移出我的最愛</string>
     <string name="favorite_removed">已移出我的最愛</string>

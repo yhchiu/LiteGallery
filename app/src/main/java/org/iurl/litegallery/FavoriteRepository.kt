@@ -116,7 +116,7 @@ internal class FavoriteRepository(
         if (live.volume != key.volumeName || live.id != item.id || live.isVideo != item.isVideo ||
             live.generationAdded != key.generationAdded || checkpoint() != source.stamp) return@withContext false
 
-        var changed = false
+        var publish: (() -> Unit)? = null
         val accepted = db.withTransaction {
             if (!published(source) || identify(item, source) != key) return@withTransaction false
             val saved = entry(key)
@@ -124,10 +124,10 @@ internal class FavoriteRepository(
             if (selected == (saved != null)) return@withTransaction true
             if (selected) dao.insert(FavoriteEntity(key, nowMs))
             else check(dao.delete(checkNotNull(saved)) == 1)
-            changed = true
+            publish = db.favoriteChange(selected || dao.hasEntries())
             true
         }
-        if (changed) db.favoriteRevision.incrementAndGet()
+        publish?.invoke()
         accepted
     }
 

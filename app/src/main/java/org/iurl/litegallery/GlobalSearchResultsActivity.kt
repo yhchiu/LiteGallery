@@ -439,6 +439,11 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
             initiallyGrouped = false,
             prefetch = { metadataRequests.prefetch(it, currentViewMode, displayedStats.takeUnless { isLoadingMediaItems }) }
         )
+        if (favorites != null) {
+            grid.enableFavorites(this, collectionCurrent = { favorites?.unchanged() == true }) {
+                loadSearchResults(null, true)
+            }
+        } else grid.enableFavorites(this)
         grid.updateLayoutManager(currentViewMode)
     }
 

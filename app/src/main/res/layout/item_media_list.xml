@@ -58,4 +58,13 @@
         android:ellipsize="end"
         tools:text="IMG_20240101_123456.jpg" />
 
+    <org.iurl.litegallery.FavoriteOptionsView
+        android:id="@+id/favoriteOptions"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:layout_gravity="center_vertical"
+        android:focusable="true"
+        android:contentDescription="@string/favorite_options"
+        android:visibility="gone" />
+
 </LinearLayout>
