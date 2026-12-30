@@ -25,6 +25,7 @@ class VideoViewHolder(
         private set
 
     private var boundMediaItem: org.iurl.litegallery.MediaItem? = null
+    internal val isRemote get() = boundMediaItem?.isRemote == true
     private var history: ViewerPlaybackHistory? = null
     private var hasBeenPlayed = false
     private var isPlayerReady = false
@@ -104,8 +105,10 @@ class VideoViewHolder(
 
     fun onPause() {
         if (activeOwner === this) {
-            history?.pause()
+            // Stop first. onPlayWhenReadyChanged saves the pause position. If the player
+            // was already paused, still cancel any outstanding resume prompt.
             sharedPlayer?.pause()
+            history?.pause()
         }
     }
 

@@ -8,7 +8,6 @@ import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.TextureView
-import android.view.ViewConfiguration
 import androidx.media3.ui.PlayerView
 import androidx.preference.PreferenceManager
 import kotlin.math.*
@@ -35,14 +34,16 @@ class ZoomablePlayerView @JvmOverloads constructor(
             return prefs.getString("zoom_max_scale", "3")?.toFloatOrNull() ?: 3f
         }
     
-    // Touch handling
-    private var scaleGestureDetector: ScaleGestureDetector
-    private var gestureDetector: GestureDetector
-    private var isZooming = false
-    private var isDragging = false
-    private var lastTouchX = 0f
-    private var lastTouchY = 0f
-    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+    private val touchHandler = ViewerTouchHandler(
+        this, ScaleGestureListener(), GestureListener(),
+        pan = { dx, dy ->
+            transformMatrix.postTranslate(dx, dy)
+            constrainTransform()
+            applyTransformToVideoSurface()
+        },
+        vertical = ::handleVerticalSwipe,
+        endVertical = { onValueDisplayListener?.invoke("", 0f) }
+    )
     
     // Transform matrix
     private val transformMatrix = Matrix()
@@ -82,16 +83,8 @@ class ZoomablePlayerView @JvmOverloads constructor(
     private var onZoomContinuousListener: ((Float) -> Unit)? = null
     private var onValueDisplayListener: ((String, Float) -> Unit)? = null
 
-    // Debug control
-    private val enableSwipeGestureDebug = false // Set to true to enable debug logging
-
-    // Continuous swipe tracking
-    private var isVerticalSwipeInProgress = false
-    private var swipeStartY = 0f
-    private var swipeStartX = 0f
     private var swipeAction = ""
     private var initialSwipeValue = 0f
-    private var isLeftSide = false
     private var hasUIActionBeenTriggered = false // Track if UI action was already triggered
     
     // Zoom levels for cycling (dynamically generated based on maxScale)
@@ -102,13 +95,6 @@ class ZoomablePlayerView @JvmOverloads constructor(
         }
     private var currentZoomLevelIndex = 0
 
-    init {
-        scaleGestureDetector = ScaleGestureDetector(context, ScaleGestureListener())
-        gestureDetector = GestureDetector(context, GestureListener())
-        // The window already uses hardware acceleration. A separate layer here
-        // would copy the changing video texture into another full-screen buffer.
-    }
-    
     fun setOnVideoClickListener(listener: () -> Unit) {
         onVideoClickListener = listener
     }
@@ -382,181 +368,33 @@ class ZoomablePlayerView @JvmOverloads constructor(
         resetZoom()
     }
     
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-        // Prevent parent (e.g., ViewPager2) from intercepting when zooming/dragging
-        if (currentScale > minScale || scaleGestureDetector.isInProgress || isDragging) {
-            parent?.requestDisallowInterceptTouchEvent(true)
-        }
+    override fun onTouchEvent(event: MotionEvent): Boolean =
+        touchHandler.handle(event, currentScale > minScale)
 
-        var handled = false
-        
-        // Handle scale gestures first
-        handled = scaleGestureDetector.onTouchEvent(event) || handled
-        
-        // Handle single tap and drag gestures if not scaling
-        if (!scaleGestureDetector.isInProgress) {
-            handled = gestureDetector.onTouchEvent(event) || handled
-            handled = handleDragGesture(event) || handled
-            handled = handleContinuousSwipe(event) || handled
-        }
-        
-        return handled || super.onTouchEvent(event)
-    }
-    
-    private fun handleDragGesture(event: MotionEvent): Boolean {
-        when (event.action) {
-            MotionEvent.ACTION_DOWN -> {
-                lastTouchX = event.x
-                lastTouchY = event.y
-                isDragging = false
-                return true
-            }
-            
-            MotionEvent.ACTION_MOVE -> {
-                if (currentScale > minScale) {
-                    val dx = event.x - lastTouchX
-                    val dy = event.y - lastTouchY
-                    
-                    if (!isDragging && (abs(dx) > touchSlop || abs(dy) > touchSlop)) {
-                        isDragging = true
-                    }
-                    
-                    if (isDragging) {
-                        transformMatrix.postTranslate(dx, dy)
-                        constrainTransform()
-                        applyTransformToVideoSurface()
-                        
-                        lastTouchX = event.x
-                        lastTouchY = event.y
-                        return true
-                    }
-                }
-            }
-            
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                isDragging = false
+    private fun handleVerticalSwipe(startX: Float, dy: Float, first: Boolean) {
+        if (first) {
+            val left = startX < width / 2f
+            val prefs = PreferenceManager.getDefaultSharedPreferences(context)
+            swipeAction = when {
+                dy < 0 && left -> prefs.getString("video_left_swipe_up_action", "show_ui")
+                dy < 0 -> prefs.getString("video_right_swipe_up_action", "brightness_up")
+                left -> prefs.getString("video_left_swipe_down_action", "hide_ui")
+                else -> prefs.getString("video_right_swipe_down_action", "brightness_down")
+            }.orEmpty()
+            hasUIActionBeenTriggered = false
+            initialSwipeValue = when (swipeAction) {
+                "zoom_in", "zoom_out" -> currentScale
+                "brightness_up", "brightness_down" -> getCurrentBrightness()
+                "volume_up", "volume_down" -> getCurrentVolume()
+                else -> 0f
             }
         }
-        
-        return false
-    }
-
-    private fun handleContinuousSwipe(event: MotionEvent): Boolean {
-        when (event.action) {
-            MotionEvent.ACTION_DOWN -> {
-                // Reset swipe tracking
-                isVerticalSwipeInProgress = false
-                swipeStartY = event.y
-                swipeStartX = event.x
-                swipeAction = ""
-                isLeftSide = false
-                hasUIActionBeenTriggered = false
-
-                if (enableSwipeGestureDebug) {
-                    android.util.Log.d("GestureDebug",
-                        "ACTION_DOWN - StartY: $swipeStartY, StartX: $swipeStartX")
-                }
-
-                return false
-            }
-
-            MotionEvent.ACTION_MOVE -> {
-                if (!isZooming && !isDragging) {
-                    val deltaY = event.y - swipeStartY
-                    val deltaX = event.x - lastTouchX
-
-                    // Debug logging for gesture detection
-                    if (enableSwipeGestureDebug) {
-                        android.util.Log.d("GestureDebug",
-                            "MOVE - StartY: $swipeStartY, CurrentY: ${event.y}, " +
-                            "DeltaY: $deltaY, DeltaX: $deltaX, TouchSlop: $touchSlop")
-                    }
-
-                    // Check if this is a vertical swipe (not horizontal)
-                    if (!isVerticalSwipeInProgress && abs(deltaY) > abs(deltaX) && abs(deltaY) > touchSlop) {
-                        isVerticalSwipeInProgress = true
-                        // DON'T reset swipeStartY here - keep original start position!
-
-                        // Determine which side of the screen (left 50% or right 50%)
-                        isLeftSide = swipeStartX < (width / 2f)
-                        val screenSide = if (isLeftSide) "LEFT" else "RIGHT"
-
-                        // Determine direction
-                        val direction = if (deltaY < 0) "UP" else "DOWN"
-
-                        // Determine action based on preferences and side
-                        val prefs = PreferenceManager.getDefaultSharedPreferences(context)
-                        swipeAction = if (deltaY < 0) {
-                            // Swipe up (negative deltaY = moving upward)
-                            if (isLeftSide) {
-                                prefs.getString("video_left_swipe_up_action", "show_ui") ?: "show_ui"
-                            } else {
-                                prefs.getString("video_right_swipe_up_action", "brightness_up") ?: "brightness_up"
-                            }
-                        } else {
-                            // Swipe down (positive deltaY = moving downward)
-                            if (isLeftSide) {
-                                prefs.getString("video_left_swipe_down_action", "hide_ui") ?: "hide_ui"
-                            } else {
-                                prefs.getString("video_right_swipe_down_action", "brightness_down") ?: "brightness_down"
-                            }
-                        }
-
-                        if (enableSwipeGestureDebug) {
-                            android.util.Log.d("GestureDebug",
-                                "GESTURE DETECTED - Side: $screenSide, Direction: $direction, " +
-                                "Action: $swipeAction, StartX: $swipeStartX, Width: $width")
-                        }
-
-                        // Store initial values
-                        initialSwipeValue = when (swipeAction) {
-                            "zoom_in", "zoom_out" -> getCurrentZoomLevel()
-                            "brightness_up", "brightness_down" -> getCurrentBrightness()
-                            "volume_up", "volume_down" -> getCurrentVolume()
-                            else -> 0f
-                        }
-
-                        parent?.requestDisallowInterceptTouchEvent(true)
-                    }
-
-                    if (isVerticalSwipeInProgress) {
-                        val swipeDistance = event.y - swipeStartY
-                        handleContinuousAdjustment(swipeDistance)
-                        return true
-                    }
-                }
-            }
-
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                if (isVerticalSwipeInProgress) {
-                    val finalDeltaY = event.y - swipeStartY
-                    if (enableSwipeGestureDebug) {
-                        android.util.Log.d("GestureDebug",
-                            "ACTION_UP - FinalDeltaY: $finalDeltaY, Action: $swipeAction, " +
-                            "WasInProgress: $isVerticalSwipeInProgress")
-                    }
-
-                    isVerticalSwipeInProgress = false
-                    // Hide value display
-                    onValueDisplayListener?.invoke("", 0f)
-                    parent?.requestDisallowInterceptTouchEvent(false)
-                    return true
-                }
-            }
-        }
-        return false
+        handleContinuousAdjustment(dy)
     }
 
     private fun handleContinuousAdjustment(swipeDistance: Float) {
         val sensitivity = height / 4f // Adjust sensitivity based on view height
         val normalizedDistance = abs(swipeDistance) / sensitivity // Use absolute value for distance
-
-        // Debug logging for continuous adjustment
-        if (enableSwipeGestureDebug) {
-            android.util.Log.d("GestureDebug",
-                "CONTINUOUS ADJUSTMENT - Action: $swipeAction, SwipeDistance: $swipeDistance, " +
-                "Sensitivity: $sensitivity, NormalizedDistance: $normalizedDistance")
-        }
 
         when (swipeAction) {
             "zoom_in", "zoom_out" -> {
@@ -589,28 +427,11 @@ class ZoomablePlayerView @JvmOverloads constructor(
             else -> {
                 // For UI actions, trigger only once when minimum distance is reached
                 if (!hasUIActionBeenTriggered && abs(swipeDistance) > height / 6f) {
+                    hasUIActionBeenTriggered = true
                     when (swipeAction) {
-                        "show_ui" -> {
-                            onShowUIListener?.invoke()
-                            hasUIActionBeenTriggered = true
-                            if (enableSwipeGestureDebug) {
-                                android.util.Log.d("GestureDebug", "UI action triggered: show_ui")
-                            }
-                        }
-                        "hide_ui" -> {
-                            onHideUIListener?.invoke()
-                            hasUIActionBeenTriggered = true
-                            if (enableSwipeGestureDebug) {
-                                android.util.Log.d("GestureDebug", "UI action triggered: hide_ui")
-                            }
-                        }
-                        "show_hide_ui" -> {
-                            onToggleUIListener?.invoke()
-                            hasUIActionBeenTriggered = true
-                            if (enableSwipeGestureDebug) {
-                                android.util.Log.d("GestureDebug", "UI action triggered: show_hide_ui")
-                            }
-                        }
+                        "show_ui" -> onShowUIListener?.invoke()
+                        "hide_ui" -> onHideUIListener?.invoke()
+                        "show_hide_ui" -> onToggleUIListener?.invoke()
                     }
                 }
             }
@@ -730,11 +551,8 @@ class ZoomablePlayerView @JvmOverloads constructor(
     }
     
     private inner class ScaleGestureListener : ScaleGestureDetector.SimpleOnScaleGestureListener() {
-        override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
-            isZooming = true
-            return true
-        }
-        
+        override fun onScaleBegin(detector: ScaleGestureDetector) = true
+
         override fun onScale(detector: ScaleGestureDetector): Boolean {
             val newScale = (currentScale * detector.scaleFactor).coerceIn(minScale, maxScale)
             val constrainedScaleFactor = newScale / currentScale
@@ -756,27 +574,17 @@ class ZoomablePlayerView @JvmOverloads constructor(
             
             return true
         }
-        
-        override fun onScaleEnd(detector: ScaleGestureDetector) {
-            isZooming = false
-        }
     }
     
     private inner class GestureListener : GestureDetector.SimpleOnGestureListener() {
         override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-            if (!isZooming && !isDragging) {
-                handleSingleTapAction()
-                return true
-            }
-            return false
+            handleSingleTapAction()
+            return true
         }
 
         override fun onDoubleTap(e: MotionEvent): Boolean {
-            if (!isZooming && !isDragging) {
-                handleDoubleTapAction(e)
-                return true
-            }
-            return false
+            handleDoubleTapAction(e)
+            return true
         }
 
     }

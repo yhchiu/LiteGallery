@@ -18,7 +18,8 @@ class MediaViewerAdapter(
 ) : RecyclerView.Adapter<MediaViewerAdapter.MediaViewHolder>() {
 
     private var items: ViewerMediaList = ViewerMediaList.empty()
-    private var onVideoDoubleClick: (() -> Unit)? = null
+    private var onControlsVisibility: ((Boolean) -> Unit)? = null
+    private var onVideoPlayback: (() -> Unit)? = null
     private var onZoomChange: ((Float) -> Unit)? = null
     private var onBrightnessChange: ((Float) -> Unit)? = null
     private var onVolumeChange: ((Float) -> Unit)? = null
@@ -101,11 +102,14 @@ class MediaViewerAdapter(
         android.os.Handler(android.os.Looper.getMainLooper()).post(updateTask)
     }
     
-    fun setVideoDoubleClickListener(listener: () -> Unit) {
-        android.util.Log.d("MediaViewerAdapter", "Video double-click listener set")
-        onVideoDoubleClick = listener
+    fun setVideoPlaybackListener(listener: () -> Unit) {
+        onVideoPlayback = listener
     }
-    
+
+    fun setVideoControlsVisibilityListener(listener: (Boolean) -> Unit) {
+        onControlsVisibility = listener
+    }
+
     fun setZoomChangeListener(listener: (Float) -> Unit) {
         onZoomChange = listener
     }
@@ -218,6 +222,13 @@ class MediaViewerAdapter(
         var videoViewHolder: VideoViewHolder? = null
             private set
 
+        // A tap confirmation or Glide reset may arrive after another page became active.
+        private val isActivePage: Boolean
+            get() = activePosition != RecyclerView.NO_POSITION && bindingAdapterPosition == activePosition
+
+        private val isActiveVideo: Boolean
+            get() = isActivePage && binding.videoContainer.visibility == View.VISIBLE
+
         fun bind(mediaItem: MediaItem, shouldActivateVideo: Boolean) {
             if (mediaItem.isVideo) {
                 // Hide image view, show video container
@@ -250,17 +261,13 @@ class MediaViewerAdapter(
                 if (videoViewHolder == null) {
                     videoViewHolder = VideoViewHolder(
                         binding = binding,
-                        onMediaClick = onMediaClick,
-                        onPlayPauseClick = { onVideoDoubleClick?.invoke() }
+                        onMediaClick = { if (isActiveVideo) onMediaClick() },
+                        onPlayPauseClick = { if (isActiveVideo) onVideoPlayback?.invoke() }
                     )
                 }
                 videoViewHolder?.bind(mediaItem, shouldActivateVideo)
                 
-                // CRITICAL: Set up gesture detection for videos AFTER player is ready
                 setupVideoGestures()
-                
-                android.util.Log.d("MediaViewerAdapter", "Video gestures setup completed for: ${mediaItem.name}")
-                    
             } else {
                 // Show image, hide video container
                 binding.photoImageView.visibility = View.VISIBLE
@@ -286,12 +293,12 @@ class MediaViewerAdapter(
 
                 // Set click listener for photos using ZoomImageView's method
                 binding.photoImageView.setOnImageClickListener {
-                    onMediaClick()
+                    if (isActivePage && binding.photoImageView.visibility == View.VISIBLE) onMediaClick()
                 }
                 
                 // Set zoom change listener for photos
                 binding.photoImageView.setOnZoomChangeListener { zoomLevel ->
-                    onZoomChange?.invoke(zoomLevel)
+                    if (isActivePage && binding.photoImageView.visibility == View.VISIBLE) onZoomChange?.invoke(zoomLevel)
                 }
                 
                 // Remove any touch listeners that might interfere
@@ -304,94 +311,37 @@ class MediaViewerAdapter(
         }
         
         private fun setupVideoGestures() {
-            android.util.Log.d("MediaViewerAdapter", "Setting up video gestures")
-            
-            // Set up gesture detection for videos without interfering with ViewPager2
-            // SWAPPED: Single-tap -> play/pause, Double-tap -> show/hide UI
-            val gestureDetector = android.view.GestureDetector(binding.root.context, object : android.view.GestureDetector.SimpleOnGestureListener() {
-                override fun onSingleTapConfirmed(e: android.view.MotionEvent): Boolean {
-                    android.util.Log.d("MediaViewerAdapter", "Single tap detected on gesture detector -> toggle playback")
-                    onVideoDoubleClick?.let { callback ->
-                        android.util.Log.d("MediaViewerAdapter", "Invoking single-tap playback toggle")
-                        callback.invoke()
-                    } ?: run {
-                        android.util.Log.w("MediaViewerAdapter", "Playback toggle callback is null!")
+            with(binding.playerView) {
+                setOnPlayPauseListener { if (isActiveVideo) onVideoPlayback?.invoke() }
+                setOnToggleUIListener { if (isActiveVideo) onMediaClick() }
+                setOnShowUIListener { if (isActiveVideo) onControlsVisibility?.invoke(true) }
+                setOnHideUIListener { if (isActiveVideo) onControlsVisibility?.invoke(false) }
+                setOnBrightnessChangeListener { if (isActiveVideo) onBrightnessChange?.invoke(it) }
+                setOnVolumeChangeListener { if (isActiveVideo) onVolumeChange?.invoke(it) }
+                setOnValueDisplayListener { type, value ->
+                    if (isActiveVideo) onValueDisplay?.invoke(type, value)
+                }
+                setOnZoomChangeListener { if (isActiveVideo) onZoomChange?.invoke(it) }
+            }
+
+            // Preserve the thumbnail fallback for a failed video. The full-size PlayerView
+            // handles all touches on a working video, including the letterboxed area.
+            val fallback = android.view.GestureDetector(binding.root.context,
+                object : android.view.GestureDetector.SimpleOnGestureListener() {
+                    override fun onSingleTapConfirmed(e: android.view.MotionEvent): Boolean {
+                        if (isActiveVideo) onVideoPlayback?.invoke()
+                        return true
                     }
-                    return true
-                }
-                
-                override fun onDoubleTap(e: android.view.MotionEvent): Boolean {
-                    android.util.Log.d("MediaViewerAdapter", "Double tap detected on gesture detector -> toggle UI")
-                    onMediaClick()
-                    return true
-                }
-            })
-            
-            // Set up gesture listeners on ZoomablePlayerView with configurable actions
-            (binding.playerView as? org.iurl.litegallery.ZoomablePlayerView)?.let { zoomablePlayerView ->
-                android.util.Log.d("MediaViewerAdapter", "Setting up ZoomablePlayerView gestures")
 
-                // Set up gesture action listeners
-                zoomablePlayerView.setOnPlayPauseListener {
-                    android.util.Log.d("MediaViewerAdapter", "Play/Pause gesture triggered")
-                    onVideoDoubleClick?.invoke()
-                }
-
-                zoomablePlayerView.setOnToggleUIListener {
-                    android.util.Log.d("MediaViewerAdapter", "Toggle UI gesture triggered")
-                    onMediaClick()
-                }
-
-                zoomablePlayerView.setOnShowUIListener {
-                    android.util.Log.d("MediaViewerAdapter", "Show UI gesture triggered")
-                    // Show UI if it's hidden - can reuse onMediaClick if UI is hidden
-                    onMediaClick()
-                }
-
-                zoomablePlayerView.setOnHideUIListener {
-                    android.util.Log.d("MediaViewerAdapter", "Hide UI gesture triggered")
-                    // Hide UI if it's shown - can reuse onMediaClick if UI is shown
-                    onMediaClick()
-                }
-
-                zoomablePlayerView.setOnBrightnessChangeListener { brightness ->
-                    android.util.Log.d("MediaViewerAdapter", "Brightness change: $brightness")
-                    onBrightnessChange?.invoke(brightness)
-                }
-
-                zoomablePlayerView.setOnVolumeChangeListener { volume ->
-                    android.util.Log.d("MediaViewerAdapter", "Volume change: $volume")
-                    onVolumeChange?.invoke(volume)
-                }
-
-                zoomablePlayerView.setOnValueDisplayListener { type, value ->
-                    android.util.Log.d("MediaViewerAdapter", "Value display: $type = $value")
-                    onValueDisplay?.invoke(type, value)
-                }
-
-                zoomablePlayerView.setOnZoomChangeListener { zoomLevel ->
-                    android.util.Log.d("MediaViewerAdapter", "Zoom change detected: $zoomLevel")
-                    onZoomChange?.invoke(zoomLevel)
-                }
-            } ?: run {
-                android.util.Log.w("MediaViewerAdapter", "PlayerView is not ZoomablePlayerView!")
+                    override fun onDoubleTap(e: android.view.MotionEvent): Boolean {
+                        if (isActiveVideo) onMediaClick()
+                        return true
+                    }
+                })
+            binding.videoThumbnail.setOnTouchListener { _, event ->
+                fallback.onTouchEvent(event)
+                true
             }
-            
-            // PRIORITY 2: Add gesture detection to video thumbnail for when player isn't ready
-            binding.videoThumbnail?.setOnTouchListener { _, event ->
-                android.util.Log.d("MediaViewerAdapter", "Touch event on video thumbnail")
-                gestureDetector.onTouchEvent(event)
-                true // Consume the event for video-specific gestures
-            }
-            
-            // PRIORITY 3: Add gesture detection to video container as fallback
-            binding.videoContainer.setOnTouchListener { _, event ->
-                android.util.Log.d("MediaViewerAdapter", "Touch event on video container")
-                gestureDetector.onTouchEvent(event)
-                false // Don't consume to allow child views to handle
-            }
-            
-            android.util.Log.d("MediaViewerAdapter", "Video gesture setup completed")
         }
 
         fun releasePlayer() {

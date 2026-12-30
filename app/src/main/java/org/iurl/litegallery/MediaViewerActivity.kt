@@ -54,7 +54,6 @@ class MediaViewerActivity : AppCompatActivity() {
         private const val MIN_VIDEO_BRIGHTNESS = 0.1f
         private const val MAX_VIDEO_BRIGHTNESS = 1.0f
         private const val BRIGHTNESS_SEEK_BAR_MAX = 100
-        private const val VIDEO_PROGRESS_MAX = 1000
 
         // Media Viewer info sheet memory preference keys
         private const val REMEMBER_MEDIA_VIEWER_INFO_SHEET_STATE_KEY = "remember_media_viewer_info_sheet_state"
@@ -84,9 +83,7 @@ class MediaViewerActivity : AppCompatActivity() {
     // Video control variables
     private var progressUpdateHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var progressUpdateRunnable: Runnable? = null
-    private var isUserSeeking = false
-    private var resumeAfterSeek = false
-    private var isZoomed = false
+    private lateinit var seekController: VideoSeekController
     private var currentPackKey: String? = null
     private var isFrameForwardModeEnabled = false
     private var isInfoSheetMinimized = false
@@ -178,6 +175,7 @@ class MediaViewerActivity : AppCompatActivity() {
         currentPackKey = ThemeHelper.getCurrentPack(this).key
         
         setupFullScreen()
+        seekController = VideoSeekController(binding, ::getCurrentVideoHolder)
         setupViewPager()
         setupUI()
         ThemeHelper.applyRuntimeCustomColors(this)
@@ -260,8 +258,7 @@ class MediaViewerActivity : AppCompatActivity() {
         recheckSelection = localAccess == LocalMediaAccess.LIMITED
         if (recheckSelection) binding.root.visibility = View.INVISIBLE
         super.onPause()
-        resumeAfterSeek = false
-        isUserSeeking = false
+        seekController.abandon()
         // Pause visible videos.
         pauseAllVisibleVideos()
         stopProgressUpdate()
@@ -279,6 +276,7 @@ class MediaViewerActivity : AppCompatActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
+        seekController.abandon()
         // User left the app (e.g., Home key) ??pause playback
         pauseAllVisibleVideos()
     }
@@ -412,8 +410,10 @@ class MediaViewerActivity : AppCompatActivity() {
             }
         }
         
-        // Set up video single-tap listener (note: method name is misleading, it's actually single-tap)
-        mediaViewerAdapter.setVideoDoubleClickListener {
+        mediaViewerAdapter.setVideoControlsVisibilityListener { visible ->
+            if (visible != isUIVisible) toggleUI()
+        }
+        mediaViewerAdapter.setVideoPlaybackListener {
             if (isFrameForwardModeEnabled) {
                 seekFrameForward()
             } else {
@@ -421,12 +421,7 @@ class MediaViewerActivity : AppCompatActivity() {
             }
         }
         
-        // Set up zoom change listener
-        mediaViewerAdapter.setZoomChangeListener { zoomLevel ->
-            isZoomed = zoomLevel > 1f
-            setViewPagerSwipingEnabled(!isZoomed)
-            updateZoomLevelDisplay(zoomLevel)
-        }
+        mediaViewerAdapter.setZoomChangeListener(::onViewerZoomChanged)
 
         // Set up brightness change listener
         mediaViewerAdapter.setBrightnessChangeListener { brightness ->
@@ -460,8 +455,7 @@ class MediaViewerActivity : AppCompatActivity() {
                 }
 
                 if (position != oldPosition) {
-                    resumeAfterSeek = false
-                    isUserSeeking = false
+                    seekController.abandon()
                 }
                 previousPosition = oldPosition
                 currentPosition = position
@@ -470,7 +464,7 @@ class MediaViewerActivity : AppCompatActivity() {
 
                 // Reset progress bar when switching to a video (will be updated when player is ready)
                 if (position < mediaItems.size && mediaItems[position].isVideo) {
-                    resetVideoProgress()
+                    seekController.reset()
                     applyRememberedBrightnessIfEnabledForVideo(position)
                 }
             }
@@ -1273,7 +1267,7 @@ class MediaViewerActivity : AppCompatActivity() {
     }
 
     private fun rotatePhotoPreview() {
-        val holder = getCurrentPhotoHolder() ?: return
+        val holder = getCurrentMediaHolder() ?: return
         val ziv = holder.getZoomImageView() ?: return
         // Apply temporary display rotation by 90 degrees
         val currentRotation = ziv.rotation
@@ -1324,7 +1318,7 @@ class MediaViewerActivity : AppCompatActivity() {
         val hasResolution = item.width > 0 && item.height > 0
         val resolutionText = if (hasResolution) "${item.width} x ${item.height}" else unknown
         val showDuration = item.isVideo
-        val durationText = if (item.duration > 0L) formatTime(item.duration) else unknown
+        val durationText = if (item.duration > 0L) VideoSeekController.formatTime(item.duration) else unknown
         val pathText = item.path.ifBlank { unknown }
 
         val dialogView = layoutInflater.inflate(R.layout.dialog_media_properties, null)
@@ -2306,10 +2300,10 @@ class MediaViewerActivity : AppCompatActivity() {
             // Apply filename max lines setting
             applyFilenameMaxLinesSetting()
 
-            // Reset zoom level display when switching media
-            updateZoomLevelDisplay(1f)
-            isZoomed = false
-            setViewPagerSwipingEnabled(true)
+            val holder = getCurrentMediaHolder()
+            val zoom = if (item.isVideo) holder?.getZoomablePlayerView()?.getCurrentZoomLevel()
+                else holder?.getZoomImageView()?.getCurrentZoomLevel()
+            onViewerZoomChanged(zoom ?: 1f)
 
             // Mirror filename + meta into the V3 info sheet (Phase 3).
             bindInfoSheet(item, position)
@@ -2428,8 +2422,6 @@ class MediaViewerActivity : AppCompatActivity() {
         binding.bottomOverlay.visibility = View.VISIBLE
         updateMediaTypeDependentUi(currentPosition)
         
-        // Initialize zoom level display
-        updateZoomLevelDisplay(1f)
         
         // Show system UI temporarily with proper insets handling
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
@@ -2483,43 +2475,22 @@ class MediaViewerActivity : AppCompatActivity() {
     }
     
     private fun cycleZoom() {
-        android.util.Log.d("MediaViewerActivity", "cycleZoom called for position: $currentPosition")
-        val currentItem = mediaViewerAdapter.currentList.getOrNull(currentPosition) ?: return
-        
-        if (currentItem.isVideo) {
-            // Prefer the visible ViewHolder at currentPosition
-            android.util.Log.d("MediaViewerActivity", "Cycling zoom for video")
-            val recyclerView = binding.viewPager.getChildAt(0) as? androidx.recyclerview.widget.RecyclerView
-            val mediaViewHolder = recyclerView?.findViewHolderForAdapterPosition(currentPosition) as? MediaViewerAdapter.MediaViewHolder
-            val visibleZoomable = mediaViewHolder?.getZoomablePlayerView()
-            android.util.Log.d("MediaViewerActivity", "Visible holder: ${mediaViewHolder != null}, Zoomable: ${visibleZoomable != null}")
-            if (visibleZoomable != null) {
-                visibleZoomable.cycleZoom()
-                android.util.Log.d("MediaViewerActivity", "Video zoom cycled on visible holder")
-                return
-            }
-
-            android.util.Log.e("MediaViewerActivity", "Failed to find ZoomablePlayerView for current video")
-            
-        } else {
-            // Handle photo zoom
-            android.util.Log.d("MediaViewerActivity", "Cycling zoom for photo")
-            val currentViewHolder = getCurrentPhotoHolder()
-            val zoomImageView = currentViewHolder?.getZoomImageView()
-            android.util.Log.d("MediaViewerActivity", "Photo holder: ${currentViewHolder != null}, ZoomImageView: ${zoomImageView != null}")
-            zoomImageView?.cycleZoom()
-        }
+        val item = getCurrentMediaItem() ?: return
+        val holder = getCurrentMediaHolder() ?: return
+        if (item.isVideo) holder.getZoomablePlayerView()?.cycleZoom()
+        else holder.getZoomImageView()?.cycleZoom()
     }
-    
-    private fun getCurrentPhotoHolder(): MediaViewerAdapter.MediaViewHolder? {
+
+    private fun getCurrentMediaHolder(): MediaViewerAdapter.MediaViewHolder? {
         val recyclerView = binding.viewPager.getChildAt(0) as? androidx.recyclerview.widget.RecyclerView
         return recyclerView?.findViewHolderForAdapterPosition(currentPosition) as? MediaViewerAdapter.MediaViewHolder
     }
     
-    private fun setViewPagerSwipingEnabled(enabled: Boolean) {
-        binding.viewPager.isUserInputEnabled = enabled
+    private fun onViewerZoomChanged(zoomLevel: Float) {
+        binding.viewPager.isUserInputEnabled = zoomLevel <= 1f
+        updateZoomLevelDisplay(zoomLevel)
     }
-    
+
     private fun updateZoomLevelDisplay(zoomLevel: Float) {
         val displayText = if (zoomLevel == zoomLevel.toInt().toFloat()) {
             "${zoomLevel.toInt()}x"
@@ -2529,55 +2500,12 @@ class MediaViewerActivity : AppCompatActivity() {
         binding.zoomLevelText.text = displayText
     }
     
-    private fun beginSeek() {
-        getCurrentVideoHolder()?.onSeekStarted()
-        isUserSeeking = true
-        // Stop rendering the old position during a remote drag. Commit one
-        // network seek on release and preserve the user's previous pause state.
-        val player = getCurrentSeekablePlayer()
-        resumeAfterSeek = player?.playWhenReady == true && getCurrentMediaItem()?.isRemote == true
-        if (resumeAfterSeek) player?.pause()
-    }
-
-    private fun finishSeek(progress: Int?) {
-        if (!isUserSeeking) return
-        isUserSeeking = false
-        if (progress != null) seekToProgress(progress) else updateVideoProgress()
-        if (resumeAfterSeek) getCurrentSeekablePlayer()?.play()
-        resumeAfterSeek = false
-    }
-
     private fun setupVideoControls() {
         // Play/Pause button
         binding.playPauseButton.setOnClickListener {
             toggleVideoPlayback()
         }
         
-        binding.progressSeekBar.max = VIDEO_PROGRESS_MAX
-
-        // SeekBar listener
-        binding.progressSeekBar.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: android.widget.SeekBar?, progress: Int, fromUser: Boolean) {
-                if (fromUser) {
-                    updateSeekPreview(progress)
-                }
-            }
-            
-            override fun onStartTrackingTouch(seekBar: android.widget.SeekBar?) {
-                beginSeek()
-            }
-
-            override fun onStopTrackingTouch(seekBar: android.widget.SeekBar?) {
-                finishSeek(seekBar?.progress ?: binding.progressSeekBar.progress)
-            }
-        })
-
-        // Android also calls onStopTrackingTouch after ACTION_CANCEL.
-        binding.progressSeekBar.setOnTouchListener { _, event ->
-            if (event.actionMasked == android.view.MotionEvent.ACTION_CANCEL) finishSeek(null)
-            false
-        }
-
         binding.brightnessSeekBar.max = BRIGHTNESS_SEEK_BAR_MAX
         binding.brightnessSeekBar.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: android.widget.SeekBar?, progress: Int, fromUser: Boolean) {
@@ -2640,40 +2568,6 @@ class MediaViewerActivity : AppCompatActivity() {
     }
     
     private fun setupVideoControlTouchBlocking() {
-        // Let the whole progress row seek, including padding and time-label areas.
-        binding.videoProgressBar.setOnTouchListener { _, event ->
-            when (event.actionMasked) {
-                android.view.MotionEvent.ACTION_DOWN -> {
-                    beginSeek()
-                    val progress = progressFromProgressRowTouchX(event.x)
-                    binding.progressSeekBar.progress = progress
-                    updateSeekPreview(progress)
-                    true
-                }
-
-                android.view.MotionEvent.ACTION_MOVE -> {
-                    val progress = progressFromProgressRowTouchX(event.x)
-                    binding.progressSeekBar.progress = progress
-                    updateSeekPreview(progress)
-                    true
-                }
-
-                android.view.MotionEvent.ACTION_UP -> {
-                    val progress = progressFromProgressRowTouchX(event.x)
-                    binding.progressSeekBar.progress = progress
-                    finishSeek(progress)
-                    true
-                }
-
-                android.view.MotionEvent.ACTION_CANCEL -> {
-                    finishSeek(null)
-                    true
-                }
-
-                else -> true
-            }
-        }
-        
         // Block touch events on video controls area to prevent accidental single-tap triggers  
         binding.videoControls.setOnTouchListener { _, _ ->
             // Consume the touch event to prevent it from reaching the video player
@@ -2724,28 +2618,16 @@ class MediaViewerActivity : AppCompatActivity() {
     }
     
     internal fun isCurrentVideo(holder: VideoViewHolder): Boolean =
-        !isUserSeeking && getCurrentVideoHolder() === holder &&
+        !seekController.isSeeking && getCurrentVideoHolder() === holder &&
             localAccess != null && localAccess == LocalMediaAccess.scope(this)
 
-    private fun getCurrentVideoHolder(): VideoViewHolder? {
-        // android.util.Log.d("MediaViewerActivity", "Getting current video holder for position: $currentPosition")
+    private fun getCurrentVideoHolder(): VideoViewHolder? = getCurrentMediaHolder()?.videoViewHolder
 
-        // Prefer the visible ViewHolder at currentPosition
-        val recyclerView = binding.viewPager.getChildAt(0) as? androidx.recyclerview.widget.RecyclerView
-        val mediaViewHolder = recyclerView?.findViewHolderForAdapterPosition(currentPosition) as? MediaViewerAdapter.MediaViewHolder
-        val visibleVideoHolder = mediaViewHolder?.videoViewHolder
-        if (visibleVideoHolder != null) {
-            // android.util.Log.d("MediaViewerActivity", "Using visible video holder")
-            return visibleVideoHolder
-        }
-        return null
-    }
-    
     private fun startProgressUpdate() {
         stopProgressUpdate()
         progressUpdateRunnable = object : Runnable {
             override fun run() {
-                updateVideoProgress()
+                seekController.update()
                 progressUpdateHandler.postDelayed(this, 250) // Update every 250ms
             }
         }
@@ -2756,103 +2638,6 @@ class MediaViewerActivity : AppCompatActivity() {
         progressUpdateRunnable?.let {
             progressUpdateHandler.removeCallbacks(it)
             progressUpdateRunnable = null
-        }
-    }
-    
-    private fun updateVideoProgress() {
-        if (isUserSeeking) return
-        
-        val currentVideoHolder = getCurrentVideoHolder()
-        currentVideoHolder?.exoPlayer?.let { player ->
-            val currentPosition = player.currentPosition
-            val duration = player.duration
-            
-            if (duration > 0) {
-                updateVideoProgressUi(currentPosition, duration)
-                
-                // Update play/pause button icon
-                binding.playPauseButton.setImageResource(
-                    if (player.playWhenReady) R.drawable.ic_pause else R.drawable.ic_play
-                )
-            } else {
-                // Video is invalid or corrupted - reset to 0:00
-                resetVideoProgress()
-            }
-        } ?: run {
-            // No player available - reset to 0:00
-            resetVideoProgress()
-        }
-    }
-
-    private fun resetVideoProgress() {
-        binding.progressSeekBar.progress = 0
-        binding.currentTimeText.text = "0:00"
-        binding.durationText.text = "0:00"
-        binding.playPauseButton.setImageResource(R.drawable.ic_play)
-    }
-
-    private fun updateSeekPreview(progress: Int) {
-        val duration = getCurrentSeekablePlayer()?.duration ?: return
-        val seekPosition = progressToVideoPosition(progress, duration)
-        // The thumb already tracks the gesture. Only the preview time changes.
-        binding.currentTimeText.text = formatTime(seekPosition)
-    }
-
-    private fun seekToProgress(progress: Int): Boolean {
-        val player = getCurrentSeekablePlayer() ?: return false
-        val duration = player.duration
-        val seekPosition = progressToVideoPosition(progress, duration)
-
-        player.seekTo(seekPosition)
-        updateVideoProgressUi(seekPosition, duration)
-        return true
-    }
-
-    private fun getCurrentSeekablePlayer(): androidx.media3.exoplayer.ExoPlayer? {
-        val currentVideoHolder = getCurrentVideoHolder() ?: return null
-        currentVideoHolder.ensurePreparedIfNeeded()
-
-        val player = currentVideoHolder.exoPlayer ?: return null
-        return if (player.duration > 0) player else null
-    }
-
-    private fun updateVideoProgressUi(positionMs: Long, durationMs: Long) {
-        binding.progressSeekBar.progress = videoPositionToProgress(positionMs, durationMs)
-        binding.currentTimeText.text = formatTime(positionMs)
-        binding.durationText.text = formatTime(durationMs)
-    }
-
-    private fun progressToVideoPosition(progress: Int, durationMs: Long): Long {
-        if (durationMs <= 0) return 0L
-
-        val normalized = progress.coerceIn(0, VIDEO_PROGRESS_MAX).toDouble() / VIDEO_PROGRESS_MAX
-        return (normalized * durationMs).toLong().coerceIn(0L, durationMs)
-    }
-
-    private fun videoPositionToProgress(positionMs: Long, durationMs: Long): Int {
-        if (durationMs <= 0) return 0
-
-        val normalized = positionMs.coerceIn(0L, durationMs).toDouble() / durationMs
-        return (normalized * VIDEO_PROGRESS_MAX).toInt().coerceIn(0, VIDEO_PROGRESS_MAX)
-    }
-
-    private fun progressFromProgressRowTouchX(touchX: Float): Int {
-        val seekBar = binding.progressSeekBar
-        val seekBarLeft = seekBar.left.toFloat()
-        val seekBarWidth = seekBar.width.toFloat().coerceAtLeast(1f)
-        val normalized = ((touchX - seekBarLeft) / seekBarWidth).coerceIn(0f, 1f)
-        return (normalized * VIDEO_PROGRESS_MAX).toInt().coerceIn(0, VIDEO_PROGRESS_MAX)
-    }
-
-    private fun formatTime(timeMs: Long): String {
-        val seconds = (timeMs / 1000) % 60
-        val minutes = (timeMs / (1000 * 60)) % 60
-        val hours = timeMs / (1000 * 60 * 60)
-        
-        return if (hours > 0) {
-            String.format("%d:%02d:%02d", hours, minutes, seconds)
-        } else {
-            String.format("%d:%02d", minutes, seconds)
         }
     }
     

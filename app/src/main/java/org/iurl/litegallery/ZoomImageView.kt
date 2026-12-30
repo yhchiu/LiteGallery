@@ -9,7 +9,6 @@ import android.util.AttributeSet
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
-import android.view.ViewConfiguration
 import android.view.WindowInsets
 import androidx.appcompat.widget.AppCompatImageView
 import androidx.preference.PreferenceManager
@@ -36,14 +35,14 @@ class ZoomImageView @JvmOverloads constructor(
             return prefs.getString("zoom_max_scale", "3")?.toFloatOrNull() ?: 3f
         }
     
-    // Touch handling
-    private var scaleGestureDetector: ScaleGestureDetector
-    private var gestureDetector: GestureDetector
-    private var isZooming = false
-    private var isDragging = false
-    private var lastTouchX = 0f
-    private var lastTouchY = 0f
-    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+    private val touchHandler = ViewerTouchHandler(
+        this, ScaleGestureListener(), GestureListener(),
+        pan = { dx, dy ->
+            transformMatrix.postTranslate(dx, dy)
+            constrainImageBounds()
+            imageMatrix = transformMatrix
+        }
+    )
     
     // Image bounds
     private val imageRect = RectF()
@@ -63,9 +62,6 @@ class ZoomImageView @JvmOverloads constructor(
 
     init {
         scaleType = ScaleType.MATRIX
-        
-        scaleGestureDetector = ScaleGestureDetector(context, ScaleGestureListener())
-        gestureDetector = GestureDetector(context, GestureListener())
         
         // Enable hardware acceleration for smooth scaling
         setLayerType(LAYER_TYPE_HARDWARE, null)
@@ -152,60 +148,9 @@ class ZoomImageView @JvmOverloads constructor(
         this.imageMatrix = transformMatrix
     }
     
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-        var handled = false
-        
-        // Handle scale gestures first
-        handled = scaleGestureDetector.onTouchEvent(event) || handled
-        
-        // Handle single tap and drag gestures if not scaling
-        if (!scaleGestureDetector.isInProgress) {
-            handled = gestureDetector.onTouchEvent(event) || handled
-            handled = handleDragGesture(event) || handled
-        }
-        
-        return handled || super.onTouchEvent(event)
-    }
-    
-    private fun handleDragGesture(event: MotionEvent): Boolean {
-        when (event.action) {
-            MotionEvent.ACTION_DOWN -> {
-                lastTouchX = event.x
-                lastTouchY = event.y
-                isDragging = false
-                return true
-            }
-            
-            MotionEvent.ACTION_MOVE -> {
-                if (currentScale > minScale) {
-                    val dx = event.x - lastTouchX
-                    val dy = event.y - lastTouchY
-                    
-                    if (!isDragging && (abs(dx) > touchSlop || abs(dy) > touchSlop)) {
-                        isDragging = true
-                    }
-                    
-                    if (isDragging) {
-                        transformMatrix.postTranslate(dx, dy)
-                        constrainImageBounds()
-                        // Apply to the actual ImageView
-                        this.imageMatrix = transformMatrix
-                        
-                        lastTouchX = event.x
-                        lastTouchY = event.y
-                        return true
-                    }
-                }
-            }
-            
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                isDragging = false
-            }
-        }
-        
-        return false
-    }
-    
+    override fun onTouchEvent(event: MotionEvent): Boolean =
+        touchHandler.handle(event, currentScale > minScale)
+
     private fun constrainImageBounds() {
         val drawable = drawable ?: return
         
@@ -286,11 +231,8 @@ class ZoomImageView @JvmOverloads constructor(
     }
 
     private inner class ScaleGestureListener : ScaleGestureDetector.SimpleOnScaleGestureListener() {
-        override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
-            isZooming = true
-            return true
-        }
-        
+        override fun onScaleBegin(detector: ScaleGestureDetector) = true
+
         override fun onScale(detector: ScaleGestureDetector): Boolean {
             val newScale = (currentScale * detector.scaleFactor).coerceIn(minScale, maxScale)
             val constrainedScaleFactor = newScale / currentScale
@@ -313,19 +255,12 @@ class ZoomImageView @JvmOverloads constructor(
             
             return true
         }
-        
-        override fun onScaleEnd(detector: ScaleGestureDetector) {
-            isZooming = false
-        }
     }
     
     private inner class GestureListener : GestureDetector.SimpleOnGestureListener() {
         override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-            if (!isZooming && !isDragging) {
-                onImageClickListener?.invoke()
-                return true
-            }
-            return false
+            onImageClickListener?.invoke()
+            return true
         }
         
         override fun onDoubleTap(e: MotionEvent): Boolean {
