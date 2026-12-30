@@ -34,7 +34,7 @@ class FavoriteDeviceTest {
         val db = MediaIndexDatabase.getInstance(context)
         check(!db.favoriteDao().hasEntries())
         val elapsed = SystemClock.elapsedRealtime() - start
-        check(db.openHelper.writableDatabase.version == 8)
+        check(db.openHelper.writableDatabase.version == 9)
         check(db.mediaIndexDao().getMediaCount() == 100_000)
         check(db.mediaIndexDao().getSyncState("external") == previous)
         check(db.mediaIndexDao().getFolders().single().itemCount == 100_000)

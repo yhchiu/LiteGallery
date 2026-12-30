@@ -98,10 +98,11 @@ class MediaIndexV4Test {
         migration: Migration = MediaIndexDatabase.MIGRATION_4_5,
         positions: Migration = MediaIndexDatabase.MIGRATION_5_6,
         playback: Migration = MediaIndexDatabase.MIGRATION_6_7,
-        favorites: Migration = MediaIndexDatabase.MIGRATION_7_8
+        favorites: Migration = MediaIndexDatabase.MIGRATION_7_8,
+        changes: Migration = MediaIndexDatabase.MIGRATION_8_9
     ) =
         Room.databaseBuilder(context, MediaIndexDatabase::class.java, name)
-            .addMigrations(migration, positions, playback, favorites)
+            .addMigrations(migration, positions, playback, favorites, changes)
             .allowMainThreadQueries()
             .build()
 
@@ -154,7 +155,7 @@ class MediaIndexV4Test {
                     val db = open()
                     try {
                         val raw = db.openHelper.writableDatabase
-                        assertEquals(8, raw.version)
+                        assertEquals(9, raw.version)
                         raw.query("SELECT count(*) FROM folder_positions").use { rows ->
                             assertTrue(rows.moveToFirst())
                             assertEquals(0, rows.getInt(0))
@@ -199,7 +200,7 @@ class MediaIndexV4Test {
                 repeat(2) {
                     val db = open()
                     try {
-                        assertEquals(8, db.openHelper.writableDatabase.version)
+                        assertEquals(9, db.openHelper.writableDatabase.version)
                         runBlocking {
                             val folder = "/storage/emulated/0/DCIM/Camera"
                             if (populated) assertSnapshots(db.mediaIndexDao())
@@ -244,7 +245,7 @@ class MediaIndexV4Test {
                 repeat(2) { attempt ->
                     val db = open()
                     try {
-                        assertEquals(8, db.openHelper.writableDatabase.version)
+                        assertEquals(9, db.openHelper.writableDatabase.version)
                         runBlocking {
                             val folder = "/storage/emulated/0/DCIM/Camera"
                             if (populated) assertSnapshots(db.mediaIndexDao())
@@ -256,6 +257,60 @@ class MediaIndexV4Test {
                             assertEquals(attempt == 1, dao.hasEntries())
                             if (attempt == 0) dao.insert(mark)
                             else assertEquals(mark, dao.find("external_primary", "original", "image", 11, 5))
+                        }
+                    } finally {
+                        db.close()
+                    }
+                }
+            } finally {
+                context.deleteDatabase(name)
+            }
+        }
+    }
+
+    @Test
+    fun v8InterruptedUpgradePreservesFavoritesAndOutstandingChangesSurviveReopen() {
+        for (populated in listOf(true, false)) {
+            context.deleteDatabase(name)
+            try {
+                createFixture(includeRows = populated, version = 8)
+                val failed = open(changes = object : Migration(8, 9) {
+                    override fun migrate(db: SupportSQLiteDatabase) {
+                        MediaIndexDatabase.MIGRATION_8_9.migrate(db)
+                        error("Interrupted change journal migration")
+                    }
+                })
+                try {
+                    assertThrows(IllegalStateException::class.java) { failed.openHelper.writableDatabase }
+                } finally {
+                    failed.close()
+                }
+                val identity = FavoriteIdentity("external_primary", "original", "image", 11, 5, 1024, 101)
+                repeat(2) { attempt ->
+                    val db = open()
+                    try {
+                        assertEquals(9, db.openHelper.writableDatabase.version)
+                        runBlocking {
+                            val dao = db.mediaChangeDao()
+                            val coordinator = MediaChangeCoordinator(db)
+                            if (populated) assertSnapshots(db.mediaIndexDao())
+                            if (attempt == 0 || !populated) assertTrue(dao.unresolved("").isEmpty())
+                            assertEquals(populated, db.favoriteDao().hasEntries())
+                            if (populated) {
+                                if (attempt == 0) {
+                                    val row = db.favoriteDao().find("external_primary", "original", "image", 11, 5)
+                                    assertEquals(FavoriteEntity(identity, 123), row)
+                                    val operation = checkNotNull(coordinator.prepare(identity, MediaChangeAction.TRASH))
+                                    coordinator.attach(listOf(operation))
+                                } else {
+                                    val pending = dao.unresolved("").single()
+                                    assertEquals(identity, pending.source)
+                                    assertEquals(pending, dao.awaiting(checkNotNull(pending.requestId), "").single())
+                                    assertTrue(coordinator.resolve(pending, MediaChangeCoordinator.Outcome.Cancelled))
+                                    assertEquals(FavoriteEntity(identity, 123),
+                                        db.favoriteDao().find("external_primary", "original", "image", 11, 5))
+                                }
+                            }
                         }
                     } finally {
                         db.close()

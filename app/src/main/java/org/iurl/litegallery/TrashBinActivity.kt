@@ -31,6 +31,7 @@ class TrashBinActivity : AppCompatActivity() {
     private var isSelectionMode = false
     private var hasMediaCollectionChanged = false
     private var pendingSystemTrashAction: PendingSystemTrashAction? = null
+    private var settlingSystemAction = false
 
     private val imageExtensions = setOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "heif")
     private val videoExtensions = setOf("mp4", "avi", "mov", "mkv", "3gp", "webm", "m4v", "flv")
@@ -42,27 +43,45 @@ class TrashBinActivity : AppCompatActivity() {
         pendingSystemTrashAction = null
         if (pending == null) return@registerForActivityResult
 
-        if (result.resultCode == RESULT_OK) {
-            hasMediaCollectionChanged = true
-            if (pending.exitSelectionAfter) {
-                exitSelectionMode()
+        val approved = result.resultCode == RESULT_OK
+        if (approved) hasMediaCollectionChanged = true
+        settlingSystemAction = true
+        lifecycleScope.launch {
+            try {
+                FavoriteMediaChanges.finishRequest(applicationContext, pending.favoriteRequest, approved)
+            } finally {
+                settlingSystemAction = false
             }
-            android.widget.Toast.makeText(this, R.string.success, android.widget.Toast.LENGTH_SHORT).show()
+            if (pending.exitSelectionAfter) exitSelectionMode()
+            // A mixed batch may already have restored or deleted owned items before denial.
             loadTrashItems()
-        } else {
-            if (pending.exitSelectionAfter) {
-                exitSelectionMode()
-            }
-            android.widget.Toast.makeText(this, R.string.error, android.widget.Toast.LENGTH_SHORT).show()
+            val message = if (approved) R.string.success else R.string.error
+            android.widget.Toast.makeText(this@TrashBinActivity, message, android.widget.Toast.LENGTH_SHORT).show()
         }
     }
-    
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("trash_collection_changed", hasMediaCollectionChanged)
+        pendingSystemTrashAction?.let {
+            outState.putString(FavoriteMediaChanges.SAVED_REQUEST, it.favoriteRequest)
+            outState.putBoolean("pending_trash_exit", it.exitSelectionAfter)
+        }
+        super.onSaveInstanceState(outState)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // Apply theme pack before setting content view
         ThemeHelper.applyTheme(this)
         ThemeHelper.applyPackTheme(this, ThemeVariant.NoActionBar)
 
         super.onCreate(savedInstanceState)
+        hasMediaCollectionChanged = savedInstanceState?.getBoolean("trash_collection_changed") == true
+        if (savedInstanceState?.containsKey("pending_trash_exit") == true) {
+            pendingSystemTrashAction = PendingSystemTrashAction(
+                savedInstanceState.getString(FavoriteMediaChanges.SAVED_REQUEST),
+                savedInstanceState.getBoolean("pending_trash_exit")
+            )
+        }
         ThemeHelper.captureCustomThemeGeneration(this)
         binding = ActivityTrashBinBinding.inflate(layoutInflater)
         setContentView(binding.root)
@@ -87,7 +106,6 @@ class TrashBinActivity : AppCompatActivity() {
         setupSelectionActionBar()
         setupBackHandler()
         ThemeHelper.applyRuntimeCustomColors(this)
-        loadTrashItems()
     }
     
     override fun onResume() {
@@ -104,7 +122,7 @@ class TrashBinActivity : AppCompatActivity() {
         currentPackKey = newPackKey
         if (ThemeHelper.checkAndRecreateForCustomThemeChange(this)) return
 
-        loadTrashItems()
+        if (pendingSystemTrashAction == null && !settlingSystemAction) loadTrashItems()
     }
 
     override fun finish() {
@@ -1063,7 +1081,7 @@ class TrashBinActivity : AppCompatActivity() {
         }
     }
 
-    private fun restoreMixedItemsInternal(targetItems: List<MediaItem>): MixedRestoreResult {
+    private suspend fun restoreMixedItemsInternal(targetItems: List<MediaItem>): MixedRestoreResult {
         val appRecords = targetItems
             .mapNotNull { appTrashRecordByUri[it.path] }
             .distinctBy { it.trashedUri }
@@ -1076,7 +1094,7 @@ class TrashBinActivity : AppCompatActivity() {
         return MixedRestoreResult(appResult, systemResult)
     }
 
-    private fun deleteMixedItemsInternal(targetItems: List<MediaItem>): MixedDeleteResult {
+    private suspend fun deleteMixedItemsInternal(targetItems: List<MediaItem>): MixedDeleteResult {
         val appRecords = targetItems
             .mapNotNull { appTrashRecordByUri[it.path] }
             .distinctBy { it.trashedUri }
@@ -1140,53 +1158,86 @@ class TrashBinActivity : AppCompatActivity() {
         }
     }
 
-    private fun executeSystemTrashAction(
+    private suspend fun executeSystemTrashAction(
         uris: List<Uri>,
         actionType: SystemTrashActionType
     ): SystemTrashOperationResult {
         if (uris.isEmpty()) return SystemTrashOperationResult(successCount = 0, failedCount = 0)
 
         val uniqueUris = uris.distinct()
+        val tracker = try {
+            FavoriteMediaChanges.open(applicationContext)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return SystemTrashOperationResult(0, uniqueUris.size)
+        }
         var successCount = 0
         var failedCount = 0
         val userActionRequiredUris = mutableListOf<Uri>()
+        val waiting = mutableListOf<PendingMediaChange>()
+        val restore = actionType == SystemTrashActionType.RESTORE
 
-        uniqueUris.forEach { uri ->
-            try {
-                val success = when (actionType) {
-                    SystemTrashActionType.RESTORE -> restoreSystemTrashDirect(uri)
-                    SystemTrashActionType.DELETE -> deleteSystemItemDirect(uri)
+        var candidates = emptyMap<Uri, List<FavoriteIdentity>>()
+        var failedWindow = false
+        for ((i, uri) in uniqueUris.withIndex()) {
+            if (tracker != null && i % FavoriteRepository.WINDOW == 0) {
+                val end = minOf(i + FavoriteRepository.WINDOW, uniqueUris.size)
+                try {
+                    candidates = tracker.trashCandidates(uniqueUris.subList(i, end))
+                    failedWindow = false
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    failedWindow = true
                 }
-                if (success) {
-                    successCount++
-                } else {
-                    failedCount++
-                }
-            } catch (_: SecurityException) {
-                userActionRequiredUris.add(uri)
+            }
+            if (failedWindow) {
+                failedCount++
+                continue
+            }
+            val change = try {
+                candidates[uri]?.let { tracker?.prepareTrash(it, restore) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (_: Exception) {
                 failedCount++
+                continue
+            }
+            val success = try {
+                if (restore) restoreSystemTrashDirect(uri) else deleteSystemItemDirect(uri)
+            } catch (_: SecurityException) {
+                userActionRequiredUris.add(uri)
+                if (change != null) waiting.add(change)
+                continue
+            } catch (_: Exception) {
+                false
+            }
+            if (success) {
+                successCount++
+                if (change != null) tracker?.completed(change)
+            } else {
+                failedCount++
+                if (change != null) tracker?.cancel(change)
             }
         }
 
         if (userActionRequiredUris.isNotEmpty()) {
             val intentSender = buildSystemActionIntentSender(actionType, userActionRequiredUris)
             if (intentSender != null) {
-                return SystemTrashOperationResult(
-                    successCount = successCount,
-                    failedCount = failedCount,
-                    userActionIntentSender = intentSender,
-                    userActionUris = userActionRequiredUris,
-                    actionType = actionType
-                )
+                try {
+                    return SystemTrashOperationResult(successCount, failedCount, intentSender,
+                        userActionRequiredUris, tracker?.attach(waiting))
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Never launch a request whose tracked rows could not be bound to it.
+                }
             }
+            for (change in waiting) tracker?.cancel(change)
             failedCount += userActionRequiredUris.size
         }
-
-        return SystemTrashOperationResult(
-            successCount = successCount,
-            failedCount = failedCount
-        )
+        return SystemTrashOperationResult(successCount, failedCount)
     }
 
     private fun restoreSystemTrashDirect(uri: Uri): Boolean {
@@ -1219,18 +1270,16 @@ class TrashBinActivity : AppCompatActivity() {
         }
     }
 
-    private fun launchSystemUserActionIfNeeded(
+    private suspend fun launchSystemUserActionIfNeeded(
         result: SystemTrashOperationResult,
         exitSelectionAfter: Boolean
     ): Boolean {
         val intentSender = result.userActionIntentSender ?: return false
-        val actionType = result.actionType ?: return false
         val uris = result.userActionUris
         if (uris.isEmpty()) return false
 
         pendingSystemTrashAction = PendingSystemTrashAction(
-            actionType = actionType,
-            uris = uris,
+            favoriteRequest = result.favoriteRequest,
             exitSelectionAfter = exitSelectionAfter
         )
 
@@ -1240,6 +1289,7 @@ class TrashBinActivity : AppCompatActivity() {
             true
         } catch (_: Exception) {
             pendingSystemTrashAction = null
+            FavoriteMediaChanges.finishRequest(applicationContext, result.favoriteRequest, false)
             false
         }
     }
@@ -1492,12 +1542,11 @@ class TrashBinActivity : AppCompatActivity() {
         val failedCount: Int,
         val userActionIntentSender: android.content.IntentSender? = null,
         val userActionUris: List<Uri> = emptyList(),
-        val actionType: SystemTrashActionType? = null
+        val favoriteRequest: String? = null
     )
 
     private data class PendingSystemTrashAction(
-        val actionType: SystemTrashActionType,
-        val uris: List<Uri>,
+        val favoriteRequest: String?,
         val exitSelectionAfter: Boolean
     )
 

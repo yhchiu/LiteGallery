@@ -12,6 +12,7 @@ import kotlinx.coroutines.withContext
 internal class FavoriteRepository(
     private val db: MediaIndexDatabase,
     private val checkpoint: () -> MediaIndexRepository.MediaStoreCheckpoint?,
+    private val recoverPending: (suspend () -> Unit)? = null,
     private val resolve: (MediaItem) -> MediaRef?
 ) {
     companion object {
@@ -22,9 +23,11 @@ internal class FavoriteRepository(
         fun create(context: Context): FavoriteRepository {
             val app = context.applicationContext
             val db = MediaIndexDatabase.getInstance(app)
-            return FavoriteRepository(db, MediaIndexRepository(app, db)::readMediaStoreCheckpoint) {
-                MediaRefResolver.resolveFile(app.contentResolver, it)
-            }
+            return FavoriteRepository(
+                db, MediaIndexRepository(app, db)::readMediaStoreCheckpoint,
+                recoverPending = { FavoriteMediaChanges.recover(app, db) },
+                resolve = { MediaRefResolver.resolveFile(app.contentResolver, it) }
+            )
         }
     }
 
@@ -157,6 +160,7 @@ internal class FavoriteRepository(
     data class Page(val items: List<MediaItemSkeleton>, val next: Cursor?)
 
     suspend fun page(after: Cursor? = null): Page? = withContext(Dispatchers.IO) {
+        if (after == null) recoverPending?.invoke()
         val revision = db.favoriteRevision.get()
         val source = source() ?: return@withContext null
         if (after != null && (after.published != source.published ||

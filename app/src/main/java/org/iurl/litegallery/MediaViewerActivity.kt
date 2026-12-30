@@ -94,6 +94,7 @@ class MediaViewerActivity : AppCompatActivity() {
     private var pendingExternalFolderTargetUri: android.net.Uri? = null
     private var pendingExternalFolderTargetName: String? = null
     private var hasPromptedExternalFolderAccessForCurrentIntent = false
+    private var favoriteRequest: String? = null
     private var pendingDeleteUserAction: PendingDeleteUserAction? = null
 
     private val openExternalFolderTreeLauncher = registerForActivityResult(
@@ -133,39 +134,46 @@ class MediaViewerActivity : AppCompatActivity() {
     ) { result ->
         val pending = pendingDeleteUserAction
         pendingDeleteUserAction = null
-        if (pending == null) return@registerForActivityResult
+        val request = favoriteRequest
+        favoriteRequest = null
+        if (pending == null && request == null) return@registerForActivityResult
 
-        if (result.resultCode == RESULT_OK) {
-            lifecycleScope.launch {
-                val requiresRetry = android.os.Build.VERSION.SDK_INT == android.os.Build.VERSION_CODES.Q
-                val postActionSuccess = if (requiresRetry) {
-                    withContext(Dispatchers.IO) {
-                        when (pending.actionType) {
-                            DeleteUserActionType.DELETE_URI -> deleteContentUriDirect(pending.uri)
-                            DeleteUserActionType.TRASH_URI -> trashContentUriDirect(pending.uri)
-                        }
-                    }
-                } else {
-                    true
+        lifecycleScope.launch {
+            val approved = result.resultCode == RESULT_OK
+            FavoriteMediaChanges.finishRequest(applicationContext, request, approved)
+            if (pending == null) {
+                // The Activity was recreated during system confirmation. Reload the owner.
+                if (approved) {
+                    hasMediaCollectionChanged = true
+                    finish()
                 }
-
-                if (postActionSuccess) {
-                    onDeleteSuccess(pending.item)
-                } else {
-                    android.widget.Toast.makeText(this@MediaViewerActivity, R.string.error, android.widget.Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            val success = when {
+                !approved -> false
+                android.os.Build.VERSION.SDK_INT != android.os.Build.VERSION_CODES.Q -> true
+                else -> withContext(Dispatchers.IO) {
+                    when (pending.actionType) {
+                        DeleteUserActionType.DELETE_URI -> deleteContentUriDirect(pending.uri)
+                        DeleteUserActionType.TRASH_URI -> trashContentUriDirect(pending.uri)
+                    }
                 }
             }
-        } else {
-            android.widget.Toast.makeText(this@MediaViewerActivity, R.string.error, android.widget.Toast.LENGTH_SHORT).show()
+            if (success) {
+                onDeleteSuccess(pending.item)
+            } else {
+                android.widget.Toast.makeText(this@MediaViewerActivity, R.string.error, android.widget.Toast.LENGTH_SHORT).show()
+            }
         }
     }
-    
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // Apply theme pack before setting content view (FullScreen variant for the viewer)
         ThemeHelper.applyTheme(this)
         ThemeHelper.applyPackTheme(this, ThemeVariant.FullScreen)
 
         super.onCreate(savedInstanceState)
+        favoriteRequest = savedInstanceState?.getString(FavoriteMediaChanges.SAVED_REQUEST)
         ThemeHelper.captureCustomThemeGeneration(this)
         binding = ActivityMediaViewerBinding.inflate(layoutInflater)
         setContentView(binding.root)
@@ -199,6 +207,7 @@ class MediaViewerActivity : AppCompatActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean(STATE_INFO_SHEET_MINIMIZED, isInfoSheetMinimized)
+        outState.putString(FavoriteMediaChanges.SAVED_REQUEST, favoriteRequest)
         super.onSaveInstanceState(outState)
     }
 
@@ -838,33 +847,19 @@ class MediaViewerActivity : AppCompatActivity() {
                             deleteContentUriWithFallback(contentUri)
                         }
                     } else {
-                        val file = java.io.File(item.path)
-                        if (!file.exists()) {
-                            DeleteOperationResult(success = false)
-                        } else {
-                            val mediaUri = MediaRefResolver.resolveFile(contentResolver, item)?.uri
-                            // A stale indexed selection must not fall through to deleting a replacement file.
-                            if (item.id > MediaItem.NO_MEDIASTORE_ID && mediaUri == null) {
-                                DeleteOperationResult(success = false)
-                            } else if (moveToTrash) {
-                                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R && mediaUri != null) {
+                        ViewerLocalFiles.delete(applicationContext, item, moveToTrash) { file, mediaUri ->
+                            when {
+                                moveToTrash && android.os.Build.VERSION.SDK_INT >= 30 && mediaUri != null ->
                                     trashContentUriWithFallback(mediaUri)
-                                } else {
-                                    moveLocalFileToAppTrash(file)
-                                }
-                            } else {
-                                if (file.delete()) {
-                                    DeleteOperationResult(success = true)
-                                } else {
-                                    if (mediaUri == null) {
-                                        DeleteOperationResult(success = false)
-                                    } else {
-                                        deleteContentUriWithFallback(mediaUri)
-                                    }
-                                }
+                                moveToTrash -> moveLocalFileToAppTrash(file)
+                                file.delete() -> DeleteOperationResult(success = true)
+                                mediaUri != null -> deleteContentUriWithFallback(mediaUri)
+                                else -> DeleteOperationResult(success = false)
                             }
                         }
                     }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     DeleteOperationResult(success = false, error = e)
                 }
@@ -873,6 +868,7 @@ class MediaViewerActivity : AppCompatActivity() {
             if (deleteResult.success) {
                 onDeleteSuccess(item)
             } else if (deleteResult.userActionIntentSender != null && deleteResult.userActionType != null && deleteResult.userActionUri != null) {
+                favoriteRequest = deleteResult.favoriteRequest
                 pendingDeleteUserAction = PendingDeleteUserAction(
                     item = item,
                     uri = deleteResult.userActionUri,
@@ -883,6 +879,8 @@ class MediaViewerActivity : AppCompatActivity() {
                     deleteUserActionLauncher.launch(request)
                 } catch (e: Exception) {
                     pendingDeleteUserAction = null
+                    favoriteRequest = null
+                    FavoriteMediaChanges.finishRequest(applicationContext, deleteResult.favoriteRequest, false)
                     android.util.Log.e("MediaViewerActivity", "Failed to launch delete user action: ${e.message}")
                     android.widget.Toast.makeText(this@MediaViewerActivity, R.string.error, android.widget.Toast.LENGTH_SHORT).show()
                 }
@@ -1034,7 +1032,7 @@ class MediaViewerActivity : AppCompatActivity() {
         resultDeletedPaths.add(item.path)
         android.widget.Toast.makeText(this@MediaViewerActivity, R.string.success, android.widget.Toast.LENGTH_SHORT).show()
         if (!item.path.startsWith("content://")) {
-            notifyMediaScanner(item.path, null)
+            android.media.MediaScannerConnection.scanFile(applicationContext, arrayOf(item.path), null, null)
         }
         lifecycleScope.launch {
             mediaScanner.removeIndexedMediaPath(item.path)
@@ -2715,7 +2713,7 @@ class MediaViewerActivity : AppCompatActivity() {
                 if (remoteSource != null) {
                     performRemoteRename(remoteSource, currentMediaItem, newName, fileExtension)
                 } else {
-                    performRename(java.io.File(currentMediaItem.path), newName)
+                    performRename(currentMediaItem, newName)
                 }
                 dialog.dismiss()
             } else {
@@ -2728,7 +2726,9 @@ class MediaViewerActivity : AppCompatActivity() {
         dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
     }
     
-    private fun performRename(originalFile: java.io.File, newName: String) {
+    private fun performRename(original: MediaItem, newName: String) {
+        val originalFile = original.getFile()
+        if (currentPosition !in mediaItems.indices || mediaItems.pathAt(currentPosition) != original.path) return
         lifecycleScope.launch {
             try {
                 val sourcePosition = currentPosition
@@ -2738,45 +2738,33 @@ class MediaViewerActivity : AppCompatActivity() {
                 val newFile = java.io.File(originalFile.parent, newFileName)
 
                 val renameResult = withContext(Dispatchers.IO) {
-                    if (newFile.exists()) {
-                        RenameOperationResult.ALREADY_EXISTS
-                    } else {
-                        if (originalFile.renameTo(newFile)) {
-                            RenameOperationResult.SUCCESS
-                        } else {
-                            RenameOperationResult.FAILED
-                        }
-                    }
+                    ViewerLocalFiles.rename(applicationContext, original, newFile)
                 }
-
-                // Check if file with new name already exists
-                if (renameResult == RenameOperationResult.ALREADY_EXISTS) {
+                if (renameResult == ViewerLocalFiles.Rename.Exists) {
                     android.widget.Toast.makeText(this@MediaViewerActivity, 
                         "File with name '$newFileName' already exists", 
                         android.widget.Toast.LENGTH_SHORT).show()
                     return@launch
                 }
                 
-                val success = renameResult == RenameOperationResult.SUCCESS
-                
-                if (success) {
-                    if (sourcePosition !in mediaItems.indices) {
-                        android.widget.Toast.makeText(this@MediaViewerActivity, R.string.error, android.widget.Toast.LENGTH_SHORT).show()
+                if (renameResult is ViewerLocalFiles.Rename.Success) {
+                    val updatedMediaItem = renameResult.item
+                    if (sourcePosition !in mediaItems.indices || mediaItems.pathAt(sourcePosition) != original.path) {
+                        hasMediaCollectionChanged = true
+                        finish()
                         return@launch
                     }
 
-                    // Update media item
-                    val updatedMediaItem = mediaItems[sourcePosition].copy(
-                        name = newFileName,
-                        path = newFile.absolutePath
-                    )
-                    
                     // Update the list in place without copying 50k entries or running DiffUtil
                     val previousPath = mediaItems.pathAt(sourcePosition)
                     mediaItems.setAt(sourcePosition, updatedMediaItem)
                     recordRenameResult(originalFile.absolutePath, updatedMediaItem)
                     replaceInSourceFolderCache(previousPath, updatedMediaItem)
-                    mediaScanner.updateIndexedMediaItem(originalFile.absolutePath, updatedMediaItem)
+                    if (original.id == updatedMediaItem.id) {
+                        mediaScanner.updateIndexedMediaItem(originalFile.absolutePath, updatedMediaItem)
+                    } else {
+                        mediaScanner.removeIndexedMediaPath(originalFile.absolutePath)
+                    }
 
                     val safeCurrentPosition = sourcePosition.coerceIn(0, (mediaItems.size - 1).coerceAtLeast(0))
                     val autoNavigateTarget = if (directionForAutoNavigate != 0 && mediaItems.size > 1) {
@@ -2801,9 +2789,6 @@ class MediaViewerActivity : AppCompatActivity() {
                         }
                     }
 
-                    // Notify media scanner about the change
-                    notifyMediaScanner(originalFile.absolutePath, newFile.absolutePath)
-                    
                     android.widget.Toast.makeText(this@MediaViewerActivity,
                         "File renamed to '$newFileName'",
                         android.widget.Toast.LENGTH_SHORT).show()
@@ -2907,50 +2892,12 @@ class MediaViewerActivity : AppCompatActivity() {
         }
     }
 
-    private data class DeleteOperationResult(
-        val success: Boolean,
-        val error: Exception? = null,
-        val userActionIntentSender: android.content.IntentSender? = null,
-        val userActionUri: android.net.Uri? = null,
-        val userActionType: DeleteUserActionType? = null
-    )
-
     private data class PendingDeleteUserAction(
         val item: MediaItem,
         val uri: android.net.Uri,
         val actionType: DeleteUserActionType
     )
 
-    private enum class DeleteUserActionType {
-        DELETE_URI,
-        TRASH_URI
-    }
-
-    private enum class RenameOperationResult {
-        SUCCESS,
-        ALREADY_EXISTS,
-        FAILED
-    }
-    
-    private fun notifyMediaScanner(oldPath: String, newPath: String? = null) {
-        // Remove old file from media scanner
-        android.media.MediaScannerConnection.scanFile(
-            this,
-            arrayOf(oldPath),
-            null
-        ) { _, _ -> }
-
-        val shouldAddNewPath = !newPath.isNullOrBlank() && newPath != oldPath
-        if (shouldAddNewPath) {
-            // Add new file to media scanner
-            android.media.MediaScannerConnection.scanFile(
-                this,
-                arrayOf(newPath),
-                null
-            ) { _, _ -> }
-        }
-    }
-    
     private fun getRenamePrefixes(): MutableList<String> {
         val prefs = getSharedPreferences(RENAME_HISTORY_PREFS, android.content.Context.MODE_PRIVATE)
         val anyVal = prefs.all[RENAME_PREFIXES_KEY]

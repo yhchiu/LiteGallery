@@ -383,7 +383,7 @@ class MediaIndexRepositoryMaintenanceTest {
             .addMigrations(MediaIndexDatabase.MIGRATION_1_2, MediaIndexDatabase.MIGRATION_2_3,
                 MediaIndexDatabase.MIGRATION_3_4, MediaIndexDatabase.MIGRATION_4_5,
                 MediaIndexDatabase.MIGRATION_5_6, MediaIndexDatabase.MIGRATION_6_7,
-                MediaIndexDatabase.MIGRATION_7_8)
+                MediaIndexDatabase.MIGRATION_7_8, MediaIndexDatabase.MIGRATION_8_9)
             .allowMainThreadQueries()
             .build()
         try {

@@ -18,9 +18,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
         FolderPreference::class,
         FolderPosition::class,
         PlaybackHistoryEntry::class,
-        FavoriteEntity::class
+        FavoriteEntity::class,
+        PendingMediaChange::class
     ],
-    version = 8,
+    version = 9,
     exportSchema = false
 )
 abstract class MediaIndexDatabase : RoomDatabase() {
@@ -33,6 +34,7 @@ abstract class MediaIndexDatabase : RoomDatabase() {
     abstract fun playbackHistoryDao(): PlaybackHistoryDao
 
     abstract fun favoriteDao(): FavoriteDao
+    abstract fun mediaChangeDao(): MediaChangeDao
 
     // Invalidate playback sessions across screens after a committed clear. Room serializes writes.
     @Volatile internal var playbackRevision = 0L
@@ -64,9 +66,24 @@ abstract class MediaIndexDatabase : RoomDatabase() {
                     DATABASE_NAME
                 )
                     .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5,
-                        MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+                        MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
                     .build()
                     .also { INSTANCE = it }
+            }
+        }
+
+        internal val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE pending_media_changes (
+                        operationId TEXT NOT NULL PRIMARY KEY, action TEXT NOT NULL,
+                        createdAtMs INTEGER NOT NULL, requestId TEXT,
+                        volumeName TEXT NOT NULL, sourceVersion TEXT NOT NULL,
+                        mediaType TEXT NOT NULL, mediaStoreId INTEGER NOT NULL,
+                        generationAdded INTEGER NOT NULL, sizeBytes INTEGER NOT NULL,
+                        dateModifiedMs INTEGER NOT NULL
+                    )
+                """.trimIndent())
             }
         }
 
