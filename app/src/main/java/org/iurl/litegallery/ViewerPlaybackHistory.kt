@@ -7,6 +7,7 @@ import android.text.format.DateUtils
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
 import kotlinx.coroutines.launch
 
 /** Owned by exactly one active binding, never by a preloaded page or the process-wide player. */
@@ -58,6 +59,13 @@ internal class ViewerPlaybackHistory private constructor(
         prompt = null
     }
 
+    // READY can precede the first decoded frame. Seeking in that gap can leave a paused
+    // decoder stuck buffering even when the entire file is already buffered.
+    override fun onRenderedFirstFrame() {
+        state.firstFrame()
+        offerIfReady()
+    }
+
     override fun onPlaybackStateChanged(playbackState: Int) {
         if (playbackState == Player.STATE_READY) offerIfReady()
     }
@@ -102,7 +110,9 @@ internal class ViewerPlaybackHistory private constructor(
     }
 
     companion object {
-        fun attach(holder: VideoViewHolder, player: Player, item: MediaItem): ViewerPlaybackHistory? {
+        fun attach(
+            holder: VideoViewHolder, player: ExoPlayer, item: MediaItem, reusing: Boolean = false
+        ): ViewerPlaybackHistory? {
             if (Build.VERSION.SDK_INT < 30 || !item.path.startsWith('/') || item.id <= 0) return null
             val host = holder.itemView.context as? MediaViewerActivity ?: return null
             if (host.intent.action == Intent.ACTION_VIEW) return null
@@ -112,6 +122,9 @@ internal class ViewerPlaybackHistory private constructor(
             return ViewerPlaybackHistory(host, holder, player, mode, session).also {
                 player.addListener(it)
                 if (player.isPlaying) it.state.playing()
+                if (reusing && (player.videoDecoderCounters?.renderedOutputBufferCount ?: 0) > 0) {
+                    it.onRenderedFirstFrame()
+                }
             }
         }
     }

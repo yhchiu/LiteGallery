@@ -15,6 +15,7 @@ internal class PlaybackSessionController {
     private var closed = false
     private var interacted = false
     private var offered = false
+    private var rendered = false
     private var played = false
     private var dirty = false
 
@@ -30,8 +31,12 @@ internal class PlaybackSessionController {
         dirty = true
     }
 
+    fun firstFrame() {
+        rendered = true
+    }
+
     fun offer(saved: PlaybackProgress, durationMs: Long): Long? {
-        if (offered || !canResume()) return null
+        if (!rendered || offered || !canResume()) return null
         offered = true
         return saved.resumeAt(durationMs)
     }

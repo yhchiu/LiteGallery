@@ -148,7 +148,7 @@ class VideoViewHolder(
             return
         }
 
-        if (history == null) history = ViewerPlaybackHistory.attach(this, player, mediaItem)
+        if (history == null) history = ViewerPlaybackHistory.attach(this, player, mediaItem, reusing = true)
         hasBeenPlayed = player.currentPosition > 0L
         isPlayerReady = player.playbackState == Player.STATE_READY
         hasRenderedFrame = hasRenderedFrame || hasLikelyRenderedFrame(player)

@@ -22,6 +22,7 @@ class PlaybackSessionControllerTest {
     @Test
     fun preloadingSeekingAndRestoringWithoutPlaybackNeverWrite() {
         val session = PlaybackSessionController()
+        session.firstFrame()
         assertEquals(5_000L, session.offer(saved, 15_001))
         assertNull(session.offer(saved, 15_001))
         session.userInput()
@@ -34,6 +35,7 @@ class PlaybackSessionControllerTest {
     @Test
     fun inputOrPlaybackWinsOverLateReadsAndOldCallbacksCannotAffectANewBinding() {
         val first = PlaybackSessionController()
+        first.firstFrame()
         first.userInput()
         assertNull(first.offer(saved, 15_001))
         first.playing()
@@ -43,8 +45,25 @@ class PlaybackSessionControllerTest {
         assertNull(first.ended(15_001))
         assertNull(first.pause(5_000, 15_001))
         assertNull(next.pause(7_000, 15_001))
+        next.firstFrame()
         next.playing()
         assertNull(next.offer(saved, 15_001))
+    }
+
+    @Test
+    fun readyBeforeFirstFrameCannotSeekOrConsumeThePendingOffer() {
+        val waiting = PlaybackSessionController()
+        assertNull(waiting.offer(saved, 15_001))
+        waiting.firstFrame()
+        assertEquals(5_000L, waiting.offer(saved, 15_001))
+        waiting.firstFrame()
+        assertNull(waiting.offer(saved, 15_001))
+
+        val interrupted = PlaybackSessionController()
+        assertNull(interrupted.offer(saved, 15_001))
+        interrupted.userInput()
+        interrupted.firstFrame()
+        assertNull(interrupted.offer(saved, 15_001))
     }
 
     @Test
