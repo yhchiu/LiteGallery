@@ -53,13 +53,13 @@
 
 ## 資料與遷移
 
-02A 沿用 v4。02B 已在 `MediaIndexDatabase` 做 v4 → v5 的新增表遷移，只加入 `folder_preferences`。02C 在 v5 → v6 新增空的 `folder_positions`。後續表依實作順序遞增版號。`MediaRef` 是 01 定義的少量欄位，`folderKey` 由已驗證來源、儲存區和規範化完整路徑組成。檔案系統路徑不轉小寫。資料夾改名只有明確對照才轉移設定，無證據時保留待使用者重新指定。
+02A 沿用 v4。02B 已在 `MediaIndexDatabase` 做 v4 → v5 的新增表遷移，只加入 `folder_preferences`。02C 在 v5 → v6 新增空的 `folder_positions`。02D 在 v6 → v7 新增空的 `playback_history`。後續表依實作順序遞增版號。`MediaRef` 是 01 定義的少量欄位，`folderKey` 由已驗證來源、儲存區和規範化完整路徑組成。檔案系統路徑不轉小寫。資料夾改名只有明確對照才轉移設定，無證據時保留待使用者重新指定。
 
 | 表或設定 | 最少資料 | 寫入及讀取策略 |
 | --- | --- | --- |
 | `folder_preferences` | folderKey 主鍵、pinned、customRank、hidden、可空的 coverRef | 只存有偏好的資料夾。拖曳或按箭頭只改草稿，按完成以交易寫變更鍵，順位留間距，擠滿才重排。自動封面仍由原索引管理 |
 | `folder_positions` | folderKey 主鍵、來源版本、類型、媒體 ID、建立世代、提示位置、偏移、顯示參數與更新時間 | 以單一資料夾鍵查詢。取消功能後不再讀寫，清除不影響釘選 |
-| `playback_history` | mediaKey 主鍵、ref 驗證欄位、positionMs、durationMs、lastPlayedAt、completed | 以媒體查單筆，有限筆數容許頁面排序。清除時使待寫入的舊工作失效 |
+| `playback_history` | 主儲存區影片 ID 主鍵、來源版本、建立世代、修改時間、大小、positionMs、durationMs、lastPlayedAtMs、completed | 只保留最近 100 部，每頁 20 筆。清除時使待寫入的舊工作失效 |
 | Plus `nas_shortcuts_v1` | shortcutId、serverId、相對路徑、標籤、rank | 使用獨立私有偏好，僅加星才寫。不含密碼、完整登入 URL 或快取縮圖。重新指定時驗證不越出分享根目錄 |
 
 `PlaybackHistoryActivity` 須在主版 `AndroidManifest.xml` 註冊為非匯出頁面。新增表初始空白，不回填每個資料夾或媒體。啟用旗標隨現有設定讀取。若用「曾有自訂」旗標省略首頁查詢，先確認旗標持久化才寫第一筆，清空成功才能關閉，避免誤跳過隱藏設定。啟用後首頁只做一次批量讀取並在背景組合，無逐張／逐資料夾查詢。位置、封面與歷史共用明確的改名、移動、垃圾桶、還原和權限失效事件，03 再擴充同一流程。
@@ -70,7 +70,7 @@
 | --- | --- | --- |
 | A | `MainActivity.kt`、`HomeOverviewAdapter.kt`、`header_home_overview.xml`、`OverviewStats.kt`、三語系字串、`SearchPerformanceTest.kt`、`MediaAccessRegressionTest.kt`。沿用 `HomeSearchQueryFactory.kt` | `HomeQuickFilterTest.kt` |
 | B、C | `MediaIndexDatabase.kt`、`FolderAdapter.kt`、`HomeFolderSorter.kt`、`FolderViewActivity.kt`、`SettingsActivity.kt`、`pref_display.xml` | `FolderPreferenceDao.kt`、`HomeFolderPreferences.kt`、`HomeFolderActions.kt`、`FolderOrderDraft.kt`、`FolderOrderAdapter.kt`、`FolderCoverRef.kt`、`FolderCoverStore.kt`、`PersonalMediaChange.kt`、`FolderPositionDao.kt`、`FolderPositionStore.kt`、`FolderAnchorResolver.kt`、`FolderPositionController.kt`、`FolderPositionActions.kt`、`FolderPositionUiTest.kt`、管理與封面選擇介面 |
-| D | `MediaViewerActivity.kt`、`VideoViewHolder.kt`、`MediaViewerAdapter.kt`、`pref_video.xml` | `PlaybackSessionController.kt`、`ViewerGestureController.kt`、`PlaybackHistoryDao.kt`、`PlaybackHistoryActivity.kt` 與版面 |
+| D | `MediaViewerActivity.kt`、`VideoViewHolder.kt`、`MediaViewerAdapter.kt`、`pref_video.xml` | `PlaybackSessionController.kt`、`ViewerPlaybackHistory.kt`、`PlaybackHistoryActions.kt`、`PlaybackHistoryStore.kt`、`PlaybackHistoryDao.kt`、`ViewerGestureController.kt`、`PlaybackHistoryActivity.kt` 與版面 |
 | E | Plus `NetworkBrowseActivity.kt`、`NetworkConfigStore.kt`、`SmbClient.kt`、`NfsFileClient.kt`、`activity_network_browse.xml` | Plus `NetworkShortcutStore.kt`、`RemoteLocation.kt`、`NetworkShortcutTest.kt` |
 
 - [x] A　核對照片、影片結果與現有同條件查詢逐筆一致。點擊前新增分類 SQL／掃描均為 0，索引中與無權限不顯示假數字。見[首頁驗證紀錄](../home-quick-filters.md)。
@@ -96,6 +96,11 @@
 - [x] C　同版 Plus Debug 的[短滑對照](../folder-positions.md)各 10 次，捲動 P95 中位數同為 42 ms，關閉時位置表維持空白。
 - [x] C　完成[長滑、已建索引冷啟動與實際定位幀](../folder-position-performance.md)模擬器對照。提示失效時，日期二分搜尋將提交至縮圖呈現中位數由 388.6 降至 324.3 ms。相同日期時間仍驗證完整媒體身分，未新增資料庫索引。
 - [ ] C　追蹤深層定位時重複建立網格、最終版長滑、首次建庫、搜尋、長時間記憶體、強制結束、磁碟滿及實機驗收。
-- [ ] D　測共用播放器跳頁、播畢、短片、精確拖曳、旋轉、重開程序、關閉歷史與清空競態。檢查寫入次數、首幀與網路播放回歸，禁止每秒落盤。
+- [x] D　[續播與紀錄資料層](../playback-history.md)已接上 Viewer 與影片設定。預設不記錄，可選擇詢問或自動定位。以每次綁定獨立的播放狀態隔離舊回呼，保留手動暫停。只有實際播放才可寫入，關閉時確認清除。匯出入設定不轉移選擇。
+- [x] D　驗證 v7 遷移及中斷重試、短片和片尾門檻、延遲回呼、來源異動、重建、撤權、清空競態、分頁、單筆刪除及 100 部上限。
+- [x] D　Android 14 模擬器 Core、Plus 以兩個程序驗證預設關閉、切頁、單純跳轉、詢問與自動定位、Activity 重建、播畢回零、保存完成狀態及關閉清除。核對 100,002 筆索引的近期紀錄聯查使用既有主鍵。
+- [x] D　Plus Debug 原有 SMB、NFS 播放回歸在編譯結束後各通過一次。首次 SMB 與編譯並行時連播未達門檻，詳見[測試條件與結果](../playback-history.md)。
+- [ ] D　接上非匯出的播放紀錄頁、逐筆移除與開啟前重驗，處理畫面可見期間的撤權或檔案異動。
+- [ ] D　分離手勢判定，實測精確拖曳、手勢取消、實際旋轉、播放中切換背景、磁碟滿和程序中斷。比較首幀、寫入次數與長時間記憶體，禁止每秒落盤。
 - [ ] E　測兩個帳號同主機、相同 share、NFS 巢狀 export、離線、改密碼與刪除連線。未點擊捷徑時遠端連線、列目錄和檔案讀取皆為 0。
 - [ ] 以[共用效能條件](2026-12-28-roadmap.md)驗證每批未使用及已啟用兩條路徑。失敗時分別關閉入口、定位或寫入，保留既有紀錄。隱藏規則讀取失敗時提供重試／重設，不自動展示原本隱藏的資料夾。不得因關閉捷徑而刪除連線。
