@@ -35,7 +35,7 @@ internal object PlaybackHistoryActions {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var lastWrite: Job? = null
 
-    private fun store(app: Context): PlaybackHistoryStore {
+    internal fun store(app: Context): PlaybackHistoryStore {
         val db = MediaIndexDatabase.getInstance(app)
         val index = MediaIndexRepository(app, db)
         return PlaybackHistoryStore(db, { playbackMode(app) != PLAYBACK_OFF }, index::readMediaStoreCheckpoint)
@@ -105,6 +105,11 @@ internal object PlaybackHistoryActions {
                 preference.isEnabled = true
             }
         }
+    }
+
+    fun remove(context: Context, video: PlaybackVideo) {
+        val app = context.applicationContext
+        enqueue(app) { store(app).remove(video) }
     }
 
     fun confirmClear(context: Context, disable: ListPreference? = null) {

@@ -12,9 +12,13 @@
         app:useSimpleSummaryProvider="true" />
 
     <Preference
-        android:key="clear_playback_history"
-        android:title="@string/playback_clear"
+        android:key="view_playback_history"
+        android:title="@string/playback_history_list"
         android:summary="@string/playback_history_scope" />
+
+    <Preference
+        android:key="clear_playback_history"
+        android:title="@string/playback_clear" />
 
     <ListPreference
         android:defaultValue="show_hide_ui"

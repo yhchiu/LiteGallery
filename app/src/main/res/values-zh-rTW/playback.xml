@@ -1,6 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="playback_history_title">影片續播與播放紀錄</string>
+    <string name="playback_history_list">播放紀錄</string>
+    <string name="playback_history_off">目前不記錄播放進度。可在影片設定中選擇續播模式。</string>
+    <string name="playback_history_empty">尚無播放紀錄</string>
+    <string name="playback_history_unavailable">暫時無法核對影片權限或索引，已隱藏紀錄。請確認權限並回首頁重新整理。</string>
+    <string name="playback_history_changed">媒體庫已變更，請重新整理播放紀錄。</string>
+    <string name="playback_history_missing">目前無法開啟這部影片，請回首頁重新整理後再試。</string>
+    <string name="playback_history_complete">已看完</string>
+    <string name="playback_history_progress">%1$s\u00a0/\u00a0%2$s</string>
+    <string name="playback_history_detail">%1$s  ·  %2$s</string>
+    <string name="playback_history_remove">移除播放紀錄</string>
+    <string name="playback_history_remove_label">移除「%1$s」的播放紀錄</string>
+    <string name="playback_history_remove_message">移除「%1$s」的紀錄及續播位置？影片檔案會保留。</string>
+    <string name="playback_history_prev">上一頁</string>
+    <string name="playback_history_next">下一頁</string>
+    <string name="playback_history_page">第 %1$d 頁</string>
     <string name="playback_off">不記錄</string>
     <string name="playback_ask">詢問續播</string>
     <string name="playback_auto">自動定位</string>

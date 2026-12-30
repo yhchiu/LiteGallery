@@ -70,14 +70,47 @@ internal class PlaybackHistoryStore(
         }
     }
 
-    suspend fun recent(offset: Int): List<RecentVideo> = withContext(Dispatchers.IO) {
-        if (offset !in 0..99) return@withContext emptyList()
+    data class Page(val rows: List<RecentVideo>, val hasNext: Boolean)
+
+    // Null means the source cannot be verified. An empty page is a valid query result.
+    private suspend fun <T> verified(
+        read: suspend (MediaIndexRepository.MediaStoreCheckpoint) -> T?
+    ): T? = withContext(Dispatchers.IO) {
         val revision = db.playbackRevision
         val published = db.publishedRevision.get()
-        val source = current() ?: return@withContext emptyList()
-        val rows = dao.recent(checkNotNull(source.version), source.generation, 20, offset)
-        if (current() == source && db.playbackRevision == revision && published == db.publishedRevision.get())
-            rows else emptyList()
+        val source = current() ?: return@withContext null
+        val state = db.mediaIndexDao().getSyncState(source.volumeName) ?: return@withContext null
+        if (state.version != source.version || state.generation != source.generation) return@withContext null
+        val result = read(source) ?: return@withContext null
+        result.takeIf {
+            current() == source && db.playbackRevision == revision && published == db.publishedRevision.get()
+        }
+    }
+
+    suspend fun page(offset: Int): Page? {
+        if (offset !in 0 until MAX_ENTRIES || offset % PAGE_SIZE != 0) return null
+        return verified { source ->
+            val rows = dao.recent(checkNotNull(source.version), source.generation, PAGE_SIZE + 1, offset)
+            Page(rows.take(PAGE_SIZE), rows.size > PAGE_SIZE)
+        }
+    }
+
+    /** Resolve a tap against the live row, the published index and a single provider record. */
+    suspend fun resolve(row: RecentVideo, readable: (RecentVideo) -> Boolean): MediaItem? = verified { source ->
+        val key = row.history.video
+        if (!row.path.startsWith('/') || key.sourceVersion != source.version ||
+            key.mediaStoreId <= 0 || key.generationAdded <= 0 || key.sizeBytes <= 0 ||
+            dao.entry(key.mediaStoreId) != row.history) return@verified null
+        val item = db.mediaIndexDao().findByPaths(listOf(row.path)).singleOrNull() ?: return@verified null
+        if (item.mediaType != MEDIA_INDEX_TYPE_VIDEO || item.mediaStoreId != key.mediaStoreId ||
+            item.generationAdded != key.generationAdded || item.dateModifiedMs != key.dateModifiedMs ||
+            item.sizeBytes != key.sizeBytes || item.name != row.name || !readable(row)) return@verified null
+        item.toMediaItem().takeIf { it.isVideo && !it.isRemote }
+    }
+
+    companion object {
+        const val PAGE_SIZE = 20
+        const val MAX_ENTRIES = 100
     }
 
     // Clearing must remain available with the feature off or permissions revoked.

@@ -1,6 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="playback_history_title">视频续播和播放记录</string>
+    <string name="playback_history_list">播放记录</string>
+    <string name="playback_history_off">当前不记录播放进度。可在视频设置中选择续播模式。</string>
+    <string name="playback_history_empty">暂无播放记录</string>
+    <string name="playback_history_unavailable">暂时无法验证视频权限或索引，已隐藏记录。请检查权限并回首页刷新。</string>
+    <string name="playback_history_changed">媒体库已更改，请刷新播放记录。</string>
+    <string name="playback_history_missing">当前无法打开此视频，请回首页刷新后重试。</string>
+    <string name="playback_history_complete">已看完</string>
+    <string name="playback_history_progress">%1$s\u00a0/\u00a0%2$s</string>
+    <string name="playback_history_detail">%1$s  ·  %2$s</string>
+    <string name="playback_history_remove">移除播放记录</string>
+    <string name="playback_history_remove_label">移除“%1$s”的播放记录</string>
+    <string name="playback_history_remove_message">移除“%1$s”的记录和续播位置？视频文件会保留。</string>
+    <string name="playback_history_prev">上一页</string>
+    <string name="playback_history_next">下一页</string>
+    <string name="playback_history_page">第 %1$d 页</string>
     <string name="playback_off">不记录</string>
     <string name="playback_ask">询问续播</string>
     <string name="playback_auto">自动定位</string>

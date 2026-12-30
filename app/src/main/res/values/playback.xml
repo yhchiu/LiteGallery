@@ -1,6 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="playback_history_title">Video resume and history</string>
+    <string name="playback_history_list">Playback history</string>
+    <string name="playback_history_off">Playback history is off. Choose a resume mode in Video Settings to start recording.</string>
+    <string name="playback_history_empty">No playback history yet</string>
+    <string name="playback_history_unavailable">History is hidden until video access and the media index can be verified. Check permissions and refresh the gallery.</string>
+    <string name="playback_history_changed">The library changed. Refresh to check your history again.</string>
+    <string name="playback_history_missing">This video is no longer available. Refresh the gallery and try again.</string>
+    <string name="playback_history_complete">Finished</string>
+    <string name="playback_history_progress">%1$s\u00a0/\u00a0%2$s</string>
+    <string name="playback_history_detail">%1$s  ·  %2$s</string>
+    <string name="playback_history_remove">Remove from history</string>
+    <string name="playback_history_remove_label">Remove %1$s from history</string>
+    <string name="playback_history_remove_message">Remove the saved position for %1$s? The video will stay on this device.</string>
+    <string name="playback_history_prev">Previous</string>
+    <string name="playback_history_next">Next</string>
+    <string name="playback_history_page">Page %1$d</string>
     <string name="playback_off">Off</string>
     <string name="playback_ask">Ask to resume</string>
     <string name="playback_auto">Automatically seek</string>

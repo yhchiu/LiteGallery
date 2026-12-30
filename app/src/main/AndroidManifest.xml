@@ -75,6 +75,13 @@
             android:parentActivityName=".MainActivity" />
 
         <activity
+            android:name=".PlaybackHistoryActivity"
+            android:exported="false"
+            android:label="@string/playback_history_list"
+            android:parentActivityName=".SettingsActivity"
+            android:theme="@style/Theme.LiteGallery.Pack.FirstLight.NoActionBar" />
+
+        <activity
             android:name=".TrashBinActivity"
             android:exported="false"
             android:label="@string/trash_bin_title"

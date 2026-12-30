@@ -482,6 +482,13 @@ class SettingsActivity : AppCompatActivity(), PreferenceFragmentCompat.OnPrefere
                     }
                 }
             }
+            findPreference<androidx.preference.Preference>("view_playback_history")?.apply {
+                isVisible = supported
+                setOnPreferenceClickListener {
+                    startActivity(Intent(requireContext(), PlaybackHistoryActivity::class.java))
+                    true
+                }
+            }
             findPreference<androidx.preference.Preference>("clear_playback_history")?.apply {
                 isVisible = supported
                 setOnPreferenceClickListener {

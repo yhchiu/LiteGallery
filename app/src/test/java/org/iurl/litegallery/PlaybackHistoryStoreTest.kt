@@ -40,6 +40,8 @@ class PlaybackHistoryStoreTest {
     @After
     fun close() = db.close()
 
+    private suspend fun PlaybackHistoryStore.recent(offset: Int) = page(offset)?.rows.orEmpty()
+
     private fun visit() = checkNotNull(store.open(item))
 
     private suspend fun save(): PlaybackHistoryStore.Visit {
@@ -139,6 +141,11 @@ class PlaybackHistoryStoreTest {
             assertTrue(visit.save(progress, v.mediaStoreId))
         }
         assertNull(dao.entry(14))
+        assertTrue(checkNotNull(store.page(0)).hasNext)
+        assertFalse(checkNotNull(store.page(80)).hasNext)
+        assertNull(store.page(-20))
+        assertNull(store.page(1))
+        assertNull(store.page(100))
         assertEquals((114L downTo 15L).toList(),
             (0..80 step 20).flatMap { store.recent(it) }.map { it.history.video.mediaStoreId })
         assertTrue(store.recent(100).isEmpty())
@@ -168,6 +175,45 @@ class PlaybackHistoryStoreTest {
         assertNull(revoked.open(item)!!.load())
         assertTrue(revoked.recent(0).isEmpty())
         assertEquals(1L, dao.entry(item.id)?.lastPlayedAtMs)
+    }
+
+    @Test
+    fun validEmptyPageDiffersFromUnverifiedIndexAndExactPageHasNoNextButton() = runBlocking {
+        assertEquals(PlaybackHistoryStore.Page(emptyList(), false), store.page(0))
+        current = source.copy(generation = 23)
+        assertNull(store.page(0))
+        current = source
+        val rows = (10L..30L).map { video.copy(mediaStoreId = it, path = "$folder/$it.mp4") }
+        index.upsertMedia(rows)
+        for (v in rows) {
+            val visit = checkNotNull(store.open(v.toMediaItem()))
+            visit.load()
+            assertTrue(visit.save(progress, v.mediaStoreId))
+        }
+        val last = checkNotNull(store.page(20))
+        assertEquals(1, last.rows.size)
+        assertFalse(last.hasNext)
+        store.remove(last.rows.single().history.video)
+        assertFalse(checkNotNull(store.page(0)).hasNext)
+        assertTrue(checkNotNull(store.page(20)).rows.isEmpty())
+    }
+
+    @Test
+    fun tapRevalidatesHistoryIdentityAccessAndFileBeforeOpening() = runBlocking {
+        save()
+        val row = store.recent(0).single()
+        assertEquals(video.toMediaItem(), store.resolve(row) { true })
+        assertNull(store.resolve(row) { false })
+        assertNull(store.resolve(row.copy(path = "content://external/7")) { error("Not a local path") })
+        assertNull(store.resolve(row) { enabled = false; true })
+        enabled = true
+        assertNull(store.resolve(row) { current = source.copy(generation = 23); true })
+        current = source
+        index.upsertMedia(listOf(video.copy(generationAdded = 44)))
+        assertNull(store.resolve(row) { error("Replacement must not be opened") })
+        index.upsertMedia(listOf(video))
+        store.clearAll()
+        assertNull(store.resolve(row) { error("Deleted history must not be opened") })
     }
 
     @Test
