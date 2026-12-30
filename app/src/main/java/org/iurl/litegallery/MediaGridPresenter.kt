@@ -3,8 +3,10 @@ package org.iurl.litegallery
 import android.os.Parcelable
 import android.os.SystemClock
 import android.view.View
+import androidx.core.view.updatePadding
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.OrientationHelper
 import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.RequestManager
 import org.iurl.litegallery.databinding.ActivityFolderViewBinding
@@ -24,7 +26,13 @@ internal class MediaGridPresenter(
     var deferFastScrollerUntilFinalLoad = false
     var fastScrollStartedAt = 0L
     private var fastScrollSections: List<FastScrollSection> = emptyList()
-    private var lockedFastScrollRange = 0
+    private lateinit var rows: MediaGridSpanLookup
+    private lateinit var vertical: OrientationHelper
+    private var mediaHeight = 0
+    private var measuredHeaderHeight = 0
+    // A restored list may start in the middle of a section, with no header attached.
+    private val headerHeight get() = measuredHeaderHeight.takeIf { it > 0 } ?: mediaHeight
+    private var dragRange = 0
     private var swipeRefreshEnabledBeforeFastScroll = true
     val itemCount get() = binding.recyclerView.adapter?.itemCount ?: 0
 
@@ -87,6 +95,21 @@ internal class MediaGridPresenter(
     }
 
     fun setupFastScroller() {
+        // ScrollingViewBehavior moves the full-height frame below the app bar.
+        // Keep both the list and the track inside the remaining visible area.
+        binding.folderAppBar.addOnOffsetChangedListener { bar, offset ->
+            val clipped = (bar.totalScrollRange + offset).coerceAtLeast(0)
+            val frame = binding.folderContentFrame
+            if (frame.paddingBottom != clipped) {
+                frame.updatePadding(bottom = clipped)
+                // The app bar also dispatches offsets during layout, after the
+                // frame's children have already been measured with the old padding.
+                if (frame.isInLayout) frame.post { frame.requestLayout() }
+            }
+        }
+        binding.recyclerView.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            if (bottom - top != oldBottom - oldTop) syncFastScroller()
+        }
         binding.recyclerView.isVerticalScrollBarEnabled = false
         binding.fastScrollerView.setSections(emptyList())
         binding.fastScrollerView.setEnabledForContent(false)
@@ -94,32 +117,35 @@ internal class MediaGridPresenter(
             override fun onDragStarted(): Boolean {
                 if (binding.swipeRefresh.isRefreshing) return false
 
-                val scrollRange = binding.recyclerView.computeVerticalScrollRange()
-                val scrollExtent = binding.recyclerView.computeVerticalScrollExtent()
-                val scrollableRange = scrollRange - scrollExtent
-                if (scrollableRange <= 0) return false
-
+                val list = binding.recyclerView
+                if (list.hasPendingAdapterUpdates() || mediaHeight == 0 || itemCount == 0) return false
+                val range = scrollableRange()
+                if (range <= 0) return false
+                list.stopScroll()
                 onDragStarted?.invoke()
-                lockedFastScrollRange = scrollableRange
+                dragRange = range
                 swipeRefreshEnabledBeforeFastScroll = binding.swipeRefresh.isEnabled
                 binding.swipeRefresh.isEnabled = false
                 return true
             }
 
             override fun onDragMoved(fraction: Float) {
-                val scrollableRange = lockedFastScrollRange
-                if (scrollableRange <= 0) return
-
-                val desiredOffset = (fraction * scrollableRange).roundToInt()
-                val delta = desiredOffset - binding.recyclerView.computeVerticalScrollOffset()
-                if (delta != 0) {
-                    scrollRecyclerViewForFastDrag(fraction, delta)
+                if (dragRange <= 0 || itemCount == 0) return
+                val manager = binding.recyclerView.layoutManager as LinearLayoutManager
+                // A jump is applied at the next layout. Always replace the pending
+                // anchor, even when several moves arrive before the same frame.
+                if (fraction >= 1f) {
+                    // Let the layout manager close the end gap using the actual last row.
+                    manager.scrollToPositionWithOffset(itemCount - 1, minOf(0, vertical.totalSpace - mediaHeight))
+                } else {
+                    val offset = (fraction.toDouble() * dragRange).roundToInt()
+                    val target = rows.targetAt(offset, mediaHeight, headerHeight)
+                    manager.scrollToPositionWithOffset(target.adapterPosition, target.offsetPx)
                 }
-                syncFastScroller(showForScroll = false)
             }
 
             override fun onDragStopped() {
-                lockedFastScrollRange = 0
+                dragRange = 0
                 binding.swipeRefresh.isEnabled = swipeRefreshEnabledBeforeFastScroll
                 onDragStopped?.invoke()
             }
@@ -133,40 +159,54 @@ internal class MediaGridPresenter(
         })
     }
 
-    private fun scrollRecyclerViewForFastDrag(fraction: Float, delta: Int) {
-        val recyclerView = binding.recyclerView
-        val jumpThreshold = recyclerView.height * 2
-        if (kotlin.math.abs(delta) <= jumpThreshold) {
-            recyclerView.scrollBy(0, delta)
-            return
+    private fun scrollableRange(): Int =
+        rows.rowTop(itemCount - 1, mediaHeight, headerHeight) + mediaHeight - vertical.totalSpace
+
+    // RecyclerView estimates its range from the currently visible children.
+    // A header or a partial row entering the viewport changes that estimate.
+    // Measure one example of each row type, including decorations and margins.
+    private fun measureRows(manager: LinearLayoutManager) {
+        val list = binding.recyclerView
+        val grouped = list.adapter === groupedMediaAdapter
+        for (i in 0 until list.childCount) {
+            if (mediaHeight > 0 && (!grouped || measuredHeaderHeight > 0)) break
+            val view = list.getChildAt(i)
+            if (grouped && groupedMediaAdapter.isHeaderPosition(manager.getPosition(view))) {
+                measuredHeaderHeight = vertical.getDecoratedMeasurement(view)
+            } else if (mediaHeight == 0) {
+                mediaHeight = vertical.getDecoratedMeasurement(view)
+            }
         }
-
-        val itemCount = recyclerView.adapter?.itemCount ?: 0
-        if (itemCount <= 0) return
-
-        val targetPosition = (fraction * (itemCount - 1)).roundToInt()
-            .coerceIn(0, itemCount - 1)
-        (recyclerView.layoutManager as? LinearLayoutManager)
-            ?.scrollToPositionWithOffset(targetPosition, 0)
     }
 
     fun syncFastScroller(showForScroll: Boolean = false) {
-        val recyclerView = binding.recyclerView
-        val scrollOffset = recyclerView.computeVerticalScrollOffset()
-        val scrollRange = recyclerView.computeVerticalScrollRange()
-        val scrollExtent = recyclerView.computeVerticalScrollExtent()
-        val canScroll = recyclerView.visibility == View.VISIBLE &&
-            itemCount > 0 &&
-            scrollRange > scrollExtent &&
-            !deferFastScrollerUntilFinalLoad
+        val list = binding.recyclerView
+        val manager = list.layoutManager as LinearLayoutManager
+        val first = manager.findFirstVisibleItemPosition()
+        val child = manager.findViewByPosition(first)
+        if (list.visibility != View.VISIBLE || deferFastScrollerUntilFinalLoad ||
+            first !in 0 until itemCount || child == null) {
+            binding.fastScrollerView.setEnabledForContent(false)
+            return
+        }
 
-        binding.fastScrollerView.setScrollMetrics(scrollOffset, scrollRange, scrollExtent)
+        if (dragRange == 0) measureRows(manager)
+        val extent = vertical.totalSpace
+        val range = scrollableRange()
+        val canScroll = mediaHeight > 0 && range > 0 && extent > 0
+        val last = manager.findViewByPosition(itemCount - 1)
+        val offset = if (last != null && vertical.getDecoratedEnd(last) <= vertical.endAfterPadding) {
+            range
+        } else {
+            rows.rowTop(first, mediaHeight, headerHeight) + vertical.startAfterPadding - vertical.getDecoratedStart(child)
+        }
+        binding.fastScrollerView.setScrollMetrics(offset, range + extent, extent)
         binding.fastScrollerView.setEnabledForContent(canScroll)
         if (BuildConfig.DEBUG && canScroll && fastScrollStartedAt != 0L) {
             android.util.Log.i("IndexPerf", "fastScrollMs=${SystemClock.elapsedRealtime() - fastScrollStartedAt}")
             fastScrollStartedAt = 0L
         }
-        updateFastScrollerSectionTitle()
+        updateFastScrollerSectionTitle(first)
 
         if (canScroll && showForScroll) {
             binding.fastScrollerView.show()
@@ -174,12 +214,8 @@ internal class MediaGridPresenter(
         }
     }
 
-    private fun updateFastScrollerSectionTitle() {
-        val firstVisiblePosition =
-            (binding.recyclerView.layoutManager as? LinearLayoutManager)
-                ?.findFirstVisibleItemPosition()
-                ?: RecyclerView.NO_POSITION
-        val title = FastScrollSectionIndex.titleForPosition(fastScrollSections, firstVisiblePosition)
+    private fun updateFastScrollerSectionTitle(first: Int) {
+        val title = FastScrollSectionIndex.titleForPosition(fastScrollSections, first)
         binding.fastScrollerView.setCurrentSectionTitle(title)
     }
 
@@ -193,21 +229,26 @@ internal class MediaGridPresenter(
     fun commitSections(sections: List<FastScrollSection>) {
         fastScrollSections = sections
         binding.fastScrollerView.setSections(sections)
-        updateFastScrollerSectionTitle()
+        val manager = binding.recyclerView.layoutManager as LinearLayoutManager
+        updateFastScrollerSectionTitle(manager.findFirstVisibleItemPosition())
         binding.recyclerView.post {
             syncFastScroller(showForScroll = false)
         }
     }
 
     fun updateLayoutManager(currentViewMode: MediaAdapter.ViewMode) {
-        binding.recyclerView.layoutManager = when (currentViewMode) {
-            MediaAdapter.ViewMode.GRID -> GridLayoutManager(binding.root.context, 3).apply {
-                spanSizeLookup = MediaGridSpanLookup(spanCount) {
-                    (binding.recyclerView.adapter as? GroupedMediaAdapter)?.currentList
-                }
-            }
-            MediaAdapter.ViewMode.LIST, MediaAdapter.ViewMode.DETAILED -> LinearLayoutManager(binding.root.context)
+        binding.fastScrollerView.setEnabledForContent(false)
+        mediaHeight = 0
+        measuredHeaderHeight = 0
+        val columns = if (currentViewMode == MediaAdapter.ViewMode.GRID) 3 else 1
+        rows = MediaGridSpanLookup(columns) {
+            (binding.recyclerView.adapter as? GroupedMediaAdapter)?.currentList
         }
+        val manager = if (columns > 1) {
+            GridLayoutManager(binding.root.context, columns).apply { spanSizeLookup = rows }
+        } else LinearLayoutManager(binding.root.context)
+        vertical = OrientationHelper.createVerticalHelper(manager)
+        binding.recyclerView.layoutManager = manager
         mediaAdapter.viewMode = currentViewMode
         groupedMediaAdapter.viewMode = currentViewMode
         binding.recyclerView.post {

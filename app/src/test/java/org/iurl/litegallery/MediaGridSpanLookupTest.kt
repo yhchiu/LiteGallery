@@ -43,6 +43,39 @@ class MediaGridSpanLookupTest {
     }
 
     @Test
+    fun pixelOffsetsRoundTripAcrossHeadersAndPartialRowsInBothDirections() {
+        val grouped = buildList {
+            for (count in listOf(4, 1, 3, 2, 9)) {
+                add(FolderDisplayItem.Header("key", "title", count))
+                repeat(count) { add(FolderDisplayItem.Media(photo, it)) }
+            }
+        }
+        for (columns in listOf(1, 3)) {
+            var items: List<FolderDisplayItem>? = grouped
+            val lookup = MediaGridSpanLookup(columns) { items }
+            for (rows in listOf(grouped, null, grouped)) {
+                items = rows
+                var top = 0
+                var position = 0
+                val size = rows?.size ?: 31
+                while (position < size) {
+                    val header = rows?.get(position) is FolderDisplayItem.Header
+                    val height = if (header) 57 else 124
+                    for (within in listOf(0, 1, height / 2, height - 1)) {
+                        assertEquals(FolderScrollTarget(position, -within), lookup.targetAt(top + within, 124, 57))
+                    }
+                    var span = 0
+                    do {
+                        assertEquals(top, lookup.rowTop(position++, 124, 57))
+                        span++
+                    } while (!header && span < columns && position < size && rows?.get(position) !is FolderDisplayItem.Header)
+                    top += height
+                }
+            }
+        }
+    }
+
+    @Test
     fun jumpToLastRowOnlyReadsTheGroupHeaders() {
         var reads = 0
         val items = object : AbstractList<FolderDisplayItem>() {
@@ -57,6 +90,8 @@ class MediaGridSpanLookupTest {
         val lookup = MediaGridSpanLookup(3) { items }
         assertEquals(1, lookup.getSpanIndex(100_001, 3))
         assertEquals(33_335, lookup.getSpanGroupIndex(100_001, 3))
+        val top = lookup.rowTop(100_001, 124, 57)
+        assertEquals(FolderScrollTarget(100_000, -61), lookup.targetAt(top + 61, 124, 57))
         assertTrue("Read $reads items on jump", reads <= 2)
     }
 }
