@@ -16,6 +16,7 @@ import android.view.View
 import com.google.android.material.R as MaterialR
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 class FolderFastScrollerView @JvmOverloads constructor(
     context: Context,
@@ -73,7 +74,8 @@ class FolderFastScrollerView @JvmOverloads constructor(
     private var cachedDisplayTitle = ""
     private var dragListener: DragListener? = null
     private var fadeAnimator: ValueAnimator? = null
-    private var dragThumbCenterOffset = 0f
+    private var dragStart = 0f
+    private var dragTravel = 0f
     private var lockedDragScrollRange = 0
     private var lockedDragScrollExtent = 0
     private var dragThumbFraction: Float? = null
@@ -211,6 +213,7 @@ class FolderFastScrollerView @JvmOverloads constructor(
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 if (state != State.Dragging) return false
+                if (event.actionMasked == MotionEvent.ACTION_UP) dispatchDragMove(event.y)
                 stopDragging()
                 true
             }
@@ -236,7 +239,9 @@ class FolderFastScrollerView @JvmOverloads constructor(
         fadeAnimator?.cancel()
         state = State.Dragging
         thumbAlpha = 1f
-        dragThumbCenterOffset = event.y - thumbRect.centerY()
+        // Keep the grab point fixed and use the exact track used for drawing.
+        dragStart = trackRect.top + (event.y - thumbRect.top)
+        dragTravel = trackRect.height() - thumbRect.height()
         lockedDragScrollRange = scrollRange
         lockedDragScrollExtent = scrollExtent
         dragThumbFraction = thumbScrollFraction()
@@ -254,15 +259,18 @@ class FolderFastScrollerView @JvmOverloads constructor(
     }
 
     private fun dispatchDragMove(y: Float) {
-        if (!updateThumbRect()) return
-
-        val thumbHalfHeight = thumbRect.height() / 2f
-        val top = paddingTop + thumbHalfHeight
-        val bottom = height - paddingBottom - thumbHalfHeight
-        val available = (bottom - top).coerceAtLeast(1f)
-        val thumbCenterY = y - dragThumbCenterOffset
-        val fraction = ((thumbCenterY - top) / available).coerceIn(0f, 1f)
+        if (dragTravel <= 0f) return
+        val distance = y - dragStart
+        val fraction = when {
+            distance <= 0.5f -> 0f
+            distance >= dragTravel - 0.5f -> 1f
+            else -> distance / dragTravel
+        }
+        if (fraction == dragThumbFraction) return
         dragThumbFraction = fraction
+        // A pending layout may finish after UP. A move within the same rows
+        // may not emit onScrolled at all. Keep the idle thumb at the requested offset.
+        scrollOffset = (fraction * (lockedDragScrollRange - lockedDragScrollExtent)).roundToInt()
         dragListener?.onDragMoved(fraction)
         postInvalidateOnAnimation()
     }
@@ -426,7 +434,8 @@ class FolderFastScrollerView @JvmOverloads constructor(
     private fun clearDragMetricLock() {
         lockedDragScrollRange = 0
         lockedDragScrollExtent = 0
-        dragThumbCenterOffset = 0f
+        dragStart = 0f
+        dragTravel = 0f
         dragThumbFraction = null
     }
 }
