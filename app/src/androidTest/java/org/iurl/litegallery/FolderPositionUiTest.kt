@@ -1,5 +1,6 @@
 package org.iurl.litegallery
 
+import android.app.Activity
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Intent
@@ -92,21 +93,6 @@ class FolderPositionUiTest {
             ok
         }
         return checkNotNull(last)
-    }
-
-    private fun View.motion(start: Long, ms: Long, action: Int, x: Float, y: Float) {
-        val event = MotionEvent.obtain(start, start + ms, action, x, y, 0)
-        try { check(dispatchTouchEvent(event)) } finally { event.recycle() }
-    }
-
-    private fun FolderViewActivity.fastDrag() {
-        val fast = findViewById<FolderFastScrollerView>(R.id.fastScrollerView)
-        fast.show()
-        val x = fast.width - 10f
-        val start = SystemClock.uptimeMillis()
-        fast.motion(start, 0, MotionEvent.ACTION_DOWN, x, 28f * resources.displayMetrics.density)
-        fast.motion(start, 150, MotionEvent.ACTION_MOVE, x, fast.height * 0.61f)
-        fast.motion(start, 200, MotionEvent.ACTION_UP, x, fast.height * 0.61f)
     }
 
     private fun RecyclerView.swipe() {
@@ -318,7 +304,7 @@ class FolderPositionUiTest {
         check(prefs.getBoolean(REMEMBER_POSITIONS, false))
         album().use { screen ->
             screen.awaitGrid("enabled folder")
-            screen.onActivity { it.fastDrag() }
+            screen.onActivity { it.dragGridThumbFromTop() }
             val target = screen.awaitGrid("fast drag") { it.adapterPosition in 50_000..70_000 }
             check(saved() == null)
             screen.onActivity { it.grid().swipe() }
@@ -339,7 +325,7 @@ class FolderPositionUiTest {
                 (it.grid().layoutManager as LinearLayoutManager).scrollToPositionWithOffset(0, 0)
             }
             screen.awaitGrid("top before fast drag") { it.adapterPosition == 1 }
-            screen.onActivity { it.fastDrag() }
+            screen.onActivity { it.dragGridThumbFromTop() }
             screen.awaitGrid("fast drag without swipe") { it.adapterPosition in 50_000..70_000 && it != target }
         }
         waitFor("only fast drag saved") {
@@ -485,4 +471,19 @@ class FolderPositionUiTest {
         settings(R.string.folder_positions_clear_all, confirm = true)
         waitFor("cleared all while disabled") { saved() == null }
     }
+}
+
+private fun View.motion(start: Long, ms: Long, action: Int, x: Float, y: Float) {
+    val event = MotionEvent.obtain(start, start + ms, action, x, y, 0)
+    try { check(dispatchTouchEvent(event)) } finally { event.recycle() }
+}
+
+internal fun Activity.dragGridThumbFromTop() {
+    val fast = findViewById<FolderFastScrollerView>(R.id.fastScrollerView)
+    fast.show()
+    val x = fast.width - 10f
+    val start = SystemClock.uptimeMillis()
+    fast.motion(start, 0, MotionEvent.ACTION_DOWN, x, 28f * resources.displayMetrics.density)
+    fast.motion(start, 150, MotionEvent.ACTION_MOVE, x, fast.height * 0.61f)
+    fast.motion(start, 200, MotionEvent.ACTION_UP, x, fast.height * 0.61f)
 }

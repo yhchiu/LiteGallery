@@ -13,6 +13,7 @@ import android.widget.TextView
 import androidx.appcompat.widget.SearchView
 import androidx.appcompat.widget.Toolbar
 import androidx.recyclerview.widget.ConcatAdapter
+import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
@@ -57,6 +58,63 @@ class SearchPerformanceTest {
     fun searchAndOpen() {
         assumeTrue(count >= 1000)
         exerciseResultGrid()
+    }
+
+    @Test
+    fun fastScrollOpensTheCorrectResultAndReturnsToItsRow() {
+        assumeTrue(count == 100_000)
+        val context = instrumentation.targetContext
+        runBlocking { MediaIndexRepository(context).synchronizeIndexIfNeeded() }
+        val intent = GlobalSearchResultsActivity.createIntent(context, "IMG", MediaTypeFilter.ALL,
+            null, null, count).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ActivityScenario.launch<GlobalSearchResultsActivity>(intent).use { scenario ->
+            fun grid() = (resumed() as? GlobalSearchResultsActivity)?.findViewById<RecyclerView>(R.id.recyclerView)
+            await("committed search and layout") {
+                val list = grid() ?: return@await false
+                list.isShown && !list.isLayoutRequested && !list.hasPendingAdapterUpdates() &&
+                    (list.adapter?.itemCount ?: 0) >= count &&
+                    resumed()?.findViewById<View>(R.id.folderStatsTextView)?.isShown == true
+            }
+            instrumentation.waitForIdleSync()
+            scenario.onActivity { it.dragGridThumbFromTop() }
+            var adapterPosition = -1
+            var mediaPosition = -1
+            var path = ""
+            await("jump and open") {
+                val list = grid() ?: return@await false
+                val first = (list.layoutManager as LinearLayoutManager).findFirstVisibleItemPosition()
+                if (first !in 50_000..70_000 || list.hasPendingAdapterUpdates()) return@await false
+                val rows = list.adapter
+                adapterPosition = first
+                when (rows) {
+                    is MediaAdapter -> {
+                        path = rows.getItem(first).path
+                        mediaPosition = first
+                    }
+                    is GroupedMediaAdapter -> {
+                        if (rows.getItem(first) is FolderDisplayItem.Header) adapterPosition++
+                        val cell = rows.getItem(adapterPosition) as FolderDisplayItem.Media
+                        path = cell.skeleton.path
+                        mediaPosition = cell.mediaIndex
+                    }
+                    else -> return@await false
+                }
+                list.findViewHolderForAdapterPosition(adapterPosition)?.itemView?.performClick() == true
+            }
+            await("selected result in Viewer") {
+                val viewer = resumed() as? MediaViewerActivity ?: return@await false
+                val pager = viewer.findViewById<ViewPager2>(R.id.viewPager)
+                val rows = pager.adapter as? MediaViewerAdapter ?: return@await false
+                if (rows.itemCount != count || pager.currentItem != mediaPosition) return@await false
+                check(rows.currentList[mediaPosition].path == path)
+                viewer.finish()
+                true
+            }
+            await("same visible result after return") {
+                val row = grid()?.findViewHolderForAdapterPosition(adapterPosition)?.itemView
+                row?.getGlobalVisibleRect(Rect()) == true
+            }
+        }
     }
 
     /** Freeze the actual result page rather than constructing a Viewer intent in the test. */
