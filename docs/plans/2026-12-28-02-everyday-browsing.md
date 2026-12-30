@@ -70,7 +70,7 @@
 | --- | --- | --- |
 | A | `MainActivity.kt`、`HomeOverviewAdapter.kt`、`header_home_overview.xml`、`OverviewStats.kt`、三語系字串、`SearchPerformanceTest.kt`、`MediaAccessRegressionTest.kt`。沿用 `HomeSearchQueryFactory.kt` | `HomeQuickFilterTest.kt` |
 | B、C | `MediaIndexDatabase.kt`、`FolderAdapter.kt`、`HomeFolderSorter.kt`、`FolderViewActivity.kt`、`SettingsActivity.kt`、`pref_display.xml` | `FolderPreferenceDao.kt`、`HomeFolderPreferences.kt`、`HomeFolderActions.kt`、`FolderOrderDraft.kt`、`FolderOrderAdapter.kt`、`FolderCoverRef.kt`、`FolderCoverStore.kt`、`PersonalMediaChange.kt`、`FolderPositionDao.kt`、`FolderPositionStore.kt`、`FolderAnchorResolver.kt`、`FolderPositionController.kt`、`FolderPositionActions.kt`、`FolderPositionUiTest.kt`、管理與封面選擇介面 |
-| D | `MediaViewerActivity.kt`、`VideoViewHolder.kt`、`MediaViewerAdapter.kt`、`pref_video.xml` | `PlaybackSessionController.kt`、`ViewerPlaybackHistory.kt`、`PlaybackHistoryActions.kt`、`PlaybackHistoryStore.kt`、`PlaybackHistoryDao.kt`、`ViewerGestureController.kt`、`PlaybackHistoryActivity.kt` 與版面 |
+| D | `MediaViewerActivity.kt`、`VideoViewHolder.kt`、`MediaViewerAdapter.kt`、`pref_video.xml` | `PlaybackSessionController.kt`、`ViewerPlaybackHistory.kt`、`PlaybackHistoryActions.kt`、`PlaybackHistoryStore.kt`、`PlaybackHistoryDao.kt`、`ViewerGestureController.kt`、`PlaybackHistoryActivity.kt`、`PlaybackHistoryAdapter.kt` 與版面 |
 | E | Plus `NetworkBrowseActivity.kt`、`NetworkConfigStore.kt`、`SmbClient.kt`、`NfsFileClient.kt`、`activity_network_browse.xml` | Plus `NetworkShortcutStore.kt`、`RemoteLocation.kt`、`NetworkShortcutTest.kt` |
 
 - [x] A　核對照片、影片結果與現有同條件查詢逐筆一致。點擊前新增分類 SQL／掃描均為 0，索引中與無權限不顯示假數字。見[首頁驗證紀錄](../home-quick-filters.md)。
@@ -100,7 +100,8 @@
 - [x] D　驗證 v7 遷移及中斷重試、短片和片尾門檻、延遲回呼、來源異動、重建、撤權、清空競態、分頁、單筆刪除及 100 部上限。
 - [x] D　Android 14 模擬器 Core、Plus 以兩個程序驗證預設關閉、切頁、單純跳轉、詢問與自動定位、Activity 重建、播畢回零、保存完成狀態及關閉清除。核對 100,002 筆索引的近期紀錄聯查使用既有主鍵。
 - [x] D　Plus Debug 原有 SMB、NFS 播放回歸在編譯結束後各通過一次。首次 SMB 與編譯並行時連播未達門檻，詳見[測試條件與結果](../playback-history.md)。
-- [ ] D　接上非匯出的播放紀錄頁、逐筆移除與開啟前重驗，處理畫面可見期間的撤權或檔案異動。
-- [ ] D　分離手勢判定，實測精確拖曳、手勢取消、實際旋轉、播放中切換背景、磁碟滿和程序中斷。比較首幀、寫入次數與長時間記憶體，禁止每秒落盤。
+- [x] D　[播放紀錄頁](../playback-history.md)已註冊為非匯出頁面，支援每頁 20 筆、逐筆移除、清空及開啟前重驗。回到前景重驗，收到影片或儲存區異動通知先隱藏，避免顯示舊清單。
+- [x] D　Core、Plus 驗證管理頁切換、移除、撤權隱藏與重授權還原。[首幀與記憶體測試](../playback-history-performance.md)發現首次解碼前跳轉偶發卡住，修正後等就緒與已渲染首幀兩項條件，重跑管理頁連續開啟。
+- [ ] D　分離手勢判定，實測精確拖曳、手勢取消、實際旋轉、播放中切換背景、磁碟滿和程序中斷。比較實機首幀、寫入次數與長時間記憶體，禁止每秒落盤。
 - [ ] E　測兩個帳號同主機、相同 share、NFS 巢狀 export、離線、改密碼與刪除連線。未點擊捷徑時遠端連線、列目錄和檔案讀取皆為 0。
 - [ ] 以[共用效能條件](2026-12-28-roadmap.md)驗證每批未使用及已啟用兩條路徑。失敗時分別關閉入口、定位或寫入，保留既有紀錄。隱藏規則讀取失敗時提供重試／重設，不自動展示原本隱藏的資料夾。不得因關閉捷徑而刪除連線。

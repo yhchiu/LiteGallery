@@ -4,7 +4,7 @@
 
 ## 操作方式
 
-Android 11 以上可在「設定 → 影片設定 → 影片續播與播放紀錄」選擇模式。預設為「不記錄」。只適用於從相簿或搜尋結果開啟，來源和身分均能核對的本機影片。
+Android 11 以上可在「設定 → 影片設定 → 影片續播與播放紀錄」選擇模式。預設為「不記錄」。只適用於從相簿、搜尋結果或播放紀錄開啟，來源和身分均能核對的本機影片。
 
 | 模式 | 開啟影片時的行為 |
 | --- | --- |
@@ -16,10 +16,20 @@ Android 11 以上可在「設定 → 影片設定 → 影片續播與播放紀�
 
 「清除播放紀錄」保留原模式。選擇「不記錄」會先要求確認，取消則維持原設定。確認後關閉並清除所有紀錄，不動影片檔案。下次從關閉狀態啟用前會再清除一次，避免上次關閉時因程序中斷或寫入失敗而留下的資料重新出現。這次清除若失敗就維持關閉。
 
+## 管理紀錄
+
+從「設定 → 影片設定 → 播放紀錄」進入。頁面只顯示檔名、上次播放時間、進度或「已看完」，不讀取影片縮圖。每頁 20 筆，按最近播放時間和 ID 降冪排列。清單查詢多取一筆判定是否有下一頁，沒有額外總數查詢。
+
+- 選取紀錄後先核對目前授權、已發布索引、原紀錄、單筆 MediaStore 影片及檔案可讀性。若項目已刪除、被替換、移入垃圾桶或仍在寫入，取消開啟。開啟成功時保留使用者選擇的詢問／自動定位模式。
+- 點選該列右側的移除按鈕，確認後只刪這部影片的紀錄和進度。取消會保留原資料。刪除末頁最後一筆會回到前一頁。工具列的「清除」可一次移除所有紀錄，保留原設定。兩者都不會刪掉影片。
+- [管理頁](../app/src/main/java/org/iurl/litegallery/PlaybackHistoryActivity.kt)只允許 App 內部開啟。記錄模式啟用、已授權且畫面在前景時，才監聽播放紀錄表與 MediaStore 影片異動。離開前景即取消查詢、解除監聽、清掉可見清單及單筆確認對話框。重新進入再查當頁。
+- 儲存區或影片來源變動時，先隱藏舊清單。「重新整理」只重驗索引，沒有權限或索引尚未追上時會顯示原因。可回首頁更新相簿再重試。資料庫中的過期列仍受 100 筆上限約束，使用者仍可清除全部。
+- Viewer 沿用既有的虛擬清單交接，只傳入一次性的隨機鍵，沒有把路徑或整個資料夾塞入 Intent。左右滑動不會進入其他歷史影片。若快照因程序重啟而消失，Viewer 結束並回到前一頁，不以舊路徑重建媒體清單。
+
 ## 播放與寫入時序
 
 1. [VideoViewHolder](../app/src/main/java/org/iurl/litegallery/VideoViewHolder.kt) 繼續使用單一播放器。只有目前擁有者能綁定 [ViewerPlaybackHistory](../app/src/main/java/org/iurl/litegallery/ViewerPlaybackHistory.kt)。切換影片、重試、交接及釋放前，先結束舊綁定。相同路徑的 ID、大小或修改時間改變時重新準備影片。
-2. 每次綁定有獨立的 [PlaybackSessionController](../app/src/main/java/org/iurl/litegallery/PlaybackSessionController.kt)。播放器準備與紀錄讀取並行。兩者都完成後再確認授權、模式、前景、當前頁和播放狀態。已操作播放、開始拖曳、發生跳轉或已結束的綁定不接收延遲讀回的位置。快速翻過未播放的頁面會取消未完成的查詢。
+2. 每次綁定有獨立的 [PlaybackSessionController](../app/src/main/java/org/iurl/litegallery/PlaybackSessionController.kt)。播放器準備與紀錄讀取並行。等播放器就緒且確認已輸出過第一幀，才核對授權、模式、前景、當前頁和播放狀態。此順序避免在首次解碼前跳轉，導致緩衝完整仍無畫面。已操作播放、開始拖曳、發生跳轉或已結束的綁定不接收延遲讀回的位置。快速翻過未播放的頁面會取消未完成的查詢。
 3. 只有 Media3 回報實際播放才允許寫入。預載、縮圖、定位、單純拖曳或只顯示第一幀都不計入。暫停、離開或背景化時合併重複通知。播畢先保存完成狀態，再暫停並回零。下一次實際播放才能覆蓋完成狀態。
 4. [PlaybackHistoryActions](../app/src/main/java/org/iurl/litegallery/PlaybackHistoryActions.kt) 依序處理提交與清除。寫入只帶應用程式環境、單筆影片及進度，畫面銷毀後仍可完成。重開時先等前一筆寫入。沒有新計時器、每秒寫入、背景掃描或補建索引。若播放中直接終止程序或寫入尚未完成，可能只留下較早的進度。
 
@@ -46,7 +56,25 @@ for phase in save restore; do
 done
 ```
 
-## 本輪結果與限制
+使用額外的 21 支測試影片驗證管理頁時，見[裝置與量測步驟](playback-history-performance.md)。另可在 `save` 和 `restore` 之間驗證權限縮減，限拋棄式 Android 14 模擬器。
+
+```sh
+adb shell am force-stop "$pkg"
+adb shell pm revoke "$pkg" android.permission.READ_MEDIA_VIDEO
+adb shell pm grant "$pkg" android.permission.READ_MEDIA_VISUAL_USER_SELECTED
+adb shell am instrument -w -e playbackCase restricted \
+    -e class "$pkg.PlaybackHistoryUiTest#restricted" \
+    "$pkg.test/androidx.test.runner.AndroidJUnitRunner"
+adb shell pm grant "$pkg" android.permission.READ_MEDIA_VIDEO
+```
+
+Core、Plus 均確認縮減權限後不顯示媒體列或頁碼，保留清空入口。還原影片授權後再執行 `restore`，能重新核對並還原原進度。此項測試跨程序執行。可見頁面收到 MediaStore 異動時的測試另以 `notifyChange` 觸發，不代表實際掛載第二個儲存區。
+
+[管理頁裝置測試](../app/src/androidTest/java/org/iurl/litegallery/PlaybackHistoryUiTest.kt)涵蓋設定入口、兩頁切換、重建、取消和確認移除、僅剩一頁時隱藏頁碼、播放位置、清除後保留模式及關閉紀錄。最後用 360 dp 寬的英文介面檢查標題、檔名、短日期、進度與移除按鈕。管理頁沿用 v7 和既有主鍵，沒有新增資料表、權限或依賴。
+
+管理頁完成版 `8f5788d` 與遠端測試源碼雜湊一致。Core 374 項、Plus 462 項單元測試全部通過，無略過。Debug、Release 與 Debug AndroidTest 均建置成功。兩版 Release APK 都確認管理頁為 `android:exported="false"`，Core 的 Debug 和 Release 都沒有網路權限。相對 `0ea8a95`，未簽署 Release APK 的 Core 由 4,830,889 增至 4,850,457 bytes（增加 19,568），Plus 由 8,186,738 增至 8,207,642 bytes（增加 20,904）。
+
+## 續播功能初版驗證（管理頁加入前）
 
 Core 與 Plus 均在遠端以 Gradle 離線建置 Debug、Release 和 Debug AndroidTest，Core 371 項、Plus 459 項單元測試皆通過，無略過。兩版各含 12 項播放狀態與儲存測試，另含遷移與匯入匯出測試。Core 的 Debug、Release APK 權限清單皆沒有 `INTERNET` 或 `ACCESS_NETWORK_STATE`。
 
@@ -59,4 +87,7 @@ Core 與 Plus 均在遠端以 Gradle 離線建置 Debug、Release 和 Debug Andr
 - Core 與 Plus Debug 各完成 `save`、`restore` 兩個獨立程序。先確認預設關閉時實播不留紀錄，再經影片設定啟用、播放、暫停、換頁共用播放器，驗證第二部只跳轉不會被寫入。重開與 Activity 重建都精確回到前次毫秒位置且保持暫停。另驗證詢問後確認定位、播畢回零、保存完成狀態，以及從設定關閉並清除。Activity 重建未涵蓋實際螢幕旋轉。
 - 裝置上的 Room v7 資料庫在關閉後仍有 100,002 筆媒體，播放紀錄為 0 筆。對該資料庫複本執行近期查詢的 `EXPLAIN QUERY PLAN`，SQLite 以主鍵找 `media_sync_state`，掃描上限 100 筆的 `playback_history`，再以 `sqlite_autoindex_media_items_1 (mediaType, mediaStoreId)` 查影片。排序使用暫存 B-tree。沒有額外播放紀錄索引。這項驗證只確認查詢路徑，未量測載入時間。
 - Plus Debug 的 [SMB／NFS 回歸](network-playback.md)沿用本機回環唯讀分享，未加限速或額外延遲。首次 SMB 與 Release 編譯同時執行，連播 12,053 ms 只前進 10,624 ms，掉 29 幀，未通過 500 ms 容許差。編譯結束後同一 APK 單獨執行原測試，SMB、NFS 各通過一次。兩者連播段分別為 12,005／11,973 ms 和 12,001／11,954 ms（經過時間／播放前進時間），該段都未掉幀。首輪失敗仍列為資源競爭下的觀察值，尚未與前版做同負載對照。
-- 近期紀錄分頁及單筆移除已完成資料層，尚無管理頁。下一步在非匯出的頁面接上清單、單筆刪除及開啟前重驗。手勢抽取、長片中途檢查點、實機首幀與寫入次數、長時間記憶體及共用效能門檻仍待驗證。02C 的深層定位實機追蹤也保留。
+
+## 待驗證
+
+手勢抽取、長片中途檢查點、實機首幀與寫入次數、長時間記憶體及共用效能門檻仍待驗證。02C 的深層定位實機追蹤也保留。
