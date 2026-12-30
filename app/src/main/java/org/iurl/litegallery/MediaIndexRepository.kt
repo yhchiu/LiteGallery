@@ -764,7 +764,7 @@ class MediaIndexRepository internal constructor(
         }
     }
 
-    private fun readMediaStoreCheckpoint(): MediaStoreCheckpoint {
+    internal fun readMediaStoreCheckpoint(): MediaStoreCheckpoint {
         val volumeName = externalVolumeName()
         val scope = LocalMediaAccess.scope(appContext)
         val volumes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -887,7 +887,7 @@ class MediaIndexRepository internal constructor(
         return getInt(column)
     }
 
-    private data class MediaStoreCheckpoint(
+    internal data class MediaStoreCheckpoint(
         val volumeName: String,
         val version: String?,
         val generation: Long,

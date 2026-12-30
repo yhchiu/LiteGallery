@@ -47,7 +47,7 @@ abstract class FolderPreferenceDao {
     abstract suspend fun save(preference: FolderPreference)
 
     @Query("SELECT * FROM folder_preferences WHERE folderKey IN (:keys)")
-    protected abstract suspend fun preferences(keys: List<String>): List<FolderPreference>
+    abstract suspend fun preferences(keys: List<String>): List<FolderPreference>
 
     @Upsert
     protected abstract suspend fun saveAll(rows: List<FolderPreference>)
@@ -69,6 +69,18 @@ abstract class FolderPreferenceDao {
 
     @Delete
     protected abstract suspend fun remove(preference: FolderPreference)
+
+    // Re-read inside the transaction so a concurrent pin, hide or reorder is never overwritten.
+    @Transaction
+    open suspend fun changeCover(key: String, expected: String?, replacement: String?): Boolean {
+        val row = preference(key) ?: FolderPreference(key)
+        if (row.coverRef != expected || (row.hidden && replacement != null)) return false
+        if (expected != replacement) {
+            val next = row.copy(coverRef = replacement)
+            if (next == FolderPreference(key)) remove(row) else save(next)
+        }
+        return true
+    }
 
     @Transaction
     open suspend fun change(
