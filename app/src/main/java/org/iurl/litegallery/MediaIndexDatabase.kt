@@ -17,9 +17,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
         MediaIndexBuild::class,
         FolderPreference::class,
         FolderPosition::class,
-        PlaybackHistoryEntry::class
+        PlaybackHistoryEntry::class,
+        FavoriteEntity::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = false
 )
 abstract class MediaIndexDatabase : RoomDatabase() {
@@ -31,8 +32,13 @@ abstract class MediaIndexDatabase : RoomDatabase() {
 
     abstract fun playbackHistoryDao(): PlaybackHistoryDao
 
+    abstract fun favoriteDao(): FavoriteDao
+
     // Invalidate playback sessions across screens after a committed clear. Room serializes writes.
     @Volatile internal var playbackRevision = 0L
+
+    // Favorites do not invalidate the media index or search snapshots.
+    internal val favoriteRevision = java.util.concurrent.atomic.AtomicLong()
 
     internal val previews = MutableStateFlow<List<MediaFolder>>(emptyList())
 
@@ -58,9 +64,25 @@ abstract class MediaIndexDatabase : RoomDatabase() {
                     DATABASE_NAME
                 )
                     .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5,
-                        MIGRATION_5_6, MIGRATION_6_7)
+                        MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
                     .build()
                     .also { INSTANCE = it }
+            }
+        }
+
+        // Derived media rows may disappear during a rebuild or permission change.
+        internal val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE favorites (
+                        addedAtMs INTEGER NOT NULL, state TEXT NOT NULL, trashKey TEXT,
+                        volumeName TEXT NOT NULL, sourceVersion TEXT NOT NULL,
+                        mediaType TEXT NOT NULL, mediaStoreId INTEGER NOT NULL,
+                        generationAdded INTEGER NOT NULL, sizeBytes INTEGER NOT NULL,
+                        dateModifiedMs INTEGER NOT NULL,
+                        PRIMARY KEY(volumeName, sourceVersion, mediaType, mediaStoreId, generationAdded)
+                    )
+                """.trimIndent())
             }
         }
 

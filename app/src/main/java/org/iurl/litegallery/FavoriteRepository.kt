@@ -1,0 +1,187 @@
+package org.iurl.litegallery
+
+import android.content.Context
+import androidx.room.withTransaction
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/**
+ * Explicit operations only. A null result means that the caller must discard its snapshot.
+ * A missing, replaced or temporarily inaccessible index row never deletes a favorite.
+ */
+internal class FavoriteRepository(
+    private val db: MediaIndexDatabase,
+    private val checkpoint: () -> MediaIndexRepository.MediaStoreCheckpoint?,
+    private val resolve: (MediaItem) -> MediaRef?
+) {
+    companion object {
+        const val WINDOW = 128
+        const val FIRST_PAGE = 256
+        private const val VOLUME = "external_primary"
+
+        fun create(context: Context): FavoriteRepository {
+            val app = context.applicationContext
+            val db = MediaIndexDatabase.getInstance(app)
+            return FavoriteRepository(db, MediaIndexRepository(app, db)::readMediaStoreCheckpoint) {
+                MediaRefResolver.resolveFile(app.contentResolver, it)
+            }
+        }
+    }
+
+    private val dao get() = db.favoriteDao()
+
+    private fun MediaItemSkeleton.eligible() =
+        id > 0 && size > 0 && dateModified > 0 && path.startsWith('/') && !isRemote
+
+    private val MediaItemSkeleton.type get() = if (isVideo) MEDIA_INDEX_TYPE_VIDEO else MEDIA_INDEX_TYPE_IMAGE
+
+    private data class Source(
+        val stamp: MediaIndexRepository.MediaStoreCheckpoint,
+        val version: String,
+        val scope: String,
+        val published: Long
+    ) {
+        fun allows(video: Boolean) = when (scope) {
+            "ALL_FILES", "MEDIA" -> true
+            "IMAGES" -> !video
+            "VIDEOS" -> video
+            else -> false
+        }
+    }
+
+    private suspend fun published(source: Source): Boolean {
+        val state = db.mediaIndexDao().getSyncState("external") ?: return false
+        return state.version == source.stamp.version && state.generation == source.stamp.generation &&
+            source.published == db.publishedRevision.get()
+    }
+
+    private fun Source.stillCurrent(revision: Long) =
+        checkpoint() == stamp && revision == db.favoriteRevision.get() && published == db.publishedRevision.get()
+
+    private suspend fun source(): Source? {
+        val revision = db.publishedRevision.get()
+        val stamp = checkpoint() ?: return null
+        if (!stamp.reusable || stamp.volumeName != "external") return null
+        val version = stamp.version ?: return null
+        val scope = version.substringBefore(':')
+        val prefix = "$scope:$VOLUME="
+        if (!version.startsWith(prefix)) return null
+        val value = version.removePrefix(prefix)
+        if (value.isBlank() || ", " in value) return null
+        val result = Source(stamp, value, scope, revision)
+        if (!result.allows(false) && !result.allows(true)) return null
+        return result.takeIf { published(it) }
+    }
+
+    private suspend fun identify(item: MediaItemSkeleton, source: Source): FavoriteIdentity? {
+        if (!source.allows(item.isVideo)) return null
+        val added = dao.generation(item.type, item.id, item.path, item.size, item.dateModified) ?: return null
+        return FavoriteIdentity(VOLUME, source.version, item.type, item.id, added, item.size, item.dateModified)
+    }
+
+    private suspend fun entry(key: FavoriteIdentity) =
+        dao.find(key.volumeName, key.sourceVersion, key.mediaType, key.mediaStoreId, key.generationAdded)
+
+    // A delayed tap must not mutate a replacement at the same path, even with identical metadata.
+    data class Selection(val item: MediaItemSkeleton, val identity: FavoriteIdentity, val selected: Boolean)
+
+    suspend fun selection(item: MediaItemSkeleton): Selection? {
+        if (!item.eligible()) return null
+        return withContext(Dispatchers.IO) {
+            val source = source() ?: return@withContext null
+            val revision = db.favoriteRevision.get()
+            val key = identify(item, source) ?: return@withContext null
+            val saved = entry(key)
+            if (saved != null && !saved.activeFor(key)) return@withContext null
+            Selection(item, key, saved != null).takeIf {
+                source.stillCurrent(revision)
+            }
+        }
+    }
+
+    private fun FavoriteEntity.activeFor(key: FavoriteIdentity) =
+        state == "active" && trashKey == null && identity == key
+
+    /** Resolve a single live provider row before the transaction. Repeating a target is a no-op. */
+    suspend fun set(target: Selection, selected: Boolean, nowMs: Long): Boolean = withContext(Dispatchers.IO) {
+        val item = target.item
+        if (!item.eligible()) return@withContext false
+        val source = source() ?: return@withContext false
+        val key = target.identity
+        if (identify(item, source) != key) return@withContext false
+        val live = resolve(item.toMediaItem()) ?: return@withContext false
+        if (live.volume != key.volumeName || live.id != item.id || live.isVideo != item.isVideo ||
+            live.generationAdded != key.generationAdded || checkpoint() != source.stamp) return@withContext false
+
+        var changed = false
+        val accepted = db.withTransaction {
+            if (!published(source) || identify(item, source) != key) return@withTransaction false
+            val saved = entry(key)
+            if (saved != null && !saved.activeFor(key)) return@withTransaction false
+            if (selected == (saved != null)) return@withTransaction true
+            if (selected) dao.insert(FavoriteEntity(key, nowMs))
+            else check(dao.delete(checkNotNull(saved)) == 1)
+            changed = true
+            true
+        }
+        if (changed) db.favoriteRevision.incrementAndGet()
+        accepted
+    }
+
+    /** The caller supplies only the settled viewport. Returning the input rows avoids stale badges. */
+    suspend fun visible(items: List<MediaItemSkeleton>): Set<MediaItemSkeleton>? {
+        require(items.size <= WINDOW)
+        val eligible = items.filter { it.eligible() }
+        if (eligible.isEmpty()) return emptySet()
+        return withContext(Dispatchers.IO) {
+            val revision = db.favoriteRevision.get()
+            val source = source() ?: return@withContext null
+            val rows = eligible.filter { source.allows(it.isVideo) }
+            if (rows.isEmpty()) return@withContext emptySet()
+            val matches = dao.visible(VOLUME, source.version, rows.map { it.path }).toHashSet()
+            rows.filterTo(HashSet()) { it in matches }.takeIf {
+                source.stillCurrent(revision)
+            }
+        }
+    }
+
+    // Seek in primary-key order. The display builder handles the requested sort after enumeration.
+    class Cursor internal constructor(
+        internal val stamp: MediaIndexRepository.MediaStoreCheckpoint,
+        internal val published: Long,
+        internal val revision: Long,
+        internal val video: Boolean,
+        internal val afterId: Long
+    )
+
+    data class Page(val items: List<MediaItemSkeleton>, val next: Cursor?)
+
+    suspend fun page(after: Cursor? = null): Page? = withContext(Dispatchers.IO) {
+        val revision = db.favoriteRevision.get()
+        val source = source() ?: return@withContext null
+        if (after != null && (after.published != source.published ||
+            after.stamp != source.stamp || after.revision != revision)) return@withContext null
+
+        var video = after?.video ?: !source.allows(false)
+        if (!source.allows(video)) return@withContext null
+        val type = if (video) MEDIA_INDEX_TYPE_VIDEO else MEDIA_INDEX_TYPE_IMAGE
+        // Rechecking the live source dominates small pages. Keep the first batch small, then
+        // use the same bound as album and search loads, without weakening the checks.
+        val limit = if (after == null) FIRST_PAGE else MediaScanner.CHUNK_SIZE
+        val rows = dao.page(VOLUME, source.version, type, after?.afterId ?: 0L, limit + 1)
+        // Carry the same source and revision across the image/video boundary.
+        val page = if (!video && rows.size <= limit && source.allows(true)) {
+            val videos = dao.page(VOLUME, source.version, MEDIA_INDEX_TYPE_VIDEO, 0L, limit + 1 - rows.size)
+            video = true
+            rows + videos
+        } else rows
+        val next = when {
+            page.size <= limit -> null
+            else -> {
+                val last = page[limit - 1]
+                Cursor(source.stamp, source.published, revision, video, if (last.isVideo == video) last.id else 0L)
+            }
+        }
+        Page(if (next == null) page else page.subList(0, limit), next).takeIf { source.stillCurrent(revision) }
+    }
+}

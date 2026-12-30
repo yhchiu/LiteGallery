@@ -97,10 +97,11 @@ class MediaIndexV4Test {
     private fun open(
         migration: Migration = MediaIndexDatabase.MIGRATION_4_5,
         positions: Migration = MediaIndexDatabase.MIGRATION_5_6,
-        playback: Migration = MediaIndexDatabase.MIGRATION_6_7
+        playback: Migration = MediaIndexDatabase.MIGRATION_6_7,
+        favorites: Migration = MediaIndexDatabase.MIGRATION_7_8
     ) =
         Room.databaseBuilder(context, MediaIndexDatabase::class.java, name)
-            .addMigrations(migration, positions, playback)
+            .addMigrations(migration, positions, playback, favorites)
             .allowMainThreadQueries()
             .build()
 
@@ -153,7 +154,7 @@ class MediaIndexV4Test {
                     val db = open()
                     try {
                         val raw = db.openHelper.writableDatabase
-                        assertEquals(7, raw.version)
+                        assertEquals(8, raw.version)
                         raw.query("SELECT count(*) FROM folder_positions").use { rows ->
                             assertTrue(rows.moveToFirst())
                             assertEquals(0, rows.getInt(0))
@@ -198,7 +199,7 @@ class MediaIndexV4Test {
                 repeat(2) {
                     val db = open()
                     try {
-                        assertEquals(7, db.openHelper.writableDatabase.version)
+                        assertEquals(8, db.openHelper.writableDatabase.version)
                         runBlocking {
                             val folder = "/storage/emulated/0/DCIM/Camera"
                             if (populated) assertSnapshots(db.mediaIndexDao())
@@ -209,6 +210,52 @@ class MediaIndexV4Test {
                                 assertTrue(it.moveToFirst())
                                 assertEquals(0, it.getInt(0))
                             }
+                        }
+                    } finally {
+                        db.close()
+                    }
+                }
+            } finally {
+                context.deleteDatabase(name)
+            }
+        }
+    }
+
+    @Test
+    fun v7UpgradePreservesPersonalDataAndStagingAfterFailureAndReopen() {
+        for (populated in listOf(false, true)) {
+            context.deleteDatabase(name)
+            try {
+                createFixture(includeRows = populated, version = 7)
+                val interrupted = object : Migration(7, 8) {
+                    override fun migrate(db: SupportSQLiteDatabase) {
+                        MediaIndexDatabase.MIGRATION_7_8.migrate(db)
+                        error("Interrupted favorites migration")
+                    }
+                }
+                val failed = open(favorites = interrupted)
+                try {
+                    assertThrows(IllegalStateException::class.java) { failed.openHelper.writableDatabase }
+                } finally {
+                    failed.close()
+                }
+                val mark = FavoriteEntity(FavoriteIdentity("external_primary", "original", "image", 11, 5,
+                    1024, 1000), addedAtMs = 123)
+                repeat(2) { attempt ->
+                    val db = open()
+                    try {
+                        assertEquals(8, db.openHelper.writableDatabase.version)
+                        runBlocking {
+                            val folder = "/storage/emulated/0/DCIM/Camera"
+                            if (populated) assertSnapshots(db.mediaIndexDao())
+                            else assertEquals(0, db.mediaIndexDao().getMediaCount())
+                            assertEquals(if (populated) -13 else null, db.folderPositionDao().position(folder)?.offsetPx)
+                            assertEquals(populated, db.folderPreferenceDao().preference(folder)?.hidden == true)
+                            assertEquals(if (populated) 6000L else null, db.playbackHistoryDao().entry(12)?.positionMs)
+                            val dao = db.favoriteDao()
+                            assertEquals(attempt == 1, dao.hasEntries())
+                            if (attempt == 0) dao.insert(mark)
+                            else assertEquals(mark, dao.find("external_primary", "original", "image", 11, 5))
                         }
                     } finally {
                         db.close()
