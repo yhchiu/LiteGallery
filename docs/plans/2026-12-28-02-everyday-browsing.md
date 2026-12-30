@@ -31,7 +31,7 @@
 
 ### C　記住每本相簿的位置
 
-[FolderViewActivity](../../app/src/main/java/org/iurl/litegallery/FolderViewActivity.kt) 的 `savedListState` 用於清除篩選後回到原處，並未提供跨次開啟的持久位置。單存列表序號便宜，新增照片或分組標題則會指錯。**保存第一個可見媒體的身分與相對偏移**，序號只作提示。
+[FolderViewActivity](../../app/src/main/java/org/iurl/litegallery/FolderViewActivity.kt) 的 `savedListState` 用於清除篩選後回到原處，並未提供跨次開啟的持久位置。[02C 資料層](../folder-positions.md)已能按需記錄與換算位置，尚未接入設定與相簿畫面。單存列表序號便宜，新增照片或分組標題則會指錯。**保存第一個可見媒體的身分與相對偏移**，序號只作提示。
 
 - 設定提供「記住資料夾位置」、清除目前資料夾與清除全部。預設關閉。旋轉時現有狀態優先，指定開啟項目、使用者主動捲動和切換排序優先於磁碟紀錄。
 - 僅在完整、未篩選的本機網格停止捲動時更新記憶體中的候選錨點，離開／背景化時才合併寫入。不要在每幀、每個 bind 或載入首批時寫入。
@@ -53,12 +53,12 @@
 
 ## 資料與遷移
 
-02A 沿用 v4。02B 已在 `MediaIndexDatabase` 做 v4 → v5 的新增表遷移，只加入 `folder_preferences`。其餘新表留到對應功能才遷移。`MediaRef` 是 01 定義的少量欄位，`folderKey` 由已驗證來源、儲存區和規範化完整路徑組成。檔案系統路徑不轉小寫。資料夾改名只有明確對照才轉移設定，無證據時保留待使用者重新指定。
+02A 沿用 v4。02B 已在 `MediaIndexDatabase` 做 v4 → v5 的新增表遷移，只加入 `folder_preferences`。02C 在 v5 → v6 新增空的 `folder_positions`。後續表依實作順序遞增版號。`MediaRef` 是 01 定義的少量欄位，`folderKey` 由已驗證來源、儲存區和規範化完整路徑組成。檔案系統路徑不轉小寫。資料夾改名只有明確對照才轉移設定，無證據時保留待使用者重新指定。
 
 | 表或設定 | 最少資料 | 寫入及讀取策略 |
 | --- | --- | --- |
 | `folder_preferences` | folderKey 主鍵、pinned、customRank、hidden、可空的 coverRef | 只存有偏好的資料夾。拖曳或按箭頭只改草稿，按完成以交易寫變更鍵，順位留間距，擠滿才重排。自動封面仍由原索引管理 |
-| `folder_positions` | folderKey 主鍵、anchorRef、offset、排序／分組／檢視模式、更新時間 | 以單一資料夾鍵查詢。取消功能後不再讀寫，清除不影響釘選 |
+| `folder_positions` | folderKey 主鍵、來源版本、類型、媒體 ID、建立世代、提示位置、偏移、顯示參數與更新時間 | 以單一資料夾鍵查詢。取消功能後不再讀寫，清除不影響釘選 |
 | `playback_history` | mediaKey 主鍵、ref 驗證欄位、positionMs、durationMs、lastPlayedAt、completed | 以媒體查單筆，有限筆數容許頁面排序。清除時使待寫入的舊工作失效 |
 | Plus `nas_shortcuts_v1` | shortcutId、serverId、相對路徑、標籤、rank | 使用獨立私有偏好，僅加星才寫。不含密碼、完整登入 URL 或快取縮圖。重新指定時驗證不越出分享根目錄 |
 
@@ -69,7 +69,7 @@
 | 批次 | 預計修改 | 預計新增 |
 | --- | --- | --- |
 | A | `MainActivity.kt`、`HomeOverviewAdapter.kt`、`header_home_overview.xml`、`OverviewStats.kt`、三語系字串、`SearchPerformanceTest.kt`、`MediaAccessRegressionTest.kt`。沿用 `HomeSearchQueryFactory.kt` | `HomeQuickFilterTest.kt` |
-| B、C | `MediaIndexDatabase.kt`、`FolderAdapter.kt`、`HomeFolderSorter.kt`、`FolderViewActivity.kt`、`SettingsActivity.kt`、`pref_display.xml` | `FolderPreferenceDao.kt`、`HomeFolderPreferences.kt`、`HomeFolderActions.kt`、`FolderOrderDraft.kt`、`FolderOrderAdapter.kt`、`FolderCoverRef.kt`、`FolderCoverStore.kt`、`PersonalMediaChange.kt`、`FolderPositionStore.kt`、`FolderAnchorResolver.kt`、管理與封面選擇介面 |
+| B、C | `MediaIndexDatabase.kt`、`FolderAdapter.kt`、`HomeFolderSorter.kt`、`FolderViewActivity.kt`、`SettingsActivity.kt`、`pref_display.xml` | `FolderPreferenceDao.kt`、`HomeFolderPreferences.kt`、`HomeFolderActions.kt`、`FolderOrderDraft.kt`、`FolderOrderAdapter.kt`、`FolderCoverRef.kt`、`FolderCoverStore.kt`、`PersonalMediaChange.kt`、`FolderPositionDao.kt`、`FolderPositionStore.kt`、`FolderAnchorResolver.kt`、管理與封面選擇介面 |
 | D | `MediaViewerActivity.kt`、`VideoViewHolder.kt`、`MediaViewerAdapter.kt`、`pref_video.xml` | `PlaybackSessionController.kt`、`ViewerGestureController.kt`、`PlaybackHistoryDao.kt`、`PlaybackHistoryActivity.kt` 與版面 |
 | E | Plus `NetworkBrowseActivity.kt`、`NetworkConfigStore.kt`、`SmbClient.kt`、`NfsFileClient.kt`、`activity_network_browse.xml` | Plus `NetworkShortcutStore.kt`、`RemoteLocation.kt`、`NetworkShortcutTest.kt` |
 
@@ -90,7 +90,8 @@
 - [ ] B　無索引的首張封面預繪 P95 在完整建庫、獨立覆測及反向安裝分別變化 +128、+85、−61 ms。兩次追蹤都觀察到新版綁定後等待增加。把自訂封面接入首頁前，確認硬體加速實機的首張可點封面顯示幀。
 - [ ] B　補驗大量資料夾的實際繪製、實體記憶卡卸載與重掛、非空部分授權下的實際畫面、寫入中殺程序與磁碟滿。
 - [ ] B　加入自訂封面選取／重設介面及首頁顯示。驗證 App 垃圾桶、改名、移除、撤權後不閃現舊圖，未啟用時新增讀取為零，另測已啟用時的首屏與捲動。
-- [ ] C　測十萬張的頭、中、尾、六種排序與各分組。覆蓋新增照片、目標消失、旋轉、返回、快捲與搜尋清除。每次進入最多自動定位一次，無額外媒體讀取。
+- [x] C　[Room v6 與瀏覽位置資料層](../folder-positions.md)驗證中斷遷移與重開、改名、移出、同路徑換檔、清除競態、合併寫入及每次進入至多一次還原。Core、Plus 各測 10 萬張的六種排序、五種分組、頭中尾及提示失效。
+- [ ] C　加入預設關閉的開關、清除目前與全部。只在完整且未篩選的本機相簿取得當次可驗證的索引憑證時啟用。實際畫面驗證新增照片、目標消失、旋轉、返回、快捲、搜尋清除、在途取消及離開時寫入。未啟用零額外查詢，啟用後不增加 MediaStore 讀取，另測首屏及捲動。
 - [ ] D　測共用播放器跳頁、播畢、短片、精確拖曳、旋轉、重開程序、關閉歷史與清空競態。檢查寫入次數、首幀與網路播放回歸，禁止每秒落盤。
 - [ ] E　測兩個帳號同主機、相同 share、NFS 巢狀 export、離線、改密碼與刪除連線。未點擊捷徑時遠端連線、列目錄和檔案讀取皆為 0。
 - [ ] 以[共用效能條件](2026-12-28-roadmap.md)驗證每批未使用及已啟用兩條路徑。失敗時分別關閉入口、定位或寫入，保留既有紀錄。隱藏規則讀取失敗時提供重試／重設，不自動展示原本隱藏的資料夾。不得因關閉捷徑而刪除連線。
