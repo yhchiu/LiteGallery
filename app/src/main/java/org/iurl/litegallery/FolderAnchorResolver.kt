@@ -60,7 +60,7 @@ internal object FolderAnchorResolver {
         if (saved.sortOrder != layout.sortOrder || saved.groupBy != layout.groupBy.preferenceValue) return null
         val display = grid.display
         val position = if (mediaAt(display, saved.adapterHint) == verified) saved.adapterHint
-            else find(display, verified, ensureActive) ?: return null
+            else find(grid, verified, ensureActive) ?: return null
         val offset = if (saved.viewMode == layout.viewMode.name && saved.spanCount == layout.spanCount &&
             saved.densityDpi == layout.densityDpi && saved.widthPx == layout.widthPx &&
             layout.accepts(saved.offsetPx)) saved.offsetPx else 0
@@ -68,8 +68,9 @@ internal object FolderAnchorResolver {
     }
 
     private fun find(
-        display: FolderDisplayResult, target: MediaItemSkeleton, ensureActive: () -> Unit
+        grid: FolderPositionGrid, target: MediaItemSkeleton, ensureActive: () -> Unit
     ): Int? {
+        val display = grid.display
         // Other groupings can reorder even adjacent media. Their rows are already materialized.
         if (display.isGrouped && display.displayItems !is DateGroupedRows) {
             val rows = display.displayItems
@@ -80,9 +81,14 @@ internal object FolderAnchorResolver {
             }
             return null
         }
-        for (i in display.sortedMediaItems.indices) {
-            if (i % 512 == 0) ensureActive()
-            val item = display.sortedMediaItems[i]
+        val items = display.sortedMediaItems
+        val sort = grid.layout.sortOrder
+        val byDate = items is RandomAccess && (sort == "date_desc" || sort == "date_asc")
+        val start = if (byDate) firstDateCandidate(items, target.dateModified, sort == "date_desc") else 0
+        for (i in start until items.size) {
+            if ((i - start) % 512 == 0) ensureActive()
+            val item = items[i]
+            if (byDate && item.dateModified != target.dateModified) break
             if (item.id != target.id || item != target) continue
             if (!display.isGrouped) return i
             // Section k starts at media index (header position - k). Count preceding headers
@@ -97,5 +103,19 @@ internal object FolderAnchorResolver {
             return (i + low).takeIf { mediaAt(display, it) == target }
         }
         return null
+    }
+
+    // The builder guarantees monotone dates, but photos and videos can share a timestamp.
+    // Find the first possible match without assuming an ID order within a timestamp.
+    private fun firstDateCandidate(items: List<MediaItemSkeleton>, date: Long, descending: Boolean): Int {
+        var low = 0
+        var high = items.size
+        while (low < high) {
+            val mid = (low + high).ushr(1)
+            val value = items[mid].dateModified
+            val before = if (descending) value > date else value < date
+            if (before) low = mid + 1 else high = mid
+        }
+        return low
     }
 }

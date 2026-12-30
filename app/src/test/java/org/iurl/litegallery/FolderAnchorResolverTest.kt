@@ -49,7 +49,7 @@ class FolderAnchorResolverTest {
     }
 
     @Test
-    fun dateLookupAvoidsMaterializingSkippedRowsAndCanBeCancelled() {
+    fun shiftedDateLookupReadsOnlyLogarithmicallyManyItemsForDistinctDates() {
         val size = 100_000
         val data = List(size) { item(it).copy(dateModified = 1_700_000_000_000L - it * 3_600_000L) }
         var reads = 0
@@ -67,13 +67,43 @@ class FolderAnchorResolverTest {
         reads = 0
         val restored = FolderAnchorResolver.resolve(grid, stale, target) {}
         assertEquals(FolderScrollTarget(grid.display.displayItems.lastIndex, -28), restored)
-        assertTrue(reads in size..size + 1) // Only the skeleton scan and the final lazy row.
-        reads = 0
-        assertThrows(CancellationException::class.java) {
-            FolderAnchorResolver.resolve(grid, stale, target) {
-                if (reads >= 512) throw CancellationException()
+        assertTrue("Unexpected reads: $reads", reads in 1..20)
+    }
+
+    @Test
+    fun dateTiesDoNotAssumeIdOrderAndMissingTimestampsDoNotJump() {
+        val target = item(7)
+        val stamp = target.dateModified
+        val items = listOf(item(0), item(5).copy(dateModified = stamp, id = 1000),
+            target.copy(isVideo = true), target, item(12))
+        for (sort in listOf("date_desc", "date_asc")) {
+            for (group in listOf(FolderGroupBy.NONE, FolderGroupBy.DATE)) {
+                val format = layout.copy(sortOrder = sort, groupBy = group)
+                val grid = makeGrid(items, format)
+                val stale = saved(target, format, Int.MAX_VALUE)
+                val actual = checkNotNull(FolderAnchorResolver.resolve(grid, stale, target) {})
+                assertEquals(target, FolderAnchorResolver.mediaAt(grid.display, actual.adapterPosition))
+                for (absent in listOf(Long.MIN_VALUE, stamp - 1, stamp + 1, Long.MAX_VALUE)) {
+                    assertNull(FolderAnchorResolver.resolve(grid, stale, target.copy(dateModified = absent)) {})
+                }
+                assertNull(FolderAnchorResolver.resolve(grid, stale, target.copy(path = "/other")) {})
             }
         }
-        assertEquals(512, reads)
+    }
+
+    @Test
+    fun largeDateTiesStillCheckCancellation() {
+        val target = item(1900)
+        val items = List(2048) { item(it).copy(dateModified = target.dateModified) }
+        val grid = makeGrid(items, layout)
+        val stale = saved(target, layout, 0)
+        var checks = 0
+        assertThrows(CancellationException::class.java) {
+            FolderAnchorResolver.resolve(grid, stale, target) {
+                if (++checks == 2) throw CancellationException()
+            }
+        }
+        assertEquals(2, checks)
+        assertEquals(FolderScrollTarget(1901, -28), FolderAnchorResolver.resolve(grid, stale, target) {})
     }
 }
