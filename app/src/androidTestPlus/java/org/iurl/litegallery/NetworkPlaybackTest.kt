@@ -141,6 +141,8 @@ class NetworkPlaybackTest {
                 drag(player, fraction, playing = index != 0, rendered = rendered)
             }
 
+            checkCancelledDrag(player, playing = true)
+            await("playing again after cancel") { player.isPlaying }
             rapidSeek(player)
             if (item.name == "fast.mp4") checkContinuousPlayback(player)
             val zoom = onMain { checkNotNull(viewer.holder()?.getZoomablePlayerView()) }
@@ -159,7 +161,7 @@ class NetworkPlaybackTest {
             await("paused after seek") {
                 player.playbackState == Player.STATE_READY && player.currentPosition == 2000L && !player.isPlaying
             }
-            checkCancelledDrag(player)
+            checkCancelledDrag(player, playing = false)
             if (item.name == "fast.mp4") checkPageSwitches()
         }
     }
@@ -206,19 +208,24 @@ class NetworkPlaybackTest {
             "frameMs=${rendered.get() - released} readyMs=${now() - released}")
     }
 
-    private fun checkCancelledDrag(player: ExoPlayer) = onMain {
+    private fun checkCancelledDrag(player: ExoPlayer, playing: Boolean) = onMain {
         val bar = viewer.findViewById<SeekBar>(R.id.progressSeekBar)
+        check(player.playWhenReady == playing)
         val initial = player.currentPosition
         val start = now()
         for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_CANCEL)) {
             val event = MotionEvent.obtain(start, now(), action, bar.width * .65f, bar.height / 2f, 0)
             try {
-                bar.dispatchTouchEvent(event)
+                check(bar.dispatchTouchEvent(event))
+                if (action != MotionEvent.ACTION_CANCEL) check(!player.playWhenReady)
             } finally {
                 event.recycle()
             }
         }
-        check(player.currentPosition == initial && !player.playWhenReady)
+        check(player.playWhenReady == playing)
+        val delta = player.currentPosition - initial
+        check(if (playing) delta in 0..(now() - start + 100) else delta == 0L)
+        log("dragCancelled playing=$playing deltaMs=$delta")
     }
 
     private fun rapidSeek(player: ExoPlayer) {
