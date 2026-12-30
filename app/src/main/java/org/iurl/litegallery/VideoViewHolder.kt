@@ -25,6 +25,7 @@ class VideoViewHolder(
         private set
 
     private var boundMediaItem: org.iurl.litegallery.MediaItem? = null
+    private var history: ViewerPlaybackHistory? = null
     private var hasBeenPlayed = false
     private var isPlayerReady = false
     private var hasRenderedFrame = false
@@ -89,11 +90,21 @@ class VideoViewHolder(
             activateSharedPlayer()
             return
         }
-        prepareCurrentMedia(force = true)
+        prepareCurrentMedia()
+    }
+
+    internal fun onSeekStarted() {
+        history?.userInput()
+    }
+
+    private fun closeHistory() {
+        history?.close()
+        history = null
     }
 
     fun onPause() {
         if (activeOwner === this) {
+            history?.pause()
             sharedPlayer?.pause()
         }
     }
@@ -118,6 +129,7 @@ class VideoViewHolder(
 
         if (activeOwner !== this) {
             cancelLoadingTimeout()
+            activeOwner?.closeHistory()
             activeOwner?.hideLoadingIndicator()
             activeOwner?.detachPlayerViewOnly()
             activeOwner?.exoPlayer = null
@@ -127,13 +139,16 @@ class VideoViewHolder(
 
         attachPlayer(player)
 
-        if (activePath != mediaItem.path || player.currentMediaItem == null || isInvalidVideo) {
+        if (activeItem?.path != mediaItem.path || activeItem?.id != mediaItem.id ||
+            activeItem?.size != mediaItem.size || activeItem?.dateModified != mediaItem.dateModified ||
+            player.currentMediaItem == null || isInvalidVideo) {
             hasBeenPlayed = false
             isInvalidVideo = false
-            prepareCurrentMedia(force = true)
+            prepareCurrentMedia()
             return
         }
 
+        if (history == null) history = ViewerPlaybackHistory.attach(this, player, mediaItem)
         hasBeenPlayed = player.currentPosition > 0L
         isPlayerReady = player.playbackState == Player.STATE_READY
         hasRenderedFrame = hasRenderedFrame || hasLikelyRenderedFrame(player)
@@ -148,6 +163,7 @@ class VideoViewHolder(
     }
 
     private fun deactivateSharedPlayer() {
+        closeHistory()
         hideLoadingIndicator()
         if (activeOwner === this) {
             sharedPlayer?.pause()
@@ -173,14 +189,12 @@ class VideoViewHolder(
         }
     }
 
-    private fun prepareCurrentMedia(force: Boolean) {
+    private fun prepareCurrentMedia() {
         val item = boundMediaItem ?: return
         val player = sharedPlayer ?: return
         if (!isActive || activeOwner !== this) return
 
-        if (!force && activePath == item.path && player.currentMediaItem != null) {
-            return
-        }
+        closeHistory()
 
         isPlayerReady = false
         hasRenderedFrame = false
@@ -200,8 +214,9 @@ class VideoViewHolder(
             player.setMediaItem(MediaItem.fromUri(mediaUri), true)
         }
 
+        activeItem = item
+        history = ViewerPlaybackHistory.attach(this, player, item)
         player.prepare()
-        activePath = item.path
         scheduleLoadingTimeout()
     }
 
@@ -272,8 +287,9 @@ class VideoViewHolder(
 
             Player.STATE_ENDED -> {
                 hideLoadingIndicator()
-                exoPlayer?.seekTo(0)
+                history?.ended()
                 exoPlayer?.pause()
+                exoPlayer?.seekTo(0)
             }
 
             Player.STATE_IDLE -> {
@@ -368,14 +384,14 @@ class VideoViewHolder(
             maxRetries = MAX_RETRIES
         )
         android.util.Log.w("VideoViewHolder", "Retrying playback ($retryCount/$MAX_RETRIES): $reason")
-        prepareCurrentMedia(force = true)
+        prepareCurrentMedia()
     }
 
     companion object {
         private var sharedPlayer: ExoPlayer? = null
         private var sharedPlayerListener: Player.Listener? = null
         private var activeOwner: VideoViewHolder? = null
-        private var activePath: String? = null
+        private var activeItem: org.iurl.litegallery.MediaItem? = null
         private var retryCount = 0
 
         private const val MAX_RETRIES = 3
@@ -388,7 +404,7 @@ class VideoViewHolder(
         @Synchronized
         private fun ensureSharedPlayer(context: Context, remote: Boolean): ExoPlayer {
             sharedPlayer?.let { existing ->
-                if (activePath?.let(MediaSourceRegistry::isManaged) == remote) return existing
+                if (activeItem?.isRemote == remote) return existing
                 releaseSharedPlayer()
             }
 
@@ -467,11 +483,12 @@ class VideoViewHolder(
         fun releaseSharedPlayer() {
             cancelLoadingTimeout()
 
+            activeOwner?.closeHistory()
             activeOwner?.hideLoadingIndicator()
             activeOwner?.detachPlayerViewOnly()
             activeOwner?.exoPlayer = null
             activeOwner = null
-            activePath = null
+            activeItem = null
             retryCount = 0
 
             sharedPlayer?.let { player ->

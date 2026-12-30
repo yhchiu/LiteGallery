@@ -2530,6 +2530,7 @@ class MediaViewerActivity : AppCompatActivity() {
     }
     
     private fun beginSeek() {
+        getCurrentVideoHolder()?.onSeekStarted()
         isUserSeeking = true
         // Stop rendering the old position during a remote drag. Commit one
         // network seek on release and preserve the user's previous pause state.
@@ -2722,6 +2723,10 @@ class MediaViewerActivity : AppCompatActivity() {
         }
     }
     
+    internal fun isCurrentVideo(holder: VideoViewHolder): Boolean =
+        !isUserSeeking && getCurrentVideoHolder() === holder &&
+            localAccess != null && localAccess == LocalMediaAccess.scope(this)
+
     private fun getCurrentVideoHolder(): VideoViewHolder? {
         // android.util.Log.d("MediaViewerActivity", "Getting current video holder for position: $currentPosition")
 

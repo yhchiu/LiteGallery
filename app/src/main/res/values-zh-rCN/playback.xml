@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="playback_history_title">视频续播和播放记录</string>
+    <string name="playback_off">不记录</string>
+    <string name="playback_ask">询问续播</string>
+    <string name="playback_auto">自动定位</string>
+    <string name="playback_clear">清除播放记录</string>
+    <string name="playback_history_scope">仅保留最近播放的 100 部已索引本地视频。仅限单一主存储卷，且需要完整视频权限。定位后不会自动播放。</string>
+    <string name="playback_disable">关闭并清除播放记录？</string>
+    <string name="playback_clear_message">将移除所有播放记录和续播位置。视频文件会保留。</string>
+    <string name="playback_clear_action">清除</string>
+    <string name="playback_cleared">已清除播放记录</string>
+    <string name="playback_history_failed">无法更新播放记录，请重试。</string>
+    <string name="playback_resume_at">从 %1$s 继续观看？</string>
+    <string name="playback_from_start">从头开始</string>
+    <string name="playback_resume">继续观看</string>
+</resources>

@@ -26,7 +26,7 @@ class SettingsExportImportHelperTest {
 
     // Persisted XML preference keys that intentionally should not be exported/imported.
     // A settings file must never opt this device into recording browsing history.
-    private val persistentPreferenceXmlKeysExcludedFromExportImport = setOf(REMEMBER_POSITIONS)
+    private val persistentPreferenceXmlKeysExcludedFromExportImport = setOf(REMEMBER_POSITIONS, PLAYBACK_MODE)
 
     private enum class XmlPreferenceType {
         STRING,
@@ -55,20 +55,23 @@ class SettingsExportImportHelperTest {
     }
 
     @Test
-    fun browsingPositionConsentStaysLocalEvenForAnExplicitImportKey() {
+    fun browsingAndPlaybackConsentStayLocalEvenForExplicitImportKeys() {
         val prefs = PreferenceManager.getDefaultSharedPreferences(context)
-        prefs.edit().putBoolean(REMEMBER_POSITIONS, true).commit()
+        prefs.edit().putBoolean(REMEMBER_POSITIONS, true).putString(PLAYBACK_MODE, PLAYBACK_ASK).commit()
         val output = ByteArrayOutputStream()
         assertTrue(helper.exportSettings(output))
         val payload = JSONObject(output.toString(Charsets.UTF_8.name()))
         val defaults = payload.getJSONObject("preferences")
         assertFalse(defaults.has(REMEMBER_POSITIONS))
+        assertFalse(defaults.has(PLAYBACK_MODE))
 
-        prefs.edit().remove(REMEMBER_POSITIONS).commit()
+        prefs.edit().remove(REMEMBER_POSITIONS).remove(PLAYBACK_MODE).commit()
         defaults.put(REMEMBER_POSITIONS, true)
+        defaults.put(PLAYBACK_MODE, PLAYBACK_AUTO)
         val (_, skipped) = helper.importSettings(payload.toString().byteInputStream())
-        assertEquals(1, skipped)
+        assertEquals(2, skipped)
         assertFalse(prefs.contains(REMEMBER_POSITIONS))
+        assertEquals(PLAYBACK_OFF, playbackMode(context))
     }
 
     @Test

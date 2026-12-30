@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="playback_history_title">Video resume and history</string>
+    <string name="playback_off">Off</string>
+    <string name="playback_ask">Ask to resume</string>
+    <string name="playback_auto">Automatically seek</string>
+    <string name="playback_clear">Clear playback history</string>
+    <string name="playback_history_scope">Keeps the last 100 played videos from the indexed primary storage only. Requires full video access and a single storage volume. Seeking does not start playback.</string>
+    <string name="playback_disable">Turn off and clear history?</string>
+    <string name="playback_clear_message">All saved positions and playback records will be removed. Your videos will stay on this device.</string>
+    <string name="playback_clear_action">Clear</string>
+    <string name="playback_cleared">Playback history cleared</string>
+    <string name="playback_history_failed">Could not update playback history. Please try again.</string>
+    <string name="playback_resume_at">Resume from %1$s?</string>
+    <string name="playback_from_start">From start</string>
+    <string name="playback_resume">Resume</string>
+
+    <string-array name="playback_history_entries">
+        <item>@string/playback_off</item>
+        <item>@string/playback_ask</item>
+        <item>@string/playback_auto</item>
+    </string-array>
+    <string-array name="playback_history_values" translatable="false">
+        <item>off</item>
+        <item>ask</item>
+        <item>auto</item>
+    </string-array>
+</resources>

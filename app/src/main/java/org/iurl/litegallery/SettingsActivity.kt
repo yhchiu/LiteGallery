@@ -464,6 +464,32 @@ class SettingsActivity : AppCompatActivity(), PreferenceFragmentCompat.OnPrefere
         }
 
         private fun setupVideoSettingsListeners() {
+            val supported = android.os.Build.VERSION.SDK_INT >= 30
+            findPreference<androidx.preference.ListPreference>(PLAYBACK_MODE)?.apply {
+                isVisible = supported
+                setOnPreferenceChangeListener { _, mode ->
+                    when {
+                        mode == value -> true
+                        mode == PLAYBACK_OFF -> {
+                            PlaybackHistoryActions.confirmClear(requireContext(), this)
+                            false
+                        }
+                        playbackMode(requireContext()) == PLAYBACK_OFF -> {
+                            PlaybackHistoryActions.enable(viewLifecycleOwner, this, mode as String)
+                            false
+                        }
+                        else -> true
+                    }
+                }
+            }
+            findPreference<androidx.preference.Preference>("clear_playback_history")?.apply {
+                isVisible = supported
+                setOnPreferenceClickListener {
+                    PlaybackHistoryActions.confirmClear(requireContext())
+                    true
+                }
+            }
+
             // Handle video single tap preference change
             findPreference<androidx.preference.ListPreference>("video_single_tap_action")?.setOnPreferenceChangeListener { _, newValue ->
                 val action = newValue as String

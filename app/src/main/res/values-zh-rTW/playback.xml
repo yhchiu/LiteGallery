@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="playback_history_title">影片續播與播放紀錄</string>
+    <string name="playback_off">不記錄</string>
+    <string name="playback_ask">詢問續播</string>
+    <string name="playback_auto">自動定位</string>
+    <string name="playback_clear">清除播放紀錄</string>
+    <string name="playback_history_scope">僅保留最近播放的 100 部已索引本機影片。限單一主儲存區且需完整影片權限。定位後不會自動播放。</string>
+    <string name="playback_disable">關閉並清除播放紀錄？</string>
+    <string name="playback_clear_message">將移除所有播放紀錄及續播位置。影片檔案會保留。</string>
+    <string name="playback_clear_action">清除</string>
+    <string name="playback_cleared">已清除播放紀錄</string>
+    <string name="playback_history_failed">無法更新播放紀錄，請重試。</string>
+    <string name="playback_resume_at">從 %1$s 繼續觀看？</string>
+    <string name="playback_from_start">從頭開始</string>
+    <string name="playback_resume">繼續觀看</string>
+</resources>

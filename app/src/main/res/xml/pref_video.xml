@@ -4,6 +4,19 @@
     android:title="@string/video_settings">
 
     <ListPreference
+        android:defaultValue="off"
+        android:entries="@array/playback_history_entries"
+        android:entryValues="@array/playback_history_values"
+        android:key="playback_history_mode"
+        android:title="@string/playback_history_title"
+        app:useSimpleSummaryProvider="true" />
+
+    <Preference
+        android:key="clear_playback_history"
+        android:title="@string/playback_clear"
+        android:summary="@string/playback_history_scope" />
+
+    <ListPreference
         android:defaultValue="show_hide_ui"
         android:entries="@array/video_single_tap_entries"
         android:entryValues="@array/video_single_tap_values"
