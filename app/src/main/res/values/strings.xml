@@ -140,6 +140,17 @@
     <string name="remember_folder_sort_order_summary">Use the last selected sort order when opening folders next time</string>
     <string name="remember_folder_view_mode_title">Remember Folder View Mode</string>
     <string name="remember_folder_view_mode_summary">Use the last selected view mode when opening folders next time</string>
+    <string name="folder_positions_title">Remember position in each folder</string>
+    <string name="folder_positions_summary">Return to the last item in indexed folders on internal storage. Requires a single storage volume and full access to photos or videos.</string>
+    <string name="folder_positions_clear_all">Clear all saved positions</string>
+    <string name="folder_positions_clear_summary">Turning off position tracking keeps saved positions until you clear them.</string>
+    <string name="folder_position_clear">Clear this folder’s saved position</string>
+    <string name="folder_positions_clear_all_message">Clear saved positions for all folders? Photos, videos and folder preferences will stay unchanged.</string>
+    <string name="folder_position_clear_message">Clear the saved position for this folder? You will stay where you are now.</string>
+    <string name="folder_positions_confirm">Clear</string>
+    <string name="folder_positions_cleared">Saved position data cleared</string>
+    <string name="folder_position_write_failed">Could not update saved positions. Please try again.</string>
+    <string name="folder_position_read_failed">Could not restore the saved position</string>
     <string name="remember_folder_group_by_title">Remember Folder Grouping</string>
     <string name="remember_folder_group_by_summary">Use the last selected grouping when opening folders next time</string>
     <string name="customize_action_bar_summary">Customize button order and visibility</string>

@@ -85,6 +85,7 @@ class FolderViewActivity : AppCompatActivity() {
     private var liveFilterJob: Job? = null
     private var deferGridForSearch = false
     private var filteredViewerKey: String? = null
+    private var positions: FolderPositionController? = null
     private var savedListState: android.os.Parcelable? = null
     private val filterChips by lazy(LazyThreadSafetyMode.NONE) {
         SearchFilterUi.inflateChips(
@@ -143,6 +144,7 @@ class FolderViewActivity : AppCompatActivity() {
         val hasMediaChanged = result.resultCode == RESULT_OK &&
             data?.getBooleanExtra(MediaViewerActivity.RESULT_MEDIA_CHANGED, false) == true
         if (!hasMediaChanged) return@registerForActivityResult
+        positions?.changingDisplay(invalidateSource = true)
 
         val reported = data?.getStringExtra(MediaViewerActivity.RESULT_FOLDER_PATH)
         val fromSearch = reported != null && FolderMediaRepository.isSearchKey(reported)
@@ -221,6 +223,10 @@ class FolderViewActivity : AppCompatActivity() {
 
         mediaScanner = MediaScanner(this)
         if (!MediaSourceRegistry.isManaged(folderPath)) {
+            if (android.os.Build.VERSION.SDK_INT >= 30 && folderPath.startsWith('/') &&
+                PreferenceManager.getDefaultSharedPreferences(this).getBoolean(REMEMBER_POSITIONS, false)) {
+                positions = createPositionController(savedInstanceState)
+            }
             LocalVolumeChanges.observe(this) { root, _, resumed ->
                 if (LocalVolumeChanges.contains(root, folderPath)) {
                     discardSource()
@@ -232,13 +238,35 @@ class FolderViewActivity : AppCompatActivity() {
         loadMediaItems()
     }
 
+    private fun createPositionController(state: Bundle?): FolderPositionController? {
+        val visit = FolderPositionActions.store(this).open(folderPath) ?: return null
+        val list = binding.recyclerView
+        return FolderPositionController(this, list, visit, state, browsing = {
+            hasCompleteFolder && !isLoadingMediaItems && currentSearchQuery == null &&
+                !hasAnySearchInput() && searchMenuItem?.isActionViewExpanded != true &&
+                !binding.swipeRefresh.isRefreshing
+        }, layout = {
+            FolderGridLayout(currentSortOrder, currentGroupBy, currentViewMode,
+                (list.layoutManager as? GridLayoutManager)?.spanCount ?: 1,
+                list.width, list.height, resources.displayMetrics.densityDpi)
+        })
+    }
+
+    override fun onPause() {
+        positions?.pause()
+        super.onPause()
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
+        positions?.saveInstance(outState)
         outState.putString("searchText", currentSearchName)
         outState.putBundle("filters", currentSearchFilters.save())
         super.onSaveInstanceState(outState)
     }
 
     override fun onDestroy() {
+        positions?.release()
+        positions = null
         transformJob?.cancel()
         liveFilterJob?.cancel()
         FolderMediaRepository.invalidate(filteredViewerKey)
@@ -288,6 +316,7 @@ class FolderViewActivity : AppCompatActivity() {
     }
 
     private fun discardSource() {
+        positions?.changingDisplay(invalidateSource = true)
         binding.recyclerView.visibility = View.GONE
         ++displayGeneration
         transformJob?.cancel()
@@ -309,6 +338,13 @@ class FolderViewActivity : AppCompatActivity() {
         sortMenuItem = menu.findItem(R.id.action_sort)
         searchMenuItem = menu.findItem(R.id.action_search)
         setupSearchMenuItem(searchMenuItem)
+        if (positions != null) {
+            menu.add(R.string.folder_position_clear).setOnMenuItemClickListener {
+                positions?.cancelRestore()
+                FolderPositionActions.confirmClear(this, folderPath)
+                true
+            }
+        }
         if (hasAnySearchInput()) {
             suppressSearchEvents = true
             searchMenuItem?.expandActionView()
@@ -465,6 +501,7 @@ class FolderViewActivity : AppCompatActivity() {
 
     private fun openMediaViewer(skeleton: MediaItemSkeleton, position: Int) {
         if (transformJob?.isActive == true && savedListState != null) return
+        positions?.cancelRestore()
         val intent = Intent(this, MediaViewerActivity::class.java).apply {
             putExtra(MediaViewerActivity.EXTRA_MEDIA_PATH, skeleton.path)
             putExtra(MediaViewerActivity.EXTRA_FOLDER_PATH, folderPath)
@@ -623,6 +660,7 @@ class FolderViewActivity : AppCompatActivity() {
         }
         item.setOnActionExpandListener(object : MenuItem.OnActionExpandListener {
             override fun onMenuItemActionExpand(item: MenuItem): Boolean {
+                positions?.cancelRestore()
                 binding.searchFilterRow.visibility = View.VISIBLE
                 updateSearchFilterChips()
                 view.post {
@@ -750,6 +788,7 @@ class FolderViewActivity : AppCompatActivity() {
                 val scrollableRange = scrollRange - scrollExtent
                 if (scrollableRange <= 0) return false
 
+                positions?.startDrag()
                 lockedFastScrollRange = scrollableRange
                 swipeRefreshEnabledBeforeFastScroll = binding.swipeRefresh.isEnabled
                 binding.swipeRefresh.isEnabled = false
@@ -771,6 +810,7 @@ class FolderViewActivity : AppCompatActivity() {
             override fun onDragStopped() {
                 lockedFastScrollRange = 0
                 binding.swipeRefresh.isEnabled = swipeRefreshEnabledBeforeFastScroll
+                positions?.stopDrag()
             }
         })
 
@@ -884,6 +924,7 @@ class FolderViewActivity : AppCompatActivity() {
     }
 
     private fun toggleViewMode() {
+        positions?.cancelRestore()
         currentViewMode = when (currentViewMode) {
             MediaAdapter.ViewMode.GRID -> MediaAdapter.ViewMode.LIST
             MediaAdapter.ViewMode.LIST -> MediaAdapter.ViewMode.DETAILED
@@ -1016,6 +1057,7 @@ class FolderViewActivity : AppCompatActivity() {
     }
 
     private fun showSortDialog() {
+        positions?.cancelRestore()
         val sortOptions = arrayOf(
             getString(R.string.sort_by_date_desc),
             getString(R.string.sort_by_date_asc),
@@ -1043,6 +1085,7 @@ class FolderViewActivity : AppCompatActivity() {
     }
 
     private fun showGroupDialog() {
+        positions?.cancelRestore()
         val groupValues = arrayOf(
             FolderGroupBy.DATE,
             FolderGroupBy.NAME,
@@ -1074,6 +1117,7 @@ class FolderViewActivity : AppCompatActivity() {
     }
 
     private fun applyDisplayTransform(scrollToTop: Boolean, bypassDiff: Boolean = false) {
+        positions?.changingDisplay()
         transformJob?.cancel()
 
         if (isLoadingMediaItems) {
@@ -1113,6 +1157,7 @@ class FolderViewActivity : AppCompatActivity() {
         bypassDiff: Boolean = false
     ) {
         disableFastScrollerForListMutation()
+        val generation = displayGeneration
         val restore = if (currentSearchQuery == null) savedListState.also { savedListState = null } else null
         bindFolderStats(result.stats)
         if (result.isGrouped) {
@@ -1126,6 +1171,7 @@ class FolderViewActivity : AppCompatActivity() {
                 if (restore != null) binding.recyclerView.layoutManager?.onRestoreInstanceState(restore)
                 else if (scrollToTop) binding.recyclerView.scrollToPosition(0)
                 applyFastScrollSectionsAfterCommit(result.fastScrollSections)
+                if (generation == displayGeneration && currentSearchQuery == null) positions?.committed(result)
             }
         } else {
             if (binding.recyclerView.adapter != mediaAdapter) {
@@ -1137,6 +1183,7 @@ class FolderViewActivity : AppCompatActivity() {
                 if (restore != null) binding.recyclerView.layoutManager?.onRestoreInstanceState(restore)
                 else if (scrollToTop) binding.recyclerView.scrollToPosition(0)
                 applyFastScrollSectionsAfterCommit(result.fastScrollSections)
+                if (generation == displayGeneration && currentSearchQuery == null) positions?.committed(result)
             }
         }
     }
@@ -1262,6 +1309,7 @@ class FolderViewActivity : AppCompatActivity() {
             return
         }
 
+        if (fromSwipeRefresh) positions?.changingDisplay(invalidateSource = true)
         if (showBlockingLoading) {
             binding.progressBar.visibility = View.VISIBLE
             binding.emptyView.visibility = View.GONE
@@ -1350,6 +1398,7 @@ class FolderViewActivity : AppCompatActivity() {
                                     if (generation != displayGeneration) return@collect
 
                                     hasCompleteFolder = true
+                                    positions?.loaded(event)
                                     deferFastScrollerUntilFinalLoad = false
                                     if (displayResult != null) {
                                         unfilteredMediaItems = loadedSkeletons

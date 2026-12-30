@@ -25,8 +25,8 @@ import javax.xml.parsers.DocumentBuilderFactory
 class SettingsExportImportHelperTest {
 
     // Persisted XML preference keys that intentionally should not be exported/imported.
-    // Prefer keeping this empty; add deprecated or ephemeral keys here only deliberately.
-    private val persistentPreferenceXmlKeysExcludedFromExportImport = emptySet<String>()
+    // A settings file must never opt this device into recording browsing history.
+    private val persistentPreferenceXmlKeysExcludedFromExportImport = setOf(REMEMBER_POSITIONS)
 
     private enum class XmlPreferenceType {
         STRING,
@@ -52,6 +52,23 @@ class SettingsExportImportHelperTest {
     @After
     fun tearDown() {
         clearPrefs()
+    }
+
+    @Test
+    fun browsingPositionConsentStaysLocalEvenForAnExplicitImportKey() {
+        val prefs = PreferenceManager.getDefaultSharedPreferences(context)
+        prefs.edit().putBoolean(REMEMBER_POSITIONS, true).commit()
+        val output = ByteArrayOutputStream()
+        assertTrue(helper.exportSettings(output))
+        val payload = JSONObject(output.toString(Charsets.UTF_8.name()))
+        val defaults = payload.getJSONObject("preferences")
+        assertFalse(defaults.has(REMEMBER_POSITIONS))
+
+        prefs.edit().remove(REMEMBER_POSITIONS).commit()
+        defaults.put(REMEMBER_POSITIONS, true)
+        val (_, skipped) = helper.importSettings(payload.toString().byteInputStream())
+        assertEquals(1, skipped)
+        assertFalse(prefs.contains(REMEMBER_POSITIONS))
     }
 
     @Test

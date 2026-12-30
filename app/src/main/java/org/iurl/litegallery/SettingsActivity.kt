@@ -375,6 +375,16 @@ class SettingsActivity : AppCompatActivity(), PreferenceFragmentCompat.OnPrefere
         }
 
         private fun setupDisplaySettingsListeners() {
+            val positionsSupported = android.os.Build.VERSION.SDK_INT >= 30
+            findPreference<androidx.preference.Preference>(REMEMBER_POSITIONS)?.isVisible = positionsSupported
+            findPreference<androidx.preference.Preference>("clear_folder_positions")?.apply {
+                isVisible = positionsSupported
+                setOnPreferenceClickListener {
+                    FolderPositionActions.confirmClear(requireContext())
+                    true
+                }
+            }
+
             // Handle default sort order preference change
             findPreference<androidx.preference.ListPreference>("default_sort_order")?.setOnPreferenceChangeListener { _, newValue ->
                 val sortValue = newValue as String

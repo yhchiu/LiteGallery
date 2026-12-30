@@ -140,6 +140,17 @@
     <string name="remember_folder_sort_order_summary">下次開啟資料夾時使用上次選擇的排序模式</string>
     <string name="remember_folder_view_mode_title">記憶資料夾檢視模式</string>
     <string name="remember_folder_view_mode_summary">下次開啟資料夾時使用上次選擇的檢視模式</string>
+    <string name="folder_positions_title">記住各資料夾的瀏覽位置</string>
+    <string name="folder_positions_summary">下次開啟時回到上次瀏覽的項目。限單一儲存區、已建立索引且有完整相片或影片讀取權限的本機資料夾。</string>
+    <string name="folder_positions_clear_all">清除所有資料夾的瀏覽位置</string>
+    <string name="folder_positions_clear_summary">關閉記憶功能後，已儲存的位置仍會保留，直到你手動清除。</string>
+    <string name="folder_position_clear">清除此資料夾的瀏覽位置</string>
+    <string name="folder_positions_clear_all_message">要清除所有資料夾的瀏覽位置嗎？相片、影片和資料夾設定都會保留。</string>
+    <string name="folder_position_clear_message">要清除此資料夾的瀏覽位置嗎？目前畫面會留在原處。</string>
+    <string name="folder_positions_confirm">清除</string>
+    <string name="folder_positions_cleared">已清除瀏覽位置</string>
+    <string name="folder_position_write_failed">無法更新瀏覽位置，請再試一次。</string>
+    <string name="folder_position_read_failed">無法還原瀏覽位置</string>
     <string name="remember_folder_group_by_title">記憶資料夾分組模式</string>
     <string name="remember_folder_group_by_summary">下次開啟資料夾時使用上次選擇的分組模式</string>
     <string name="customize_action_bar_summary">自訂按鈕順序和可見性</string>

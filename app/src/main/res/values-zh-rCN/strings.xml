@@ -140,6 +140,17 @@
     <string name="remember_folder_sort_order_summary">下次打开文件夹时使用上次选择的排序模式</string>
     <string name="remember_folder_view_mode_title">记忆文件夹视图模式</string>
     <string name="remember_folder_view_mode_summary">下次打开文件夹时使用上次选择的视图模式</string>
+    <string name="folder_positions_title">记住各文件夹的浏览位置</string>
+    <string name="folder_positions_summary">下次打开时回到上次浏览的项目。仅适用于单一存储卷、已建立索引且有完整照片或视频读取权限的本地文件夹。</string>
+    <string name="folder_positions_clear_all">清除所有文件夹的浏览位置</string>
+    <string name="folder_positions_clear_summary">关闭记忆功能后，已保存的位置仍会保留，直到你手动清除。</string>
+    <string name="folder_position_clear">清除此文件夹的浏览位置</string>
+    <string name="folder_positions_clear_all_message">要清除所有文件夹的浏览位置吗？照片、视频和文件夹设置都会保留。</string>
+    <string name="folder_position_clear_message">要清除此文件夹的浏览位置吗？当前画面会留在原处。</string>
+    <string name="folder_positions_confirm">清除</string>
+    <string name="folder_positions_cleared">已清除浏览位置</string>
+    <string name="folder_position_write_failed">无法更新浏览位置，请重试。</string>
+    <string name="folder_position_read_failed">无法恢复浏览位置</string>
     <string name="remember_folder_group_by_title">记忆文件夹分组模式</string>
     <string name="remember_folder_group_by_summary">下次打开文件夹时使用上次选择的分组模式</string>
     <string name="customize_action_bar_summary">自定义按钮顺序和可见性</string>
