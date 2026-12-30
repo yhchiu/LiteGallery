@@ -15,15 +15,18 @@ import kotlinx.coroutines.flow.MutableStateFlow
         MediaSyncStateEntity::class,
         PendingMedia::class,
         MediaIndexBuild::class,
-        FolderPreference::class
+        FolderPreference::class,
+        FolderPosition::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class MediaIndexDatabase : RoomDatabase() {
 
     abstract fun mediaIndexDao(): MediaIndexDao
     abstract fun folderPreferenceDao(): FolderPreferenceDao
+
+    abstract fun folderPositionDao(): FolderPositionDao
 
     internal val previews = MutableStateFlow<List<MediaFolder>>(emptyList())
 
@@ -48,9 +51,23 @@ abstract class MediaIndexDatabase : RoomDatabase() {
                     MediaIndexDatabase::class.java,
                     DATABASE_NAME
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .build()
                     .also { INSTANCE = it }
+            }
+        }
+
+        internal val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE folder_positions (
+                        folderKey TEXT NOT NULL PRIMARY KEY, sourceVersion TEXT NOT NULL,
+                        mediaType TEXT NOT NULL, mediaStoreId INTEGER NOT NULL, generationAdded INTEGER NOT NULL,
+                        adapterHint INTEGER NOT NULL, offsetPx INTEGER NOT NULL, sortOrder TEXT NOT NULL,
+                        groupBy TEXT NOT NULL, viewMode TEXT NOT NULL, spanCount INTEGER NOT NULL,
+                        widthPx INTEGER NOT NULL, densityDpi INTEGER NOT NULL, updatedAtMs INTEGER NOT NULL
+                    )
+                """.trimIndent())
             }
         }
 

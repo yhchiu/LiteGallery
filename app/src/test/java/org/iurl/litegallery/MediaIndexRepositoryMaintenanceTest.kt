@@ -298,7 +298,7 @@ class MediaIndexRepositoryMaintenanceTest {
     }
 
     @Test
-    fun migration2Through5PreservesTheFolderIndexAndValidatesUnderRoom() {
+    fun migration2Through6PreservesTheFolderIndexAndValidatesUnderRoom() {
         val dbName = "migration_test_2_4.db"
         context.deleteDatabase(dbName)
 
@@ -381,7 +381,8 @@ class MediaIndexRepositoryMaintenanceTest {
 
         val migrated = Room.databaseBuilder(context, MediaIndexDatabase::class.java, dbName)
             .addMigrations(MediaIndexDatabase.MIGRATION_1_2, MediaIndexDatabase.MIGRATION_2_3,
-                MediaIndexDatabase.MIGRATION_3_4, MediaIndexDatabase.MIGRATION_4_5)
+                MediaIndexDatabase.MIGRATION_3_4, MediaIndexDatabase.MIGRATION_4_5,
+                MediaIndexDatabase.MIGRATION_5_6)
             .allowMainThreadQueries()
             .build()
         try {

@@ -22,12 +22,14 @@ class MediaIndexV4Test {
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val name = "media-index-v4-test.db"
 
-    private fun createV4(includeRows: Boolean = true) {
-        val sql = checkNotNull(javaClass.getResourceAsStream("/room/media-index-v4.sql"))
+    private fun createFixture(includeRows: Boolean = true, version: Int = 4) {
+        fun read(file: String) = checkNotNull(javaClass.getResourceAsStream("/room/$file.sql"))
             .bufferedReader().use { it.readText() }
+        val sql = read("media-index-v4") +
+            if (version == 5) "\n" + read("media-index-v5-additions") else ""
         val config = SupportSQLiteOpenHelper.Configuration.builder(context)
             .name(name)
-            .callback(object : SupportSQLiteOpenHelper.Callback(4) {
+            .callback(object : SupportSQLiteOpenHelper.Callback(version) {
                 override fun onCreate(db: SupportSQLiteDatabase) {
                     sql.lineSequence().filterNot { it.trimStart().startsWith("--") }
                         .joinToString("\n").split(';').map { it.trim() }
@@ -36,10 +38,10 @@ class MediaIndexV4Test {
                 }
 
                 override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) =
-                    error("Expected a fresh v4 fixture")
+                    error("Expected a fresh fixture")
             }).build()
         FrameworkSQLiteOpenHelperFactory().create(config).use {
-            assertEquals(4, it.writableDatabase.version)
+            assertEquals(version, it.writableDatabase.version)
         }
     }
 
@@ -47,7 +49,7 @@ class MediaIndexV4Test {
     fun upgradingEmptyV4LeavesTheLibraryAndPreferencesEmpty() {
         context.deleteDatabase(name)
         try {
-            createV4(includeRows = false)
+            createFixture(includeRows = false)
             val database = open()
             try {
                 runBlocking {
@@ -67,7 +69,7 @@ class MediaIndexV4Test {
     fun interruptedUpgradeCanBeRetriedWithTheOriginalData() {
         context.deleteDatabase(name)
         try {
-            createV4()
+            createFixture()
             val interrupted = object : Migration(4, 5) {
                 override fun migrate(db: SupportSQLiteDatabase) {
                     MediaIndexDatabase.MIGRATION_4_5.migrate(db)
@@ -91,9 +93,12 @@ class MediaIndexV4Test {
         }
     }
 
-    private fun open(migration: Migration = MediaIndexDatabase.MIGRATION_4_5) =
+    private fun open(
+        migration: Migration = MediaIndexDatabase.MIGRATION_4_5,
+        positions: Migration = MediaIndexDatabase.MIGRATION_5_6
+    ) =
         Room.databaseBuilder(context, MediaIndexDatabase::class.java, name)
-            .addMigrations(migration)
+            .addMigrations(migration, positions)
             .allowMainThreadQueries()
             .build()
 
@@ -101,7 +106,7 @@ class MediaIndexV4Test {
     fun openingAndReopeningPreservesPublishedRowsAndSeparateBuildProgress() {
         context.deleteDatabase(name)
         try {
-            createV4()
+            createFixture()
             repeat(2) { attempt ->
                 val database = open()
                 try {
@@ -121,6 +126,52 @@ class MediaIndexV4Test {
             }
         } finally {
             context.deleteDatabase(name)
+        }
+    }
+
+    @Test
+    fun v5UpgradeKeepsPreferencesAndScanProgressEvenAfterInterruptedMigration() {
+        for (populated in listOf(false, true)) {
+            context.deleteDatabase(name)
+            try {
+                createFixture(includeRows = populated, version = 5)
+                val interrupted = object : Migration(5, 6) {
+                    override fun migrate(db: SupportSQLiteDatabase) {
+                        MediaIndexDatabase.MIGRATION_5_6.migrate(db)
+                        error("Interrupted migration")
+                    }
+                }
+                val failed = open(positions = interrupted)
+                try {
+                    assertThrows(IllegalStateException::class.java) { failed.openHelper.writableDatabase }
+                } finally {
+                    failed.close()
+                }
+                repeat(2) {
+                    val db = open()
+                    try {
+                        val raw = db.openHelper.writableDatabase
+                        assertEquals(6, raw.version)
+                        raw.query("SELECT count(*) FROM folder_positions").use { rows ->
+                            assertTrue(rows.moveToFirst())
+                            assertEquals(0, rows.getInt(0))
+                        }
+                        runBlocking {
+                            val folder = "/storage/emulated/0/DCIM/Camera"
+                            if (populated) assertSnapshots(db.mediaIndexDao())
+                            else assertEquals(0, db.mediaIndexDao().getMediaCount())
+                            val expected = if (populated)
+                                FolderPreference(folder, true, true, 7, "image-v1|external_primary|11|5|v")
+                            else null
+                            assertEquals(expected, db.folderPreferenceDao().preference(folder))
+                        }
+                    } finally {
+                        db.close()
+                    }
+                }
+            } finally {
+                context.deleteDatabase(name)
+            }
         }
     }
 
