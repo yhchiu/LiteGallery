@@ -557,15 +557,17 @@ class NetworkConfigStoreTest {
     }
 
     @Test
-    fun bookmarkReusesOnlyExistingCiphertextAndRejectsStaleDescriptors() {
-        val a = NetworkConfigStore.addServer(context, login)
+    fun legacyBookmarksLoadWithoutRewritingCredentialsOrMergingConnections() {
+        val server = NetworkConfigStore.addServer(context, login)
+        val legacy = server.copy(id = "bookmark", displayName = "Trips", path = "Trips")
+        val encoded = StoredServerRecord.encode(listOf(server, legacy))
+        context.getSharedPreferences("smb_servers", Context.MODE_PRIVATE)
+            .edit().putString("servers_json", encoded).commit()
         ServerPasswordCipher.secretKeySupplier = { throw AssertionError("no key access") }
-        NetworkConfigStore.addBookmark(context, a, "Trips", "Trips")
-        assertEquals(2, NetworkConfigStore.getAllServers(context).size)
-        assertEquals(a.credential, NetworkConfigStore.getAllServers(context).last().credential)
-        assertThrows(ServerStoreException.Conflict::class.java) {
-            NetworkConfigStore.addBookmark(context, a.copy(host = "changed"), "", "")
-        }
+        assertEquals(listOf(server, legacy), NetworkConfigStore.reload(context))
+        assertEquals(encoded, rawStoredJson())
+        assertNotEquals(server.requestHost, legacy.requestHost)
+        assertEquals(legacy, NetworkConfigStore.getSmbServerForShare(context, legacy.requestHost, legacy.share))
     }
 
     @Test

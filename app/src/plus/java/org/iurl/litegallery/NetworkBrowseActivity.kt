@@ -34,7 +34,7 @@ import org.iurl.litegallery.theme.ThemeVariant
 
 /**
  * Activity for browsing network shares (SMB and NFS). Provides an address bar for manual
- * entry, saved-server bookmarks, and a file list for navigation.
+ * entry, saved connections, folder shortcuts and a file list for navigation.
  */
 class NetworkBrowseActivity : AppCompatActivity() {
 
@@ -45,6 +45,8 @@ class NetworkBrowseActivity : AppCompatActivity() {
     private lateinit var binding: ActivityNetworkBrowseBinding
     private lateinit var browseAdapter: NetworkBrowseAdapter
     private lateinit var remoteMediaScanner: RemoteMediaScanner
+    private lateinit var shortcuts: NasShortcutPanel
+    private var listed = false
     private var currentPath: String = ""
     private var directory = emptyList<RemoteFileInfo>()
     private var filterJob: Job? = null
@@ -79,6 +81,7 @@ class NetworkBrowseActivity : AppCompatActivity() {
         currentPackKey = ThemeHelper.getCurrentPack(this).key
         remoteMediaScanner = RemoteMediaScanner(this)
 
+        shortcuts = NasShortcutPanel(this, binding, { savedServers }, ::openServer, ::updateStarButtonState)
         setupToolbar()
         setupRecyclerView()
         ThemeHelper.applyRuntimeCustomColors(this)
@@ -95,6 +98,7 @@ class NetworkBrowseActivity : AppCompatActivity() {
                 showStoreFailure(failure)
                 return@launch
             }
+            shortcuts.load()
             setupAddressBar()
             setupSavedServers()
             setupSwipeRefresh()
@@ -231,6 +235,7 @@ class NetworkBrowseActivity : AppCompatActivity() {
     private fun goHome() {
         closeLogin()
         currentPath = ""
+        listed = false
         refreshSavedServers()
         clearDirectory()
         binding.recyclerView.visibility = View.GONE
@@ -256,6 +261,7 @@ class NetworkBrowseActivity : AppCompatActivity() {
 
     private fun setupAddressBar() {
         binding.connectButton.setOnClickListener {
+            if (saving || isLoading) return@setOnClickListener
             val address = binding.addressEditText.text.toString().trim()
             if (address.isBlank()) {
                 Toast.makeText(this, getString(R.string.smb_enter_address), Toast.LENGTH_SHORT).show()
@@ -285,7 +291,8 @@ class NetworkBrowseActivity : AppCompatActivity() {
                     return@setOnClickListener
                 }
                 val candidates = savedServers.filter { it.isNfs && it.host.equals(nfsPath.host, true) }
-                val export = NfsPath.matchExport(candidates.map { it.export }, nfsPath.fullPath)
+                val selected = selectedServer?.takeIf { it.isNfs && NasShortcut.relative(it, normalized) != null }
+                val export = selected?.export ?: NfsPath.matchExport(candidates.map { it.export }, nfsPath.fullPath)
                 if (export != null) {
                     val matches = candidates.filter { it.export == export }
                     val target = matches.find { it.id == selectedServer?.id } ?: matches.singleOrNull()
@@ -314,7 +321,6 @@ class NetworkBrowseActivity : AppCompatActivity() {
             }
             val candidates = matchingServers(smbPath)
             val config = candidates.find { it.id == selectedServer?.id }
-                ?: candidates.singleOrNull { it.path.equals(smbPath.path, true) }
                 ?: candidates.firstOrNull()?.takeIf { first -> candidates.all { it.accessId == first.accessId } }
             if (config != null) {
                 openServer(config, normalized)
@@ -346,52 +352,6 @@ class NetworkBrowseActivity : AppCompatActivity() {
                 updateStarButtonState()
             }
         })
-
-        binding.saveServerButton.setOnClickListener {
-            val address = binding.addressEditText.text.toString().trim()
-            if (address.isBlank()) return@setOnClickListener
-
-            if (NfsPath.isNfs(address)) {
-                val nfsPath = NfsPath.parse(address) ?: return@setOnClickListener
-                val matches = savedServers.filter {
-                    it.isNfs && it.host.equals(nfsPath.host, true) && it.export == nfsPath.fullPath
-                }
-                val saved = matches.find { it.id == selectedServer?.id } ?: matches.singleOrNull()
-                if (saved == null && matches.isNotEmpty()) {
-                    Toast.makeText(this, R.string.smb_ambiguous, Toast.LENGTH_LONG).show()
-                } else if (saved != null) {
-                    removeServer(saved)
-                } else {
-                    showAddServerDialog(prefillNfsHost = nfsPath.host)
-                }
-                return@setOnClickListener
-            }
-
-            val smbPath = SmbPath.parse(if (address.startsWith("smb://")) address else "smb://$address")
-            if (smbPath == null) {
-                Toast.makeText(this, getString(R.string.smb_invalid_address), Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-
-            val candidates = matchingServers(smbPath)
-            val exact = candidates.filter { it.rootUrl().equals(smbPath.fullPath, true) }
-            val saved = exact.find { it.id == selectedServer?.id } ?: exact.singleOrNull()
-            val source = candidates.find { it.id == selectedServer?.id } ?: candidates.singleOrNull()
-            val name = smbPath.host + " - " + smbPath.path.ifBlank { smbPath.share }.substringAfterLast('/')
-            when {
-                saved != null -> removeServer(saved)
-                exact.isNotEmpty() -> Toast.makeText(this, R.string.smb_ambiguous, Toast.LENGTH_LONG).show()
-                source != null && source.share.equals(smbPath.share, true) &&
-                    !NetworkConfigStore.isTemporary(smbPath.host, smbPath.share) -> {
-                    changeServers(R.string.smb_server_saved) {
-                        NetworkConfigStore.addBookmark(applicationContext, source, name, smbPath.path)
-                    }
-                }
-                else -> showConnectDialog(smbPath.host, smbPath.share, smbPath.path, name) {
-                    navigateTo(smbPath.fullPath)
-                }
-            }
-        }
     }
 
     private fun matchingServers(path: SmbPath): List<NetworkServerConfig> {
@@ -422,16 +382,11 @@ class NetworkBrowseActivity : AppCompatActivity() {
     }
 
     private fun updateStarButtonState() {
-        val address = binding.addressEditText.text.toString().trim().trimEnd('/')
-        if (address.isBlank()) {
-            setSaveServerButtonSaved(false)
-            return
+        val source = selectedServer?.takeIf {
+            listed && !isLoading && currentPath.isNotEmpty() &&
+                binding.addressEditText.text.toString() == currentPath
         }
-        val normalized = if (RemotePath.isRemote(address)) address else "smb://$address"
-        val isSaved = savedServers.any {
-            it.rootUrl().equals(normalized, ignoreCase = true)
-        }
-        setSaveServerButtonSaved(isSaved)
+        setSaveServerButtonSaved(shortcuts.star(source, currentPath))
     }
 
     private fun setSaveServerButtonSaved(isSaved: Boolean) {
@@ -452,7 +407,7 @@ class NetworkBrowseActivity : AppCompatActivity() {
         browseAdapter = NetworkBrowseAdapter(
             onItemClick = { item ->
                 if (item.isDirectory) {
-                    navigateTo(item.url)
+                    navigateTo(selectedServer?.displayUrl(item.url) ?: item.url)
                 } else if (item.isMedia) {
                     // Open media viewer with full folder context for swipe support
                     openMediaViewer(item)
@@ -476,6 +431,7 @@ class NetworkBrowseActivity : AppCompatActivity() {
     private fun refreshSavedServers() {
         updateStarButtonState()
         val servers = savedServers
+        if (currentPath.isBlank()) shortcuts.bind()
         if (servers.isEmpty() && currentPath.isBlank()) {
             binding.savedServersLayout.visibility = View.VISIBLE
             binding.savedServersList.visibility = View.GONE
@@ -512,7 +468,7 @@ class NetworkBrowseActivity : AppCompatActivity() {
             } else {
                 val sharePart = if (server.share.isNotBlank()) "/${server.share}" else ""
                 val pathPart = if (server.path.isNotBlank()) "/${server.path}" else ""
-                val connectionInfo = if (server.isGuest) "(Guest)" else "(${server.username})"
+                val connectionInfo = if (server.isGuest) "(${getString(R.string.nas_shortcut_guest)})" else "(${server.username})"
                 hostText.text = "${server.host}$sharePart$pathPart $connectionInfo"
             }
 
@@ -571,7 +527,15 @@ class NetworkBrowseActivity : AppCompatActivity() {
     private fun navigateTo(address: String) {
         if (isLoading) return
 
+        // Preserve the selected identity in every child path, even after a later selection
+        // changes the legacy host-based resolver. Keep the editable address human-readable.
+        val request = requestUrl(address) ?: run {
+            Toast.makeText(this, R.string.smb_invalid_address, Toast.LENGTH_SHORT).show()
+            return
+        }
         if (address != currentPath) clearDirectory()
+        listed = false
+        binding.emptyView.setOnClickListener(null)
         currentPath = address
         binding.addressEditText.setText(address)
         binding.savedServersLayout.visibility = View.GONE
@@ -591,9 +555,10 @@ class NetworkBrowseActivity : AppCompatActivity() {
 
         lifecycleScope.launch {
             try {
-                val items = remoteMediaScanner.listDirectory(address)
+                val items = remoteMediaScanner.listDirectory(request)
                 if (currentPath != address) return@launch
                 filterJob?.cancel()
+                listed = true
                 directory = items
                 directorySearch?.isVisible = items.isNotEmpty()
                 browseAdapter.cacheOnly = false
@@ -628,7 +593,8 @@ class NetworkBrowseActivity : AppCompatActivity() {
                 } else {
                     getString(R.string.smb_connection_test_failed)
                 }
-                binding.emptyView.text = message
+                binding.emptyView.text = getString(R.string.nas_tap_retry, message)
+                binding.emptyView.setOnClickListener { navigateTo(address) }
                 Toast.makeText(this@NetworkBrowseActivity, message, Toast.LENGTH_LONG).show()
                 binding.emptyView.visibility = View.VISIBLE
                 binding.recyclerView.visibility = View.GONE
@@ -636,8 +602,16 @@ class NetworkBrowseActivity : AppCompatActivity() {
                 binding.progressBar.visibility = View.GONE
                 binding.swipeRefreshLayout.isRefreshing = false
                 isLoading = false
+                updateStarButtonState()
             }
         }
+    }
+
+    private fun requestUrl(address: String): String? {
+        val server = selectedServer ?: return address
+        if (!server.isNfs && server.share.isBlank()) return address // Legacy host-only SMB login.
+        if (NasShortcut.relative(server, address) == null) return null
+        return server.requestUrl(address)
     }
 
     private fun navigateUp() {
@@ -655,13 +629,15 @@ class NetworkBrowseActivity : AppCompatActivity() {
     /** Parent URL of an NFS folder, or null when at (or above) the saved export root. */
     private fun nfsParentOrNull(url: String): String? {
         val nfsPath = NfsPath.parse(url) ?: return null
-        val exports = savedServers
+        val exports = (selectedServer?.let(::listOf) ?: savedServers)
             .filter { it.isNfs && it.host.equals(nfsPath.host, ignoreCase = true) }
             .map { it.export }
         val export = NfsPath.matchExport(exports, nfsPath.fullPath) ?: return null
-        if (nfsPath.fullPath == export) return null
+        if (nfsPath.innerPath(export) == "/") return null
         val parent = nfsPath.fullPath.substringBeforeLast('/', "")
-        return if (parent.isEmpty() || NfsPath.matchExport(exports, parent) == null) {
+        return if (parent.isEmpty() && export == "/") {
+            NfsPath.toUrl(nfsPath.host, "/")
+        } else if (parent.isEmpty() || NfsPath.matchExport(exports, parent) == null) {
             null
         } else {
             NfsPath.toUrl(nfsPath.host, parent)
@@ -672,9 +648,10 @@ class NetworkBrowseActivity : AppCompatActivity() {
         // Open the media viewer directly on the clicked file. The viewer scans the network
         // folder through MediaSourceRegistry/NetworkMediaSource for swipe context and positions
         // itself to the target path, so tapping a file lands on that exact photo/video.
+        val folder = requestUrl(currentPath) ?: return
         val targetUrl = item.url
         val intent = Intent(this, MediaViewerActivity::class.java).apply {
-            putExtra(MediaViewerActivity.EXTRA_FOLDER_PATH, currentPath)
+            putExtra(MediaViewerActivity.EXTRA_FOLDER_PATH, folder)
             putExtra(MediaViewerActivity.EXTRA_MEDIA_PATH, targetUrl)
         }
         startActivity(intent)
@@ -773,7 +750,7 @@ class NetworkBrowseActivity : AppCompatActivity() {
         if (nfsSelected) {
             val export =
                 dialogView.findViewById<android.widget.AutoCompleteTextView>(R.id.exportEditText)
-                    .text.toString().trim().trimEnd('/')
+                    .text.toString().trim().let { if (it == "/") it else it.trimEnd('/') }
             if (export.isBlank() || !export.startsWith("/")) {
                 Toast.makeText(this, R.string.nfs_enter_export, Toast.LENGTH_SHORT).show()
                 return null

@@ -1,5 +1,7 @@
 package org.iurl.litegallery
 
+import java.util.UUID
+
 /**
  * Data model for a saved network server connection (SMB or NFS).
  */
@@ -44,6 +46,35 @@ data class NetworkServerConfig(
 
     val isNfs: Boolean
         get() = protocol == PROTOCOL_NFS
+
+    // A saved request retains its connection and edit revision when passed through Glide,
+    // the Viewer or Media3. Only the real host in the resolved config reaches the network.
+    internal val requestHost by lazy {
+        val key = UUID.nameUUIDFromBytes("${id.length}:$id$accessId".toByteArray())
+        "lg-$key@$host"
+    }
+
+    // Stable across password and display-name edits. A new destination or principal
+    // requires explicit reassignment. Neither identifier is an authentication token.
+    internal val locationKey by lazy {
+        val fields = if (isNfs) listOf(id, protocol, host.lowercase(), export, uid, gid)
+            else listOf(id, protocol, host.lowercase(), port, share.lowercase(), isGuest, if (isGuest) "" else username)
+        UUID.nameUUIDFromBytes(fields.joinToString("") { "${it.toString().length}:$it" }.toByteArray()).toString()
+    }
+
+    internal fun requestUrl(address: String): String {
+        val prefix = "$protocol://$host/"
+        if (isNfs && export == "/" && address.equals(prefix.dropLast(1), true)) {
+            return "$protocol://$requestHost/"
+        }
+        require(address.startsWith(prefix, ignoreCase = true))
+        return "$protocol://$requestHost/" + address.substring(prefix.length)
+    }
+
+    internal fun displayUrl(address: String): String {
+        val prefix = "$protocol://$requestHost/"
+        return if (address.startsWith(prefix)) "$protocol://$host/" + address.substring(prefix.length) else address
+    }
 
     /** Root browse URL for this server entry. */
     fun rootUrl(): String = if (isNfs) {

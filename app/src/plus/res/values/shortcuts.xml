@@ -1,0 +1,18 @@
+<resources>
+    <string name="nas_shortcuts">Favorite folders</string>
+    <string name="nas_shortcut_add">Add to favorite folders</string>
+    <string name="nas_shortcut_edit">Edit folder shortcut</string>
+    <string name="nas_shortcut_remove">Remove shortcut</string>
+    <string name="nas_shortcut_remove_confirm">Remove “%1$s” from favorites? The connection and files will be kept.</string>
+    <string name="nas_shortcut_name">Shortcut name</string>
+    <string name="nas_shortcut_up">Move up</string>
+    <string name="nas_shortcut_down">Move down</string>
+    <string name="nas_shortcut_reassign">Choose another connection</string>
+    <string name="nas_shortcut_missing">Connection missing or changed</string>
+    <string name="nas_shortcut_no_target">Add a saved connection for this protocol first.</string>
+    <string name="nas_shortcut_failed">Cannot update favorite folders. Reopen Network Shares and try again.</string>
+    <string name="nas_shortcut_read_failed">Cannot read favorite folders. Saved connections are still available.</string>
+    <string name="nas_shortcut_duplicate">Already saved for this connection.</string>
+    <string name="nas_tap_retry">%1$s\nTap to retry</string>
+    <string name="nas_shortcut_guest">Guest</string>
+</resources>

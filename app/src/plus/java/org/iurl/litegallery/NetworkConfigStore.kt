@@ -122,6 +122,9 @@ object NetworkConfigStore {
     @Synchronized
     fun getSmbServerForShare(context: Context, host: String, share: String): NetworkServerConfig? {
         val entries = getAllServers(context)
+        if ('@' in host) return entries.singleOrNull {
+            !it.isNfs && it.requestHost == host && it.share.equals(share, true)
+        }
         if (isTemporary(host, share)) return temporary
         val candidates = entries.filter { !it.isNfs && it.host.equals(host, true) }
         val matches = candidates.filter { it.share.equals(share, true) }
@@ -132,7 +135,11 @@ object NetworkConfigStore {
 
     @Synchronized
     internal fun resolveExport(context: Context, host: String, fullPath: String): NetworkServerConfig? {
-        val servers = getAllServers(context).filter { it.isNfs && it.host.equals(host, true) }
+        val entries = getAllServers(context)
+        if ('@' in host) return entries.singleOrNull {
+            it.isNfs && it.requestHost == host && NfsPath(host, fullPath).innerPath(it.export) != null
+        }
+        val servers = entries.filter { it.isNfs && it.host.equals(host, true) }
         val export = NfsPath.matchExport(servers.map { it.export }, fullPath) ?: return null
         val matches = servers.filter { it.export == export }
         return matches.find { it.id == selectedId } ?: matches.singleOrNull()
@@ -149,18 +156,6 @@ object NetworkConfigStore {
         val saved = StoredServerRecord.prepare(config.copy(id = id), null)
         commit(preferences(context), servers + saved)
         return saved
-    }
-
-    /** A bookmark may reuse opaque ciphertext only within the original login and share. */
-    @Synchronized
-    internal fun addBookmark(context: Context, source: NetworkServerConfig, name: String, path: String) {
-        val servers = reload(context)
-        val current = servers.singleOrNull { it == source } ?: throw ServerStoreException.Conflict()
-        if (current.isNfs || current.credential == ServerCredentialState.Reenter) {
-            throw ServerStoreException.Locked(current.id)
-        }
-        val saved = current.copy(id = UUID.randomUUID().toString(), displayName = name, path = path)
-        commit(preferences(context), servers + saved)
     }
 
     @Synchronized

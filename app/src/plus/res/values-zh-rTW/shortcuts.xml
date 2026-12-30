@@ -1,0 +1,18 @@
+<resources>
+    <string name="nas_shortcuts">常用資料夾</string>
+    <string name="nas_shortcut_add">加入常用資料夾</string>
+    <string name="nas_shortcut_edit">編輯資料夾捷徑</string>
+    <string name="nas_shortcut_remove">移除捷徑</string>
+    <string name="nas_shortcut_remove_confirm">要從常用資料夾移除「%1$s」嗎？連線和檔案都會保留。</string>
+    <string name="nas_shortcut_name">捷徑名稱</string>
+    <string name="nas_shortcut_up">上移</string>
+    <string name="nas_shortcut_down">下移</string>
+    <string name="nas_shortcut_reassign">重新指定連線</string>
+    <string name="nas_shortcut_missing">連線已移除或變更</string>
+    <string name="nas_shortcut_no_target">請先新增相同協定的連線。</string>
+    <string name="nas_shortcut_failed">無法更新常用資料夾，請重新開啟網路頁再試。</string>
+    <string name="nas_shortcut_read_failed">無法讀取常用資料夾，仍可使用已儲存的連線。</string>
+    <string name="nas_shortcut_duplicate">此連線已加入相同的資料夾。</string>
+    <string name="nas_tap_retry">%1$s\n點一下重試</string>
+    <string name="nas_shortcut_guest">訪客</string>
+</resources>

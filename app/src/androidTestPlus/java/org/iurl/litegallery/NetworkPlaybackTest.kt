@@ -39,7 +39,13 @@ class NetworkPlaybackTest {
         check(NetworkConfigStore.getServerByHost(context, config.host, protocol) == null)
         val saved = NetworkConfigStore.addServer(context, config)
         try {
-            val photos = scan(saved.rootUrl() + "/photos")
+            fun folder(name: String): String {
+                val raw = saved.rootUrl() + "/" + name
+                if (InstrumentationRegistry.getArguments().getString("shortcutRoute") != "true") return raw
+                val shortcut = NasShortcut.create(saved, raw, name)
+                return saved.requestUrl(shortcut.url(saved))
+            }
+            val photos = scan(folder("photos"))
             check(photos.size == 6 && photos.all { !it.isVideo && it.size > 0 })
             val start = now()
             launch(photos.first()).use { scenario ->
@@ -61,7 +67,7 @@ class NetworkPlaybackTest {
                     image.resetZoom()
                 }
             }
-            val videos = scan(saved.rootUrl() + "/videos")
+            val videos = scan(folder("videos"))
             check(videos.size == 2)
             for (name in listOf("tail.mp4", "fast.mp4")) {
                 play(videos.single { it.name == name })
@@ -75,6 +81,7 @@ class NetworkPlaybackTest {
         val start = now()
         val items = runBlocking { NetworkMediaSource.scanFolder(context, folder) }
         log("scan=$folder items=${items.size} ms=${now() - start}")
+        check(items.all { it.path.substringBeforeLast('/') == folder })
         FolderMediaRepository.put(folder, items)
         return items
     }

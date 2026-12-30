@@ -459,7 +459,7 @@ object SmbClient {
                 
                 android.util.Log.w("SmbClient", "SMB connection appears stale, retrying...")
                 val oneTime = NetworkConfigStore.isTemporary(host, shareName)
-                disconnect(host)
+                disconnect(host.substringAfterLast('@'))
                 if (oneTime) throw e
                 val newShare = getOrCreateShare(context, host, shareName)
                 return block(newShare)

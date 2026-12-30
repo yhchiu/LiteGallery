@@ -38,6 +38,7 @@ data class NfsPath(
      * or null when this path is not inside that export.
      */
     fun innerPath(export: String): String? = when {
+        export == "/" -> fullPath.ifEmpty { "/" }
         fullPath == export -> "/"
         fullPath.startsWith("$export/") -> fullPath.removePrefix(export)
         else -> null
@@ -81,7 +82,7 @@ data class NfsPath(
          */
         fun matchExport(exports: List<String>, fullPath: String): String? =
             exports
-                .filter { it.isNotBlank() && (fullPath == it || fullPath.startsWith("$it/")) }
+                .filter { it.isNotBlank() && (fullPath == it || fullPath.startsWith("$it/") || it == "/") }
                 .maxByOrNull { it.length }
     }
 }

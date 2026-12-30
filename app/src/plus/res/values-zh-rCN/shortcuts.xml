@@ -1,0 +1,18 @@
+<resources>
+    <string name="nas_shortcuts">常用文件夹</string>
+    <string name="nas_shortcut_add">添加到常用文件夹</string>
+    <string name="nas_shortcut_edit">编辑文件夹快捷方式</string>
+    <string name="nas_shortcut_remove">移除快捷方式</string>
+    <string name="nas_shortcut_remove_confirm">要从常用文件夹移除“%1$s”吗？连接和文件都会保留。</string>
+    <string name="nas_shortcut_name">快捷方式名称</string>
+    <string name="nas_shortcut_up">上移</string>
+    <string name="nas_shortcut_down">下移</string>
+    <string name="nas_shortcut_reassign">重新指定连接</string>
+    <string name="nas_shortcut_missing">连接已移除或更改</string>
+    <string name="nas_shortcut_no_target">请先添加相同协议的连接。</string>
+    <string name="nas_shortcut_failed">无法更新常用文件夹，请重新打开网络页面再试。</string>
+    <string name="nas_shortcut_read_failed">无法读取常用文件夹，仍可使用已保存的连接。</string>
+    <string name="nas_shortcut_duplicate">此连接已添加相同的文件夹。</string>
+    <string name="nas_tap_retry">%1$s\n点按重试</string>
+    <string name="nas_shortcut_guest">访客</string>
+</resources>

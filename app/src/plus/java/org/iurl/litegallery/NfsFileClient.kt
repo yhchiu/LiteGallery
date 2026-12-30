@@ -37,7 +37,8 @@ object NfsFileClient : RemoteFileClient {
     internal data class Target(
         val config: NetworkServerConfig,
         val export: String,
-        val innerPath: String
+        val innerPath: String,
+        val requestHost: String = config.host
     )
 
     internal fun resolveTarget(context: Context, url: String): Target {
@@ -47,7 +48,7 @@ object NfsFileClient : RemoteFileClient {
         val export = config.export
         val innerPath = nfsPath.innerPath(export)
             ?: throw NfsException("Path is outside the configured export")
-        return Target(config, export, innerPath)
+        return Target(config, export, innerPath, nfsPath.host)
     }
 
     internal fun normalizeHost(host: String): String = host.trim().lowercase(Locale.ROOT)
@@ -111,7 +112,7 @@ object NfsFileClient : RemoteFileClient {
             val isDirectory = attributes.type == NfsType.NFS_DIR
             return RemoteFileInfo(
                 name = name,
-                url = NfsPath.toUrl(target.config.host, target.export + child.path),
+                url = NfsPath.toUrl(target.requestHost, target.export + child.path),
                 isDirectory = isDirectory,
                 size = if (isDirectory) 0L else attributes.size,
                 lastModified = attributes.mtime.timeInMillis,
@@ -210,8 +211,7 @@ object NfsFileClient : RemoteFileClient {
     override fun rename(context: Context, oldUrl: String, newUrl: String): Boolean = try {
         val oldTarget = resolveTarget(context, oldUrl)
         val newTarget = resolveTarget(context, newUrl)
-        if (!oldTarget.config.host.equals(newTarget.config.host, ignoreCase = true) ||
-            oldTarget.export != newTarget.export
+        if (oldTarget.config.id != newTarget.config.id || oldTarget.config.accessId != newTarget.config.accessId
         ) {
             false
         } else {
