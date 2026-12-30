@@ -1,8 +1,8 @@
 # P1 03　我的最愛資料層與清單共用
 
-2026-12-30 ・ [實作計畫](plans/2026-12-28-03-favorites.md) ・ [Roadmap](plans/2026-12-28-roadmap.md)
+2026-12-31 ・ [實作計畫](plans/2026-12-28-03-favorites.md) ・ [Roadmap](plans/2026-12-28-roadmap.md)
 
-本批完成相簿與搜尋頁的共用顯示、Room v8 遷移和可驗證的本機收藏讀寫。**尚未開放加星或收藏頁**。既有畫面不會為收藏查表、查 MediaStore、建立背景工作或修改媒體。現階段安裝新版的持久成本是既有資料庫第一次開啟時新增空表和主鍵。
+已完成相簿與搜尋清單共用、Room v8 收藏資料層，以及 [v9 檔案異動與程序中斷驗收](favorite-changes.md)。**尚未開放加星或收藏頁**。一般瀏覽、搜尋及索引同步沒有新增收藏查詢或背景工作。使用者主動改名、刪除、移入與還原垃圾桶時，才會檢查是否有收藏需要維護。下列清單、收藏讀寫與量測保留 2026-12-30 的 v8 基準。
 
 ## 共用清單
 
@@ -46,13 +46,13 @@ Plus Debug 在 720 × 1280、API 34 模擬器，以十萬張測試照片建立�
 
 零筆也強制呼叫查詢以測成本。正式接入時，未啟用者應跳過，已啟用者只在可見範圍穩定後合併查詢，不可逐格讀取。數據不含正式收藏畫面的排序、繪製及解碼。
 
-## 遷移與測試
+## v8 遷移與測試
 
 Core 396 項、Plus 491 項單元測試通過，兩版本各含 10 項收藏 Repository 測試。兩版 Debug、Release 與 Debug 測試 APK 均可建置。檢查 Core Debug 和 Release 的 APK 均無網路及網路狀態權限。Release 的 R8 移除清單包含目前尚無正式畫面呼叫的 `FavoriteRepository`，Room 遷移仍隨版執行。
 
 [升級測試](../app/src/test/java/org/iurl/litegallery/MediaIndexV4Test.kt) 以 v4 至 v7 舊版結構驗證空庫、有資料、升級中斷、重試和重新開啟。逐項核對已發布與暫存媒體、續建游標、資料夾偏好、位置及播放紀錄。[資料層測試](../app/src/test/java/org/iurl/litegallery/FavoriteRepositoryTest.kt) 涵蓋重建交錯、同 ID 不同類型、同路徑替換、授權與版本變化、無效列和跨頁變更。另在十萬筆的 Plus Debug v7 模擬器上原地安裝 v8，首次開庫到確認收藏空表共 129 ms，保留資料夾數量、媒體筆數、來源版本、世代及同步時間。這是單次開庫測量。
 
-僅使用拋棄式、授予完整圖片與影片權限的測試模擬器。準備 [十萬張照片](large-album-performance.md) 及 Plus Debug 測試 APK。[裝置測試](../app/src/androidTest/java/org/iurl/litegallery/FavoriteDeviceTest.kt) 的升級案例需要已完成索引的 v7 並保留 App 資料安裝新版，在其他測試開庫前先執行。量測案例可獨立執行，只寫新建的測試資料庫，結束後刪除該庫。
+僅使用拋棄式、授予完整圖片與影片權限的測試模擬器。準備 [十萬張照片](large-album-performance.md) 及 Plus Debug 測試 APK。[裝置測試](../app/src/androidTest/java/org/iurl/litegallery/FavoriteDeviceTest.kt) 的升級案例需要已完成索引的 v7 並保留 App 資料安裝新版，在其他測試開庫前先執行。目前分支從 v7 升至 v9，若要重現上述 v8 數據須使用原版程式與測試 APK。量測案例可獨立執行，只寫新建的測試資料庫，結束後刪除該庫。
 
 ```sh
 pkg=org.iurl.litegallery
@@ -73,7 +73,7 @@ adb shell am instrument -w -e searchImages 100000 \
 
 在已建索引的十萬張照片上，使用預設日期降冪、不分組，從首頁送出 `IMG` 至提交首批 128 筆。每輪都等到完整結果、統計和第一張縮圖出現。[量測程式](../app/src/androidTest/java/org/iurl/litegallery/SearchPerformanceTest.kt) 分別記錄 `homeFirstMs` 及結果頁內部的 `firstMs`，200 ms 門檻使用前者。
 
-先暖身一次，十次正式樣本依序為 239、206、217、214、213、197、201、366、210、223 ms。中位數 213.5 ms，9 次超過目標。結果頁內部中位數為 106 ms。雖然本批編譯已結束，但每兩秒記錄程序時發現遠端 VM 仍有其他 Gradle 作業，這組列為共用主機負載下的結果，無法推斷改版前後的差異。另等待約 165 秒，仍未能取得無其他 Gradle 作業的複測樣本。此項保留待驗，下一輪應先隔離編譯負載，配對比較舊版與新版，再決定是否調整排程。本批未重測影片搜尋、Release 冷啟動、首次完整索引及短滑／長滑的相對退步幅度。
+先暖身一次，十次正式樣本依序為 239、206、217、214、213、197、201、366、210、223 ms。中位數 213.5 ms，9 次超過目標。結果頁內部中位數為 106 ms。雖然本批編譯已結束，但每兩秒記錄程序時發現遠端 VM 仍有其他 Gradle 作業，這組列為共用主機負載下的結果，無法推斷改版前後的差異。另等待約 165 秒，仍未能取得無其他 Gradle 作業的複測樣本。[v9 隔離編譯後的複測](favorite-changes.md)另列，不混算這批樣本。本批未重測影片搜尋、Release 冷啟動、首次完整索引及短滑／長滑的相對退步幅度。
 
 ```sh
 adb shell am instrument -w -e searchImages 100000 -e homeCase images \
@@ -83,4 +83,4 @@ adb logcat -d -s SearchPerf:I
 
 ## 後續與回退
 
-先處理待核對操作、系統確認、還原與到期清理，驗證失敗重試及程序中斷後才開放入口。需重測已啟用與未啟用時的完整效能門檻、低記憶體、實機與多儲存區。若有誤配或升級問題，保留 v8 及個人資料，以相容版本修正，不清空資料庫或直接降回只認得 v7 的版本。
+[檔案異動紀錄](favorite-changes.md)涵蓋現有可驗證來源。後續先做 Viewer 與收藏頁，網格星標另行量測。需重測已啟用與未啟用時的完整效能門檻、低記憶體、實機與多儲存區。若有誤配或升級問題，保留 v9 及個人資料，以相容版本修正，不清空資料庫或直接降回舊版。
