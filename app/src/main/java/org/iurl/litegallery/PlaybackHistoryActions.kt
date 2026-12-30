@@ -15,13 +15,18 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 internal const val PLAYBACK_MODE = "playback_history_mode"
 internal const val PLAYBACK_OFF = "off"
 internal const val PLAYBACK_ASK = "ask"
 internal const val PLAYBACK_AUTO = "auto"
 
+// Hide history and reject in-flight saves while a confirmed opt-out waits for the writer.
+@Volatile private var pendingOptOuts = 0
+
 internal fun playbackMode(context: Context): String {
+    if (pendingOptOuts > 0) return PLAYBACK_OFF
     val prefs = PreferenceManager.getDefaultSharedPreferences(context.applicationContext)
     return when (prefs.getString(PLAYBACK_MODE, null)) {
         PLAYBACK_ASK -> PLAYBACK_ASK
@@ -96,6 +101,14 @@ internal object PlaybackHistoryActions {
             try {
                 awaitWrites()
                 store(app).clearAll()
+                val saved = withContext(Dispatchers.IO) {
+                    val prefs = PreferenceManager.getDefaultSharedPreferences(app)
+                    val ok = prefs.edit().putString(PLAYBACK_MODE, mode).commit()
+                    // SharedPreferences changes RAM even if the disk write failed.
+                    if (!ok) prefs.edit().putString(PLAYBACK_MODE, PLAYBACK_OFF).commit()
+                    ok
+                }
+                check(saved)
                 preference.value = mode
             } catch (e: CancellationException) {
                 throw e
@@ -119,10 +132,32 @@ internal object PlaybackHistoryActions {
             .setMessage(R.string.playback_clear_message)
             .setNegativeButton(R.string.cancel, null)
             .setPositiveButton(R.string.playback_clear_action) { _, _ ->
-                disable?.value = PLAYBACK_OFF
+                val turnOff = disable != null
+                if (turnOff) pendingOptOuts++
+                disable?.apply {
+                    // Refresh the summary without scheduling an unchecked apply() ahead of commit.
+                    val persistent = isPersistent
+                    isPersistent = false
+                    try {
+                        value = PLAYBACK_OFF
+                    } finally {
+                        isPersistent = persistent
+                    }
+                }
                 enqueue(app) {
-                    store(app).clearAll()
-                    Toast.makeText(app, R.string.playback_cleared, Toast.LENGTH_SHORT).show()
+                    // Persist the opt-out before clearing. If interrupted now, the next opt-in
+                    // must clear first. Even if preferences fail, still attempt to erase rows.
+                    try {
+                        val saved = !turnOff || withContext(Dispatchers.IO) {
+                            PreferenceManager.getDefaultSharedPreferences(app).edit()
+                                .putString(PLAYBACK_MODE, PLAYBACK_OFF).commit()
+                        }
+                        store(app).clearAll()
+                        check(saved)
+                        Toast.makeText(app, R.string.playback_cleared, Toast.LENGTH_SHORT).show()
+                    } finally {
+                        if (turnOff) pendingOptOuts--
+                    }
                 }
             }
             .show()

@@ -88,6 +88,35 @@ Core 與 Plus 均在遠端以 Gradle 離線建置 Debug、Release 和 Debug Andr
 - 裝置上的 Room v7 資料庫在關閉後仍有 100,002 筆媒體，播放紀錄為 0 筆。對該資料庫複本執行近期查詢的 `EXPLAIN QUERY PLAN`，SQLite 以主鍵找 `media_sync_state`，掃描上限 100 筆的 `playback_history`，再以 `sqlite_autoindex_media_items_1 (mediaType, mediaStoreId)` 查影片。排序使用暫存 B-tree。沒有額外播放紀錄索引。這項驗證只確認查詢路徑，未量測載入時間。
 - Plus Debug 的 [SMB／NFS 回歸](network-playback.md)沿用本機回環唯讀分享，未加限速或額外延遲。首次 SMB 與 Release 編譯同時執行，連播 12,053 ms 只前進 10,624 ms，掉 29 幀，未通過 500 ms 容許差。編譯結束後同一 APK 單獨執行原測試，SMB、NFS 各通過一次。兩者連播段分別為 12,005／11,973 ms 和 12,001／11,954 ms（經過時間／播放前進時間），該段都未掉幀。首輪失敗仍列為資源競爭下的觀察值，尚未與前版做同負載對照。
 
+## 空間不足與程序中斷
+
+關閉並確認後，立即阻擋新的播放紀錄查詢和未執行的保存。透過現有寫入佇列，在 IO 執行緒用 `commit()` 確認關閉設定的寫入結果，再嘗試清除資料庫。設定寫入回傳失敗也會嘗試清除。兩者都完成才顯示成功。再次啟用前仍先清除舊資料，確認清除後才保存啟用設定。這兩項資料分屬 SharedPreferences 和 Room，無法一起提交。若裝置連偏好都無法寫入，必須先釋放空間並在重開後核對設定。沒有新增每秒落盤、掃描或啟動時檢查。
+
+[PlaybackRecoveryTest](../app/src/androidTest/java/org/iurl/litegallery/PlaybackRecoveryTest.kt) 在唯讀 Android 14 測試模擬器使用與續播測試相同的兩支 30 秒影片。每個步驟獨立啟動 instrumentation。只在沒有私人資料或既有紀錄的拋棄式模擬器執行。Core、Plus 各依序驗證以下狀況。
+
+| 步驟 | 操作與結果 |
+| --- | --- |
+| `full` | 先保存 6 秒，在 SQLite 寫入連線將 TEMP 的頁數上限固定於目前用量。用暫存觸發器讓紀錄異動在同一交易內收到 `SQLITE_FULL`。嘗試更新為 11 秒後仍保留 6 秒。關閉時刪除失敗，功能維持關閉。未釋放空間前再次啟用也失敗，查不到舊紀錄 |
+| `recover` | 新程序確認關閉狀態已持久化，資料庫仍有舊列但不可見。重新啟用會先清除，再成功保存 7 秒 |
+| `interrupt` | 開啟外層 Room 交易，在交易內透過正式保存流程改為 14 秒並讀回。輸出 `UNCOMMITTED_14000` 後、交易提交前，由主機執行 `am force-stop`。這一步預期 instrumentation 中斷 |
+| `restart` | 新程序讀回最後提交的 7 秒，Viewer 定位至 7 秒並保持暫停。再次保存 9 秒，關閉及清空成功 |
+
+```sh
+pkg=org.iurl.litegallery
+runner="$pkg.test/androidx.test.runner.AndroidJUnitRunner"
+recovery_phase() {
+    adb shell am instrument -w -e playbackRecovery "$1" \
+        -e class "$pkg.PlaybackRecoveryTest#verify" "$runner"
+}
+recovery_phase full
+recovery_phase recover
+recovery_phase interrupt
+# After the marker and force-stop from the other terminal, run the last phase.
+recovery_phase restart
+```
+
+第三步前在另一個終端執行 `adb logcat -T 1 -s PlaybackRecovery:I`。看到本次標記後，在 30 秒內於同一模擬器執行 `adb shell am force-stop org.iurl.litegallery`。確認標記出現和重啟結果，不能把任意程序死亡算作通過。SQLite 空間限制只作用於測試用 TEMP，結束時移除暫存物件並恢復限制。未填滿 Android 資料分割區，尚未模擬偏好檔寫入失敗、整機斷電或系統低空間回收。
+
 ## 待驗證
 
 後續[手勢與播放驗證](viewer-gestures.md)已補測實際旋轉、暫停與停止、兩種拖曳路徑及短片的播放紀錄表寫入次數。長片中途檢查點、實機首幀、實機長測及共用效能門檻仍待驗證。02C 的深層定位實機追蹤也保留。
