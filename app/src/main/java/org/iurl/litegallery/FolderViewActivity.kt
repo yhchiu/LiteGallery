@@ -19,11 +19,8 @@ import androidx.appcompat.widget.SearchView
 import androidx.coordinatorlayout.widget.CoordinatorLayout
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
-import androidx.recyclerview.widget.LinearLayoutManager
-import androidx.recyclerview.widget.RecyclerView
 import androidx.preference.PreferenceManager
 import com.bumptech.glide.Glide
-import com.bumptech.glide.integration.recyclerview.RecyclerViewPreloader
 import org.iurl.litegallery.databinding.ActivityFolderViewBinding
 import org.iurl.litegallery.theme.GradientHelper
 import org.iurl.litegallery.theme.ThemeColorResolver
@@ -51,13 +48,13 @@ class FolderViewActivity : AppCompatActivity() {
         private const val PREF_DEFAULT_GROUP_BY = "default_group_by"
         private const val PREF_REMEMBER_FOLDER_GROUP_BY = "remember_folder_group_by"
         private const val PREF_LAST_FOLDER_GROUP_BY = "last_folder_group_by"
-        private const val FAST_SCROLL_JUMP_VIEWPORT_MULTIPLIER = 2
         private const val SEARCH_PROMPT_TOP_MARGIN_DP = 32
         private const val SEARCH_PROMPT_HORIZONTAL_PADDING_DP = 24
         private const val SEARCH_PROMPT_VERTICAL_PADDING_DP = 16
     }
     
     private lateinit var binding: ActivityFolderViewBinding
+    private lateinit var grid: MediaGridPresenter
     private lateinit var mediaAdapter: MediaAdapter
     private lateinit var groupedMediaAdapter: GroupedMediaAdapter
     private lateinit var mediaScanner: MediaScanner
@@ -80,7 +77,6 @@ class FolderViewActivity : AppCompatActivity() {
     private var folderLoadJob: Job? = null
     private var volumesChanged = false
     private var localAccess: LocalMediaAccess? = null
-    private var fastScrollStartedAt = 0L
     private var transformJob: Job? = null
     private var liveFilterJob: Job? = null
     private var deferGridForSearch = false
@@ -117,15 +113,11 @@ class FolderViewActivity : AppCompatActivity() {
     }
     private var mediaIndexSyncJob: Job? = null
     private var displayGeneration = 0
-    private var fastScrollSections: List<FastScrollSection> = emptyList()
-    private var lockedFastScrollRange = 0
-    private var swipeRefreshEnabledBeforeFastScroll = true
     private val metadataRequests by lazy(LazyThreadSafetyMode.NONE) {
         MediaMetadataRequests(lifecycleScope, mediaScanner::getCachedMediaByPaths) { item, position ->
             binding.recyclerView.adapter?.notifyMetadataLoaded(item, position)
         }
     }
-    private var deferFastScrollerUntilFinalLoad = false
     private var suppressSearchEvents = false
     private var currentSearchName = ""
     private var currentSearchFilters = SearchFilterState()
@@ -156,7 +148,7 @@ class FolderViewActivity : AppCompatActivity() {
                 folderLoadJob?.cancel()
                 isLoadingMediaItems = false
                 FolderMediaRepository.invalidate(folderPath)
-                loadMediaItems(showBlockingLoading = displayedItemCount == 0)
+                loadMediaItems(showBlockingLoading = grid.itemCount == 0)
             }
         }
 
@@ -216,7 +208,7 @@ class FolderViewActivity : AppCompatActivity() {
         binding.recyclerView.timeFirstThumbnail("thumbnailMs", startedAt)
         setupSwipeRefresh()
         SearchFilterUi.bindClearButton(binding.folderClearFiltersStub) { clearFolderSearch(collapseSearchView = false) }
-        setupFastScroller()
+        grid.setupFastScroller()
         ThemeHelper.applyRuntimeCustomColors(this)
         applyFolderHeroGradientAccent()
         binding.root.post { applyFolderHeroGradientAccent() }
@@ -272,13 +264,9 @@ class FolderViewActivity : AppCompatActivity() {
         FolderMediaRepository.invalidate(filteredViewerKey)
         mediaIndexSyncJob?.cancel()
         metadataRequests.clear()
-        // Framework callbacks may still hold the stopped view hierarchy after destruction.
-        binding.recyclerView.adapter = null
-        mediaAdapter.releaseItems()
-        groupedMediaAdapter.releaseItems()
+        grid.release()
         unfilteredMediaItems = emptyList()
         mediaItems = emptyList()
-        fastScrollSections = emptyList()
         super.onDestroy()
     }
     
@@ -462,42 +450,15 @@ class FolderViewActivity : AppCompatActivity() {
             onDetailedMetadataNeeded = { row, position -> metadataRequests.request(row, position) }
         )
 
-        binding.recyclerView.apply {
-            setHasFixedSize(true)
-            setItemViewCacheSize(20)
-            addOnScrollListener(createThumbnailPreloader())
-            
-            adapter = if (currentGroupBy == FolderGroupBy.NONE) {
-                mediaAdapter
-            } else {
-                groupedMediaAdapter
-            }
-        }
-
-        // Apply view mode
-        updateLayoutManager()
+        grid = MediaGridPresenter(
+            binding, Glide.with(this), mediaAdapter, groupedMediaAdapter,
+            initiallyGrouped = currentGroupBy != FolderGroupBy.NONE,
+            prefetch = { metadataRequests.prefetch(it, currentViewMode, displayedStats.takeUnless { isLoadingMediaItems }) },
+            onDragStarted = { positions?.startDrag() },
+            onDragStopped = { positions?.stopDrag() }
+        )
+        grid.updateLayoutManager(currentViewMode)
     }
-
-    // Same request and the size the list really shows (read from a laid-out item): a preload
-    // at any other size is decoded, and for network files downloaded, for nothing.
-    private fun createThumbnailPreloader(): RecyclerViewPreloader<MediaItemSkeleton> =
-        MediaThumbnails.preloader(Glide.with(this), binding.recyclerView) { position ->
-            when (binding.recyclerView.adapter) {
-                mediaAdapter -> mediaAdapter.currentList.getOrNull(position)
-                groupedMediaAdapter -> (groupedMediaAdapter.currentList.getOrNull(position) as? FolderDisplayItem.Media)?.skeleton
-                else -> null
-            }
-        }
-
-    private val displayedItemCount: Int
-        get() {
-            if (!::mediaAdapter.isInitialized || !::groupedMediaAdapter.isInitialized) return 0
-            return when (binding.recyclerView.adapter) {
-                groupedMediaAdapter -> groupedMediaAdapter.itemCount
-                mediaAdapter -> mediaAdapter.itemCount
-                else -> 0
-            }
-        }
 
     private fun openMediaViewer(skeleton: MediaItemSkeleton, position: Int) {
         if (transformJob?.isActive == true && savedListState != null) return
@@ -775,137 +736,6 @@ class FolderViewActivity : AppCompatActivity() {
         )
     }
 
-    private fun setupFastScroller() {
-        binding.recyclerView.isVerticalScrollBarEnabled = false
-        binding.fastScrollerView.setSections(emptyList())
-        binding.fastScrollerView.setEnabledForContent(false)
-        binding.fastScrollerView.setDragListener(object : FolderFastScrollerView.DragListener {
-            override fun onDragStarted(): Boolean {
-                if (binding.swipeRefresh.isRefreshing) return false
-
-                val scrollRange = binding.recyclerView.computeVerticalScrollRange()
-                val scrollExtent = binding.recyclerView.computeVerticalScrollExtent()
-                val scrollableRange = scrollRange - scrollExtent
-                if (scrollableRange <= 0) return false
-
-                positions?.startDrag()
-                lockedFastScrollRange = scrollableRange
-                swipeRefreshEnabledBeforeFastScroll = binding.swipeRefresh.isEnabled
-                binding.swipeRefresh.isEnabled = false
-                return true
-            }
-
-            override fun onDragMoved(fraction: Float) {
-                val scrollableRange = lockedFastScrollRange
-                if (scrollableRange <= 0) return
-
-                val desiredOffset = (fraction * scrollableRange).roundToInt()
-                val delta = desiredOffset - binding.recyclerView.computeVerticalScrollOffset()
-                if (delta != 0) {
-                    scrollRecyclerViewForFastDrag(fraction, delta)
-                }
-                syncFastScrollerFromRecyclerView(showForScroll = false)
-            }
-
-            override fun onDragStopped() {
-                lockedFastScrollRange = 0
-                binding.swipeRefresh.isEnabled = swipeRefreshEnabledBeforeFastScroll
-                positions?.stopDrag()
-            }
-        })
-
-        binding.recyclerView.addOnScrollListener(object : RecyclerView.OnScrollListener() {
-            override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
-                syncFastScrollerFromRecyclerView(showForScroll = dy != 0)
-                metadataRequests.prefetch(recyclerView, currentViewMode, displayedStats.takeUnless { isLoadingMediaItems })
-            }
-        })
-    }
-
-
-
-    private fun scrollRecyclerViewForFastDrag(fraction: Float, delta: Int) {
-        val recyclerView = binding.recyclerView
-        val jumpThreshold = recyclerView.height * FAST_SCROLL_JUMP_VIEWPORT_MULTIPLIER
-        if (kotlin.math.abs(delta) <= jumpThreshold) {
-            recyclerView.scrollBy(0, delta)
-            return
-        }
-
-        val itemCount = recyclerView.adapter?.itemCount ?: 0
-        if (itemCount <= 0) return
-
-        val targetPosition = (fraction * (itemCount - 1)).roundToInt()
-            .coerceIn(0, itemCount - 1)
-        (recyclerView.layoutManager as? LinearLayoutManager)
-            ?.scrollToPositionWithOffset(targetPosition, 0)
-    }
-
-    private fun syncFastScrollerFromRecyclerView(showForScroll: Boolean) {
-        val recyclerView = binding.recyclerView
-        val scrollOffset = recyclerView.computeVerticalScrollOffset()
-        val scrollRange = recyclerView.computeVerticalScrollRange()
-        val scrollExtent = recyclerView.computeVerticalScrollExtent()
-        val canScroll = recyclerView.visibility == View.VISIBLE &&
-            displayedItemCount > 0 &&
-            scrollRange > scrollExtent &&
-            !deferFastScrollerUntilFinalLoad
-
-        binding.fastScrollerView.setScrollMetrics(scrollOffset, scrollRange, scrollExtent)
-        binding.fastScrollerView.setEnabledForContent(canScroll)
-        if (BuildConfig.DEBUG && canScroll && fastScrollStartedAt != 0L) {
-            android.util.Log.i("IndexPerf", "fastScrollMs=${SystemClock.elapsedRealtime() - fastScrollStartedAt}")
-            fastScrollStartedAt = 0L
-        }
-        updateFastScrollerSectionTitle()
-
-        if (canScroll && showForScroll) {
-            binding.fastScrollerView.show()
-            binding.fastScrollerView.hideDelayed()
-        }
-    }
-
-    private fun updateFastScrollerSectionTitle() {
-        val firstVisiblePosition =
-            (binding.recyclerView.layoutManager as? LinearLayoutManager)
-                ?.findFirstVisibleItemPosition()
-                ?: RecyclerView.NO_POSITION
-        val title = FastScrollSectionIndex.titleForPosition(fastScrollSections, firstVisiblePosition)
-        binding.fastScrollerView.setCurrentSectionTitle(title)
-    }
-
-    private fun disableFastScrollerForListMutation() {
-        fastScrollSections = emptyList()
-        binding.fastScrollerView.setSections(emptyList())
-        binding.fastScrollerView.setCurrentSectionTitle(null)
-        binding.fastScrollerView.setEnabledForContent(false)
-    }
-
-    private fun applyFastScrollSectionsAfterCommit(sections: List<FastScrollSection>) {
-        fastScrollSections = sections
-        binding.fastScrollerView.setSections(sections)
-        updateFastScrollerSectionTitle()
-        binding.recyclerView.post {
-            syncFastScrollerFromRecyclerView(showForScroll = false)
-        }
-    }
-
-    private fun updateLayoutManager() {
-        binding.recyclerView.layoutManager = when (currentViewMode) {
-            MediaAdapter.ViewMode.GRID -> GridLayoutManager(this, 3).apply {
-                spanSizeLookup = MediaGridSpanLookup(spanCount) {
-                    (binding.recyclerView.adapter as? GroupedMediaAdapter)?.currentList
-                }
-            }
-            MediaAdapter.ViewMode.LIST, MediaAdapter.ViewMode.DETAILED -> LinearLayoutManager(this)
-        }
-        mediaAdapter.viewMode = currentViewMode
-        groupedMediaAdapter.viewMode = currentViewMode
-        binding.recyclerView.post {
-            syncFastScrollerFromRecyclerView(showForScroll = false)
-        }
-    }
-
     private fun loadViewModePreference() {
         val prefs = PreferenceManager.getDefaultSharedPreferences(this)
         val defaultViewMode = prefs.getString(PREF_DEFAULT_VIEW_MODE, "grid") ?: "grid"
@@ -930,7 +760,7 @@ class FolderViewActivity : AppCompatActivity() {
             MediaAdapter.ViewMode.LIST -> MediaAdapter.ViewMode.DETAILED
             MediaAdapter.ViewMode.DETAILED -> MediaAdapter.ViewMode.GRID
         }
-        updateLayoutManager()
+        grid.updateLayoutManager(currentViewMode)
         persistCurrentViewModeIfNeeded()
 
         // Show toast to indicate current view mode
@@ -1156,50 +986,23 @@ class FolderViewActivity : AppCompatActivity() {
         scrollToTop: Boolean = false,
         bypassDiff: Boolean = false
     ) {
-        disableFastScrollerForListMutation()
+        grid.resetSections()
         val generation = displayGeneration
         val restore = if (currentSearchQuery == null) savedListState.also { savedListState = null } else null
         bindFolderStats(result.stats)
-        if (result.isGrouped) {
-            if (binding.recyclerView.adapter != groupedMediaAdapter) {
-                binding.recyclerView.adapter = groupedMediaAdapter
-                // The temporary flat grid would otherwise keep every loaded item and path index.
-                mediaAdapter.submitList(emptyList())
-            }
-            groupedMediaAdapter.viewMode = currentViewMode
-            groupedMediaAdapter.submitList(result.displayItems, bypassDiff = bypassDiff) {
-                if (restore != null) binding.recyclerView.layoutManager?.onRestoreInstanceState(restore)
-                else if (scrollToTop) binding.recyclerView.scrollToPosition(0)
-                applyFastScrollSectionsAfterCommit(result.fastScrollSections)
-                if (generation == displayGeneration && currentSearchQuery == null) positions?.committed(result)
-            }
-        } else {
-            if (binding.recyclerView.adapter != mediaAdapter) {
-                binding.recyclerView.adapter = mediaAdapter
-                groupedMediaAdapter.releaseItems()
-            }
-            mediaAdapter.viewMode = currentViewMode
-            mediaAdapter.submitList(result.sortedMediaItems, bypassDiff = bypassDiff) {
-                if (restore != null) binding.recyclerView.layoutManager?.onRestoreInstanceState(restore)
-                else if (scrollToTop) binding.recyclerView.scrollToPosition(0)
-                applyFastScrollSectionsAfterCommit(result.fastScrollSections)
-                if (generation == displayGeneration && currentSearchQuery == null) positions?.committed(result)
-            }
+        grid.submit(result, scrollToTop, bypassDiff, restore) {
+            if (generation == displayGeneration && currentSearchQuery == null) positions?.committed(result)
         }
     }
 
     private fun submitFirstScreen(items: ArrayList<MediaItemSkeleton>) {
-        if (binding.recyclerView.adapter != mediaAdapter) {
-            binding.recyclerView.adapter = mediaAdapter
-            groupedMediaAdapter.releaseItems()
-        }
-        mediaAdapter.viewMode = currentViewMode
-        disableFastScrollerForListMutation()
+        grid.showFlat()
+        grid.resetSections()
         mediaAdapter.showFolderPreview(items)
     }
 
     private fun clearDisplayedItems() {
-        disableFastScrollerForListMutation()
+        grid.resetSections()
         bindFolderStats(FolderDisplayStats.EMPTY)
         mediaAdapter.submitList(emptyList())
         groupedMediaAdapter.submitList(emptyList())
@@ -1329,12 +1132,12 @@ class FolderViewActivity : AppCompatActivity() {
         hasCompleteFolder = keepGrid
         deferGridForSearch = currentSearchQuery != null
         isLoadingMediaItems = true
-        deferFastScrollerUntilFinalLoad = true
+        grid.deferFastScrollerUntilFinalLoad = true
         
         folderLoadJob = lifecycleScope.launch {
             var loadedSkeletons = ArrayList<MediaItemSkeleton>()
             val started = SystemClock.elapsedRealtime()
-            if (BuildConfig.DEBUG) fastScrollStartedAt = started
+            if (BuildConfig.DEBUG) grid.fastScrollStartedAt = started
             var firstBatchMs = -1L
             try {
                 transformJob?.cancel()
@@ -1399,7 +1202,7 @@ class FolderViewActivity : AppCompatActivity() {
 
                                     hasCompleteFolder = true
                                     positions?.loaded(event)
-                                    deferFastScrollerUntilFinalLoad = false
+                                    grid.deferFastScrollerUntilFinalLoad = false
                                     if (displayResult != null) {
                                         unfilteredMediaItems = loadedSkeletons
                                         mediaItems = displayResult.sortedMediaItems
@@ -1420,12 +1223,12 @@ class FolderViewActivity : AppCompatActivity() {
                                     isLoadingMediaItems = false
                                     binding.swipeRefresh.isRefreshing = false
                                     binding.recyclerView.post {
-                                        syncFastScrollerFromRecyclerView(showForScroll = false)
+                                        grid.syncFastScroller()
                                     }
                                 }
                             }
                             is LoadEvent.Failed -> {
-                                deferFastScrollerUntilFinalLoad = false
+                                grid.deferFastScrollerUntilFinalLoad = false
                                 binding.progressBar.visibility = View.GONE
                                 showFolderEmptyState()
                                 binding.recyclerView.visibility = View.GONE
@@ -1438,7 +1241,7 @@ class FolderViewActivity : AppCompatActivity() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                deferFastScrollerUntilFinalLoad = false
+                grid.deferFastScrollerUntilFinalLoad = false
                 binding.progressBar.visibility = View.GONE
                 showFolderEmptyState()
                 binding.recyclerView.visibility = View.GONE

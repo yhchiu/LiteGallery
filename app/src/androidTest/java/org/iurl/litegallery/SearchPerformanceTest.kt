@@ -118,9 +118,8 @@ class SearchPerformanceTest {
                 await("replacement and cancellation of initial producer") {
                     val activity = resumed() as? GlobalSearchResultsActivity ?: return@await false
                     val grid = activity.findViewById<RecyclerView>(R.id.recyclerView)
-                    val adapter = grid.adapter as? MediaAdapter ?: return@await false
-                    cancelled.isCompleted && grid.isShown && adapter.itemCount == 1 &&
-                        adapter.getItem(0).name == "IMG_000100.jpg"
+                    cancelled.isCompleted && grid.isShown &&
+                        grid.smallResult(1)?.name == "IMG_000100.jpg"
                 }
                 check(firstPageCalls.get() == 1)
             }
@@ -245,6 +244,15 @@ class SearchPerformanceTest {
         }
     }
 
+    // Final results may include headers. Avoid counting an unbounded, superseded result.
+    private fun RecyclerView.smallResult(expected: Int): MediaItemSkeleton? = when (val rows = adapter) {
+        is MediaAdapter -> rows.takeIf { it.itemCount == expected }?.getItem(0)
+        is GroupedMediaAdapter -> if (rows.itemCount in (expected + 1)..(2 * expected) &&
+            rows.currentList.count { it is FolderDisplayItem.Media } == expected
+        ) (rows.currentList[1] as? FolderDisplayItem.Media)?.skeleton else null
+        else -> null
+    }
+
     @Test
     fun combinedFiltersSurviveRecreationAndSupersededQueries() {
         assumeTrue(count >= 1000)
@@ -258,7 +266,7 @@ class SearchPerformanceTest {
             fun complete(expected: Int): Boolean {
                 val activity = resumed() as? GlobalSearchResultsActivity ?: return false
                 val grid = activity.findViewById<RecyclerView>(R.id.recyclerView)
-                return grid.isShown && grid.adapter?.itemCount == expected &&
+                return grid.isShown && grid.smallResult(expected) != null &&
                     activity.findViewById<android.view.View>(R.id.folderStatsTextView).isShown
             }
             await("scoped landscape JPEG results") { complete(100) }
