@@ -16,9 +16,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
         PendingMedia::class,
         MediaIndexBuild::class,
         FolderPreference::class,
-        FolderPosition::class
+        FolderPosition::class,
+        PlaybackHistoryEntry::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class MediaIndexDatabase : RoomDatabase() {
@@ -27,6 +28,11 @@ abstract class MediaIndexDatabase : RoomDatabase() {
     abstract fun folderPreferenceDao(): FolderPreferenceDao
 
     abstract fun folderPositionDao(): FolderPositionDao
+
+    abstract fun playbackHistoryDao(): PlaybackHistoryDao
+
+    // Invalidate playback sessions across screens after a committed clear. Room serializes writes.
+    @Volatile internal var playbackRevision = 0L
 
     internal val previews = MutableStateFlow<List<MediaFolder>>(emptyList())
 
@@ -51,9 +57,23 @@ abstract class MediaIndexDatabase : RoomDatabase() {
                     MediaIndexDatabase::class.java,
                     DATABASE_NAME
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5,
+                        MIGRATION_5_6, MIGRATION_6_7)
                     .build()
                     .also { INSTANCE = it }
+            }
+        }
+
+        internal val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE playback_history (
+                        mediaStoreId INTEGER NOT NULL PRIMARY KEY, sourceVersion TEXT NOT NULL,
+                        generationAdded INTEGER NOT NULL, dateModifiedMs INTEGER NOT NULL,
+                        sizeBytes INTEGER NOT NULL, positionMs INTEGER NOT NULL, durationMs INTEGER NOT NULL,
+                        lastPlayedAtMs INTEGER NOT NULL, completed INTEGER NOT NULL
+                    )
+                """.trimIndent())
             }
         }
 

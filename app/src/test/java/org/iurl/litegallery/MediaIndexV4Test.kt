@@ -25,8 +25,9 @@ class MediaIndexV4Test {
     private fun createFixture(includeRows: Boolean = true, version: Int = 4) {
         fun read(file: String) = checkNotNull(javaClass.getResourceAsStream("/room/$file.sql"))
             .bufferedReader().use { it.readText() }
-        val sql = read("media-index-v4") +
-            if (version == 5) "\n" + read("media-index-v5-additions") else ""
+        val sql = read("media-index-v4") + (5..version).joinToString("") {
+            "\n" + read("media-index-v$it-additions")
+        }
         val config = SupportSQLiteOpenHelper.Configuration.builder(context)
             .name(name)
             .callback(object : SupportSQLiteOpenHelper.Callback(version) {
@@ -95,10 +96,11 @@ class MediaIndexV4Test {
 
     private fun open(
         migration: Migration = MediaIndexDatabase.MIGRATION_4_5,
-        positions: Migration = MediaIndexDatabase.MIGRATION_5_6
+        positions: Migration = MediaIndexDatabase.MIGRATION_5_6,
+        playback: Migration = MediaIndexDatabase.MIGRATION_6_7
     ) =
         Room.databaseBuilder(context, MediaIndexDatabase::class.java, name)
-            .addMigrations(migration, positions)
+            .addMigrations(migration, positions, playback)
             .allowMainThreadQueries()
             .build()
 
@@ -151,7 +153,7 @@ class MediaIndexV4Test {
                     val db = open()
                     try {
                         val raw = db.openHelper.writableDatabase
-                        assertEquals(6, raw.version)
+                        assertEquals(7, raw.version)
                         raw.query("SELECT count(*) FROM folder_positions").use { rows ->
                             assertTrue(rows.moveToFirst())
                             assertEquals(0, rows.getInt(0))
@@ -164,6 +166,49 @@ class MediaIndexV4Test {
                                 FolderPreference(folder, true, true, 7, "image-v1|external_primary|11|5|v")
                             else null
                             assertEquals(expected, db.folderPreferenceDao().preference(folder))
+                        }
+                    } finally {
+                        db.close()
+                    }
+                }
+            } finally {
+                context.deleteDatabase(name)
+            }
+        }
+    }
+
+    @Test
+    fun v6UpgradeKeepsPositionsAndStartsWithNoPlaybackEvenAfterInterruption() {
+        for (populated in listOf(false, true)) {
+            context.deleteDatabase(name)
+            try {
+                createFixture(includeRows = populated, version = 6)
+                val interrupted = object : Migration(6, 7) {
+                    override fun migrate(db: SupportSQLiteDatabase) {
+                        MediaIndexDatabase.MIGRATION_6_7.migrate(db)
+                        error("Interrupted migration")
+                    }
+                }
+                val failed = open(playback = interrupted)
+                try {
+                    assertThrows(IllegalStateException::class.java) { failed.openHelper.writableDatabase }
+                } finally {
+                    failed.close()
+                }
+                repeat(2) {
+                    val db = open()
+                    try {
+                        assertEquals(7, db.openHelper.writableDatabase.version)
+                        runBlocking {
+                            val folder = "/storage/emulated/0/DCIM/Camera"
+                            if (populated) assertSnapshots(db.mediaIndexDao())
+                            else assertEquals(0, db.mediaIndexDao().getMediaCount())
+                            assertEquals(if (populated) -13 else null, db.folderPositionDao().position(folder)?.offsetPx)
+                            assertEquals(populated, db.folderPreferenceDao().preference(folder)?.hidden == true)
+                            db.openHelper.readableDatabase.query("SELECT count(*) FROM playback_history").use {
+                                assertTrue(it.moveToFirst())
+                                assertEquals(0, it.getInt(0))
+                            }
                         }
                     } finally {
                         db.close()
