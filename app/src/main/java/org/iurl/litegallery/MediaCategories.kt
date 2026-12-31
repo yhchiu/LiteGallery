@@ -8,6 +8,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.NumberPicker
+import android.widget.ScrollView
 import androidx.appcompat.app.AppCompatActivity
 import java.time.Instant
 import java.time.YearMonth
@@ -30,7 +31,7 @@ internal object MediaCategories {
         val dialog = AlertDialog.Builder(owner)
             .setTitle(R.string.large_files)
             .setMessage(R.string.large_files_help)
-            .setView(panel)
+            .setView(ScrollView(owner).apply { addView(panel) })
             .setPositiveButton(R.string.ok, null)
             .setNegativeButton(R.string.cancel, null)
             .create()
@@ -87,11 +88,6 @@ internal object MediaCategories {
         val panel = panel(owner)
         fun row() = LinearLayout(owner).also { panel.addView(it) }
         fun weight() = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        row().apply {
-            gravity = Gravity.CENTER
-            addView(year, weight())
-            addView(month, weight())
-        }
         fun selected(): YearMonth {
             panel.clearFocus()
             return YearMonth.of(year.value, month.value)
@@ -107,12 +103,20 @@ internal object MediaCategories {
             }
         }
         row().apply {
+            // Translations can wrap on just one side. Baseline alignment clips the taller button.
+            isBaselineAligned = false
+            gravity = Gravity.CENTER_VERTICAL
             addView(step(R.string.modified_previous, -1), weight())
             addView(step(R.string.modified_next, 1), weight())
         }
+        row().apply {
+            gravity = Gravity.CENTER
+            addView(year, weight())
+            addView(month, weight())
+        }
         val dialog = AlertDialog.Builder(owner)
             .setTitle(R.string.modified_timeline)
-            .setView(panel)
+            .setView(ScrollView(owner).apply { addView(panel) })
             .setNegativeButton(R.string.cancel, null)
             .setPositiveButton(R.string.ok) { _, _ -> apply(range(selected(), ZoneId.systemDefault())) }
             .show()

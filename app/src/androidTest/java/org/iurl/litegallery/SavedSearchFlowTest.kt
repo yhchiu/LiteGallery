@@ -18,6 +18,7 @@ import androidx.test.espresso.action.ViewActions.replaceText
 import androidx.test.espresso.assertion.ViewAssertions.doesNotExist
 import androidx.test.espresso.assertion.ViewAssertions.matches
 import androidx.test.espresso.matcher.RootMatchers.isDialog
+import androidx.test.espresso.matcher.ViewMatchers.isCompletelyDisplayed
 import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
 import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.espresso.matcher.ViewMatchers.withText
@@ -280,6 +281,9 @@ class SavedSearchFlowTest {
             waitUi("home") { resumed() is MainActivity }
             val previous = java.time.YearMonth.now().minusMonths(1)
             menu(R.string.modified_timeline)
+            for (direction in listOf(R.string.modified_previous, R.string.modified_next)) {
+                onView(withText(direction)).inRoot(isDialog()).check(matches(isCompletelyDisplayed())).perform(click())
+            }
             dialogClick(R.string.modified_previous)
             dialogClick(R.string.ok)
             waitUi("timeline") { resumed() is GlobalSearchResultsActivity && toolbar()?.isLaidOut == true }
