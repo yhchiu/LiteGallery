@@ -931,7 +931,11 @@ class MediaViewerActivity : AppCompatActivity() {
                             when {
                                 moveToTrash && android.os.Build.VERSION.SDK_INT >= 30 && mediaUri != null ->
                                     trashContentUriWithFallback(mediaUri)
-                                moveToTrash -> moveLocalFileToAppTrash(file)
+                                moveToTrash -> {
+                                    val result = LocalTrash.move(TrashBinDatabase.getInstance(applicationContext), item)
+                                    DeleteOperationResult(success = result == LocalTrash.Result.MOVED,
+                                        pendingLocalTrash = result == LocalTrash.Result.PENDING)
+                                }
                                 file.delete() -> DeleteOperationResult(success = true)
                                 mediaUri != null -> deleteContentUriWithFallback(mediaUri)
                                 else -> DeleteOperationResult(success = false)
@@ -947,6 +951,8 @@ class MediaViewerActivity : AppCompatActivity() {
 
             if (deleteResult.success) {
                 onDeleteSuccess(item)
+            } else if (deleteResult.pendingLocalTrash) {
+                onDeleteSuccess(item, R.string.trash_move_pending)
             } else if (deleteResult.userActionIntentSender != null && deleteResult.userActionType != null && deleteResult.userActionUri != null) {
                 favoriteRequest = deleteResult.favoriteRequest
                 pendingDeleteUserAction = PendingDeleteUserAction(
@@ -971,30 +977,6 @@ class MediaViewerActivity : AppCompatActivity() {
                 android.widget.Toast.makeText(this@MediaViewerActivity, R.string.error, android.widget.Toast.LENGTH_SHORT).show()
             }
         }
-    }
-
-    private fun moveLocalFileToAppTrash(file: java.io.File): DeleteOperationResult {
-        val parent = file.parentFile ?: return DeleteOperationResult(success = false)
-        val originalName = file.name
-
-        for (index in 0..9999) {
-            val candidateName = buildTrashedCandidateName(originalName, index)
-            val candidateFile = java.io.File(parent, candidateName)
-            if (candidateFile.exists()) continue
-            if (!file.renameTo(candidateFile)) {
-                return DeleteOperationResult(success = false)
-            }
-            TrashBinStore.rememberTrashedFile(
-                context = applicationContext,
-                trashedUri = android.net.Uri.fromFile(candidateFile),
-                originalUri = android.net.Uri.fromFile(file),
-                originalName = originalName,
-                originalPathHint = file.absolutePath
-            )
-            return DeleteOperationResult(success = true)
-        }
-
-        return DeleteOperationResult(success = false)
     }
 
     private fun moveContentUriToAppTrash(
@@ -1107,10 +1089,11 @@ class MediaViewerActivity : AppCompatActivity() {
         return uri.scheme == "content" && uri.authority == "media"
     }
 
-    private fun onDeleteSuccess(item: MediaItem) {
+    private fun onDeleteSuccess(item: MediaItem, message: Int = R.string.success) {
         hasMediaCollectionChanged = true
         resultDeletedPaths.add(item.path)
-        android.widget.Toast.makeText(this@MediaViewerActivity, R.string.success, android.widget.Toast.LENGTH_SHORT).show()
+        android.widget.Toast.makeText(this@MediaViewerActivity, message,
+            if (message == R.string.success) android.widget.Toast.LENGTH_SHORT else android.widget.Toast.LENGTH_LONG).show()
         if (!item.path.startsWith("content://")) {
             android.media.MediaScannerConnection.scanFile(applicationContext, arrayOf(item.path), null, null)
         }

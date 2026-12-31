@@ -24,6 +24,7 @@ class TrashBinActivity : AppCompatActivity() {
     private lateinit var binding: ActivityTrashBinBinding
     private lateinit var trashAdapter: TrashAdapter
     private var currentPackKey: String? = null
+    private var trashLoad = 0
     private var trashItems: List<MediaItem> = emptyList()
     private var appTrashRecordByUri: Map<String, TrashBinDatabase.TrashRecord> = emptyMap()
     private val selectedPaths = mutableSetOf<String>()
@@ -33,8 +34,6 @@ class TrashBinActivity : AppCompatActivity() {
     private var pendingSystemTrashAction: PendingSystemTrashAction? = null
     private var settlingSystemAction = false
 
-    private val imageExtensions = setOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "heif")
-    private val videoExtensions = setOf("mp4", "avi", "mov", "mkv", "3gp", "webm", "m4v", "flv")
 
     private val systemTrashActionLauncher = registerForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
@@ -227,13 +226,15 @@ class TrashBinActivity : AppCompatActivity() {
         }
     }
 
-    private fun updateTrashScopeNote() {
+    private fun updateTrashScopeNote(unresolved: Boolean = false) {
         val messageResId = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
             R.string.trash_retention_scope_note_with_system
         } else {
             R.string.trash_retention_scope_note_app_only
         }
-        binding.trashScopeNoteTextView.text = getString(messageResId)
+        binding.trashScopeNoteTextView.text = if (unresolved) {
+            getString(R.string.trash_unverified) + "\n" + getString(messageResId)
+        } else getString(messageResId)
     }
     
     private fun setupRecyclerView() {
@@ -287,6 +288,7 @@ class TrashBinActivity : AppCompatActivity() {
     private fun remainDaysLabelFor(item: MediaItem): String? {
         if (isSystemTrashItem(item)) return null
         val record = getAppTrashRecord(item) ?: return null
+        if (record.fileStamp == null) return null
         val retentionDays = TrashBinStore.getTrashRetentionDays(this)
         if (retentionDays <= 0) return null
         val dayMs = 24L * 60L * 60L * 1000L
@@ -320,8 +322,9 @@ class TrashBinActivity : AppCompatActivity() {
     }
     
     private fun loadTrashItems() {
+        val generation = ++trashLoad
         lifecycleScope.launch {
-            val (cleanupResult, items) = withContext(Dispatchers.IO) {
+            val (cleanupResult, scan) = withContext(Dispatchers.IO) {
                 val cleanup = TrashBinStore.cleanupExpiredTrash(this@TrashBinActivity)
                 Pair(cleanup, scanTrashItems())
             }
@@ -337,6 +340,10 @@ class TrashBinActivity : AppCompatActivity() {
                 ).show()
             }
 
+            if (generation != trashLoad) return@launch
+            val items = scan.items
+            appTrashRecordByUri = scan.records
+            updateTrashScopeNote(scan.unresolved || cleanupResult.failedCount > 0)
             trashItems = items
             selectedPaths.retainAll(items.map { it.path }.toSet())
             if (isSelectionMode && selectedPaths.isEmpty()) {
@@ -356,43 +363,30 @@ class TrashBinActivity : AppCompatActivity() {
         }
     }
 
-    private fun scanTrashItems(): List<MediaItem> {
-        val appTrashItems = scanAppTrashItems()
-        val systemTrashItems = scanSystemTrashItems()
-        if (appTrashItems.isEmpty() && systemTrashItems.isEmpty()) return emptyList()
-        return (appTrashItems + systemTrashItems)
-            .distinctBy { it.path }
-            .sortedByDescending { it.dateModified }
-    }
+    private data class TrashScan(
+        val items: List<MediaItem>,
+        val records: Map<String, TrashBinDatabase.TrashRecord>,
+        val unresolved: Boolean
+    )
 
-    private fun scanAppTrashItems(): List<MediaItem> {
-        val records = TrashBinStore.getTrashedRecords(this)
-        if (records.isEmpty()) {
-            appTrashRecordByUri = emptyMap()
-            return emptyList()
+    private fun scanTrashItems(): TrashScan {
+        val listing = try {
+            TrashBinStore.listing(this)
+        } catch (_: android.database.sqlite.SQLiteException) {
+            TrashBinStore.Listing(emptyList(), true)
         }
-
-        val staleUris = mutableListOf<String>()
         val items = mutableListOf<MediaItem>()
-        val recordMap = mutableMapOf<String, TrashBinDatabase.TrashRecord>()
-
-        records.forEach { record ->
-            val mediaItem = createMediaItemFromRecord(record)
-            if (mediaItem == null) {
-                staleUris.add(record.trashedUri)
-                return@forEach
-            }
-
-            items.add(mediaItem)
-            recordMap[mediaItem.path] = record
+        val records = mutableMapOf<String, TrashBinDatabase.TrashRecord>()
+        for (stored in listing.records) {
+            // Missing permission or storage is not evidence that a file was removed.
+            val record = LocalTrash.forDisplay(stored) ?: continue
+            val item = createMediaItemFromRecord(record) ?: continue
+            items.add(item)
+            records[item.path] = record
         }
-
-        if (staleUris.isNotEmpty()) {
-            TrashBinStore.removeTrashedUris(this, staleUris)
-        }
-
-        appTrashRecordByUri = recordMap
-        return items
+        val unresolved = listing.unresolved || records.size != listing.records.size
+        items += scanSystemTrashItems()
+        return TrashScan(items.distinctBy { it.path }.sortedByDescending { it.dateModified }, records, unresolved)
     }
 
     private fun createMediaItemFromRecord(record: TrashBinDatabase.TrashRecord): MediaItem? {
@@ -564,9 +558,7 @@ class TrashBinActivity : AppCompatActivity() {
 
     private fun createMediaItemFromFile(file: File): MediaItem? {
         val extension = file.extension.lowercase()
-        val isVideo = videoExtensions.contains(extension)
-        val isImage = imageExtensions.contains(extension)
-        if (!isVideo && !isImage) return null
+        if (!LocalTrash.supported(file)) return null
 
         return MediaItem(
             id = MediaItem.NO_MEDIASTORE_ID,
@@ -734,7 +726,6 @@ class TrashBinActivity : AppCompatActivity() {
 
         val record = getAppTrashRecord(mediaItem)
         if (record == null) {
-            TrashBinStore.removeTrashedUri(this, mediaItem.path)
             loadTrashItems()
             return
         }
@@ -747,7 +738,6 @@ class TrashBinActivity : AppCompatActivity() {
 
         val parent = trashedFile.parentFile
         if (!trashedFile.exists() || parent == null) {
-            TrashBinStore.removeTrashedUri(this, record.trashedUri)
             loadTrashItems()
             return
         }
@@ -756,19 +746,21 @@ class TrashBinActivity : AppCompatActivity() {
         val targetFile = File(parent, originalName)
 
         if (!targetFile.exists()) {
-            restoreSingleLocalItem(record, trashedFile, targetFile, overwriteExisting = false)
+            restoreSingleLocalItem(record, targetFile)
             return
         }
 
+        val existing = LocalTrash.stamp(targetFile)
         android.app.AlertDialog.Builder(this)
             .setTitle(R.string.file_conflict_title)
             .setMessage(R.string.file_conflict_message)
             .setPositiveButton(R.string.overwrite) { _, _ ->
-                restoreSingleLocalItem(record, trashedFile, targetFile, overwriteExisting = true)
+                if (existing != null) restoreSingleLocalItem(record, targetFile, existing)
+                else android.widget.Toast.makeText(this, R.string.error, android.widget.Toast.LENGTH_SHORT).show()
             }
             .setNeutralButton(R.string.use_new_name) { _, _ ->
                 val nonConflictFile = findAvailableFileName(parent, originalName)
-                restoreSingleLocalItem(record, trashedFile, nonConflictFile, overwriteExisting = false)
+                restoreSingleLocalItem(record, nonConflictFile)
             }
             .setNegativeButton(R.string.cancel, null)
             .showThemed()
@@ -786,17 +778,13 @@ class TrashBinActivity : AppCompatActivity() {
 
     private fun restoreSingleLocalItem(
         record: TrashBinDatabase.TrashRecord,
-        trashedFile: File,
         targetFile: File,
-        overwriteExisting: Boolean
+        replaceKey: String? = null
     ) {
         lifecycleScope.launch {
             val oldReference = record.trashedUri
             val success = withContext(Dispatchers.IO) {
-                if (!trashedFile.exists()) return@withContext false
-                if (overwriteExisting && targetFile.exists() && !targetFile.delete()) return@withContext false
-                if (targetFile.exists()) return@withContext false
-                trashedFile.renameTo(targetFile)
+                LocalTrash.restore(record, targetFile, replaceKey)
             }
 
             if (success) {
@@ -833,7 +821,7 @@ class TrashBinActivity : AppCompatActivity() {
         preferredName: String
     ): Uri? {
         val uri = runCatching { Uri.parse(trashedUriString) }.getOrNull() ?: return null
-        if (uri.scheme != "content") return null
+        if (!isTrashedDocument(uri)) return null
 
         try {
             val restored = android.provider.DocumentsContract.renameDocument(
@@ -895,14 +883,13 @@ class TrashBinActivity : AppCompatActivity() {
     private fun deleteSingleTrashedItem(mediaItem: MediaItem) {
         val record = getAppTrashRecord(mediaItem)
         if (record == null) {
-            TrashBinStore.removeTrashedUri(this, mediaItem.path)
             loadTrashItems()
             return
         }
 
         lifecycleScope.launch {
             val deleted = withContext(Dispatchers.IO) {
-                deleteTrashedReference(record.trashedUri)
+                deleteTrashedReference(record)
             }
 
             if (deleted) {
@@ -917,15 +904,17 @@ class TrashBinActivity : AppCompatActivity() {
         }
     }
 
-    private fun deleteTrashedReference(reference: String): Boolean {
+    private fun deleteTrashedReference(record: TrashBinDatabase.TrashRecord): Boolean {
+        val reference = record.trashedUri
         val localFile = resolveLocalFileFromReference(reference)
         if (localFile != null) {
-            return !localFile.exists() || localFile.delete()
+            val key = record.observedStamp ?: return false
+            return LocalTrash.delete(reference, key)
         }
 
         val uri = runCatching { Uri.parse(reference) }.getOrNull() ?: return false
         if (uri.scheme != "content") return false
-        if (isContentReferenceMissing(reference)) return true
+        if (!isTrashedDocument(uri)) return false
 
         return try {
             if (android.provider.DocumentsContract.isDocumentUri(this, uri)) {
@@ -933,8 +922,6 @@ class TrashBinActivity : AppCompatActivity() {
             } else {
                 contentResolver.delete(uri, null, null) > 0
             }
-        } catch (_: java.io.FileNotFoundException) {
-            true
         } catch (_: Exception) {
             false
         }
@@ -1305,7 +1292,7 @@ class TrashBinActivity : AppCompatActivity() {
 
             if (trashedFile != null) {
                 if (!trashedFile.exists()) {
-                    removedPaths.add(oldReference)
+                    failedCount++
                     return@forEach
                 }
 
@@ -1322,7 +1309,7 @@ class TrashBinActivity : AppCompatActivity() {
                     File(parent, originalName)
                 }
 
-                if (trashedFile.renameTo(target)) {
+                if (LocalTrash.restore(record, target)) {
                     removedPaths.add(oldReference)
                     scannerUpdates.add(ScannerUpdate(oldReference, target.absolutePath))
                 } else {
@@ -1333,8 +1320,6 @@ class TrashBinActivity : AppCompatActivity() {
 
             val restoredUri = restoreContentUriByRename(oldReference, record.originalName)
             if (restoredUri != null) {
-                removedPaths.add(oldReference)
-            } else if (isContentReferenceMissing(oldReference)) {
                 removedPaths.add(oldReference)
             } else {
                 failedCount++
@@ -1353,7 +1338,7 @@ class TrashBinActivity : AppCompatActivity() {
         var failedCount = 0
 
         records.forEach { record ->
-            val removed = deleteTrashedReference(record.trashedUri)
+            val removed = deleteTrashedReference(record)
             if (removed) {
                 removedPaths.add(record.trashedUri)
             } else {
@@ -1381,21 +1366,13 @@ class TrashBinActivity : AppCompatActivity() {
         return File(parent, "$baseName (restored)$extension")
     }
 
-    private fun isContentReferenceMissing(reference: String): Boolean {
-        val uri = runCatching { Uri.parse(reference) }.getOrNull() ?: return false
+    private fun isTrashedDocument(uri: Uri): Boolean {
         if (uri.scheme != "content") return false
         return try {
-            contentResolver.query(
-                uri,
-                arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
-                null,
-                null,
-                null
-            )?.use { cursor ->
-                !cursor.moveToFirst()
-            } ?: true
-        } catch (_: SecurityException) {
-            false
+            contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                null, null, null)?.use { cursor ->
+                cursor.moveToFirst() && cursor.getString(0)?.startsWith(TrashBinStore.TRASH_FILE_PREFIX) == true
+            } == true
         } catch (_: Exception) {
             false
         }

@@ -133,6 +133,8 @@
     <string name="media_deselect_item">Deselect %1$s</string>
     <string name="select_all">Select All</string>
     <string name="clear_selection">Clear Selection</string>
+    <string name="trash_unverified">Some entries could not be verified. Their restore records are kept. Check storage and permissions.</string>
+    <string name="trash_move_pending">The file was moved. Open Trash Bin to verify its restore information.</string>
     <string name="trash_auto_cleaned_count">Auto-cleaned %d expired trash files</string>
     <string name="trash_reindexed_count">Re-indexed %d trash files</string>
 
@@ -222,11 +224,11 @@
     <string name="external_folder_access_cancelled_with_settings_hint">Folder access not granted. Showing current file only. In Settings, you can re-enable Show Folder Access Prompt or grant Full Storage Access.</string>
     <string name="external_folder_access_failed">Failed to load folder from granted access</string>
     <string name="trash_retention_days_title">Trash Retention</string>
-    <string name="trash_retention_days_summary_default">Auto-delete App Trash files older than 30 days</string>
+    <string name="trash_retention_days_summary_default">Auto-delete verified local files in App Trash after 30 days</string>
     <string name="trash_retention_days_summary_disabled">Disabled (manual cleanup for App Trash only)</string>
-    <string name="trash_retention_days_summary_format">Auto-delete App Trash files older than %d days</string>
-    <string name="trash_retention_scope_note_with_system">Retention applies to App Trash only. System Trash is managed by Android and may be shared with other gallery apps.</string>
-    <string name="trash_retention_scope_note_app_only">Retention applies to App Trash only.</string>
+    <string name="trash_retention_days_summary_format">Auto-delete verified local files in App Trash after %d days</string>
+    <string name="trash_retention_scope_note_with_system">Automatic cleanup applies only to verified local files in App Trash. Older entries and documents require manual removal. System Trash is managed by Android and may be shared with other gallery apps.</string>
+    <string name="trash_retention_scope_note_app_only">Automatic cleanup applies only to verified local files in App Trash. Older entries and documents require manual removal.</string>
     <string name="trash_retention_never">Never auto-delete</string>
     <string name="trash_retention_days_1">1 day</string>
     <string name="trash_retention_days_3">3 days</string>
@@ -464,7 +466,7 @@
     <string name="viewer_position_format">%1$d/%2$d</string>
 
     <!-- Trash -->
-    <string name="trash_subtitle_format">%1$d items · deleted after %2$d days</string>
+    <string name="trash_subtitle_format">%1$d items · %2$d-day retention for verified files</string>
     <string name="trash_subtitle_no_retention_format">%d items</string>
     <string name="trash_remain_days_format">%dd left</string>
     <string name="trash_from_label">from %s</string>

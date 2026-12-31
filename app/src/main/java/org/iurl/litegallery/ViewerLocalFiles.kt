@@ -14,7 +14,8 @@ internal data class DeleteOperationResult(
     val userActionIntentSender: android.content.IntentSender? = null,
     val userActionUri: Uri? = null,
     val userActionType: DeleteUserActionType? = null,
-    val favoriteRequest: String? = null
+    val favoriteRequest: String? = null,
+    val pendingLocalTrash: Boolean = false
 )
 
 internal enum class DeleteUserActionType { DELETE_URI, TRASH_URI }

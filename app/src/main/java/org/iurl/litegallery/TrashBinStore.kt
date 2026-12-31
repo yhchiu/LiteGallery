@@ -2,8 +2,7 @@ package org.iurl.litegallery
 
 import android.content.Context
 import android.net.Uri
-import android.provider.DocumentsContract
-import android.provider.OpenableColumns
+import android.database.sqlite.SQLiteException
 import androidx.preference.PreferenceManager
 import java.io.File
 
@@ -31,14 +30,22 @@ object TrashBinStore {
             originalUri = originalUri?.toString(),
             originalName = normalizedOriginalName,
             originalPathHint = originalPathHint,
-            trashedAtMs = trashedAtMs
+            trashedAtMs = trashedAtMs,
+            fileStamp = resolveScannerPath(trashedUri.toString())?.let { LocalTrash.stamp(File(it)) }
         )
-        openDatabase(context).upsertRecord(record)
+        openDatabase(context).insert(record)
     }
 
-    fun getTrashedRecords(context: Context): List<TrashBinDatabase.TrashRecord> {
-        return openDatabase(context).getAllRecords()
+    internal data class Listing(val records: List<TrashBinDatabase.TrashRecord>, val unresolved: Boolean)
+
+    internal fun listing(context: Context): Listing {
+        if (!TrashBinDatabase.hasDatabaseFile(context)) return Listing(emptyList(), false)
+        val db = openDatabase(context)
+        val unresolved = LocalTrash.recover(db)
+        return Listing(db.getAllRecords(), unresolved)
     }
+
+    fun getTrashedRecords(context: Context): List<TrashBinDatabase.TrashRecord> = listing(context).records
 
     fun getTrashedRecord(context: Context, trashedUri: String): TrashBinDatabase.TrashRecord? {
         return openDatabase(context).getRecordByTrashedUri(trashedUri)
@@ -46,17 +53,7 @@ object TrashBinStore {
 
     fun removeTrashedUri(context: Context, trashedUri: String) {
         if (trashedUri.isBlank()) return
-        val database = openDatabase(context)
-        database.removeByTrashedUris(listOf(trashedUri))
-
-        val scannerPath = resolveScannerPath(trashedUri) ?: trashedUri.takeIf { it.startsWith("/") }
-        if (scannerPath.isNullOrBlank()) return
-
-        val matchedRecordUri = database.getAllRecords()
-            .firstOrNull { resolveScannerPath(it.trashedUri) == scannerPath }
-            ?.trashedUri
-            ?: return
-        database.removeByTrashedUris(listOf(matchedRecordUri))
+        openDatabase(context).removeByTrashedUris(listOf(trashedUri))
     }
 
     fun removeTrashedUris(context: Context, trashedUris: Collection<String>) {
@@ -96,32 +93,27 @@ object TrashBinStore {
             return CleanupResult(emptyList(), emptyList(), 0)
         }
 
-        val thresholdMs = nowMs - retentionDays * 24L * 60L * 60L * 1000L
-        val expiredUris = openDatabase(context).getExpiredUris(thresholdMs)
+        return try {
+            cleanupVerifiedFiles(openDatabase(context), nowMs - retentionDays * 86_400_000L)
+        } catch (_: SQLiteException) {
+            // A failed open or migration must not prevent startup or authorize any deletions.
+            CleanupResult(emptyList(), emptyList(), 1)
+        }
+    }
 
+    private fun cleanupVerifiedFiles(db: TrashBinDatabase, thresholdMs: Long): CleanupResult {
         val removedUris = mutableListOf<String>()
         val removedScannerPaths = mutableListOf<String>()
         var failedCount = 0
-
-        expiredUris.forEach { uri ->
-            when (val result = removeTrashedReference(context, uri)) {
-                is RemoveResult.Removed -> {
-                    removedUris.add(uri)
-                    result.scannerPath?.let(removedScannerPaths::add)
-                }
-                is RemoveResult.Missing -> {
-                    removedUris.add(uri)
-                    result.scannerPath?.let(removedScannerPaths::add)
-                }
-                is RemoveResult.Failed -> {
-                    failedCount++
-                }
+        for ((uri, key) in db.expiredFiles(thresholdMs)) {
+            if (LocalTrash.delete(uri, key)) {
+                removedUris.add(uri)
+                resolveScannerPath(uri)?.let(removedScannerPaths::add)
+            } else {
+                failedCount++
             }
         }
-
-        if (removedUris.isNotEmpty()) {
-            openDatabase(context).removeByTrashedUris(removedUris)
-        }
+        db.removeByTrashedUris(removedUris)
 
         return CleanupResult(
             removedUris = removedUris,
@@ -142,78 +134,6 @@ object TrashBinStore {
 
     private fun openDatabase(context: Context): TrashBinDatabase {
         return TrashBinDatabase.getInstance(context.applicationContext)
-    }
-
-    private sealed class RemoveResult(val scannerPath: String?) {
-        class Removed(scannerPath: String? = null) : RemoveResult(scannerPath)
-        class Missing(scannerPath: String? = null) : RemoveResult(scannerPath)
-        class Failed(scannerPath: String? = null) : RemoveResult(scannerPath)
-    }
-
-    private fun removeTrashedReference(context: Context, trashedUriString: String): RemoveResult {
-        if (trashedUriString.isBlank()) return RemoveResult.Missing()
-        val parsedUri = runCatching { Uri.parse(trashedUriString) }.getOrNull()
-        val scannerPath = resolveScannerPath(trashedUriString)
-
-        if (parsedUri == null || parsedUri.scheme.isNullOrBlank()) {
-            val file = File(trashedUriString)
-            return when {
-                !file.exists() -> RemoveResult.Missing(file.absolutePath)
-                file.delete() -> RemoveResult.Removed(file.absolutePath)
-                else -> RemoveResult.Failed(file.absolutePath)
-            }
-        }
-
-        return when (parsedUri.scheme) {
-            "file" -> {
-                val path = parsedUri.path
-                if (path.isNullOrBlank()) {
-                    RemoveResult.Missing()
-                } else {
-                    val file = File(path)
-                    when {
-                        !file.exists() -> RemoveResult.Missing(file.absolutePath)
-                        file.delete() -> RemoveResult.Removed(file.absolutePath)
-                        else -> RemoveResult.Failed(file.absolutePath)
-                    }
-                }
-            }
-            "content" -> {
-                if (isContentUriMissing(context, parsedUri)) return RemoveResult.Missing(scannerPath)
-
-                try {
-                    val deleted = if (DocumentsContract.isDocumentUri(context, parsedUri)) {
-                        DocumentsContract.deleteDocument(context.contentResolver, parsedUri)
-                    } else {
-                        context.contentResolver.delete(parsedUri, null, null) > 0
-                    }
-                    if (deleted) RemoveResult.Removed(scannerPath) else RemoveResult.Failed(scannerPath)
-                } catch (_: SecurityException) {
-                    RemoveResult.Failed(scannerPath)
-                } catch (_: Exception) {
-                    RemoveResult.Failed(scannerPath)
-                }
-            }
-            else -> RemoveResult.Failed(scannerPath)
-        }
-    }
-
-    private fun isContentUriMissing(context: Context, uri: Uri): Boolean {
-        return try {
-            context.contentResolver.query(
-                uri,
-                arrayOf(OpenableColumns.DISPLAY_NAME),
-                null,
-                null,
-                null
-            )?.use { cursor ->
-                !cursor.moveToFirst()
-            } ?: true
-        } catch (_: SecurityException) {
-            false
-        } catch (_: Exception) {
-            false
-        }
     }
 
     data class CleanupResult(

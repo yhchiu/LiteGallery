@@ -133,6 +133,8 @@
     <string name="media_deselect_item">取消选择 %1$s</string>
     <string name="select_all">全选</string>
     <string name="clear_selection">清除选择</string>
+    <string name="trash_unverified">部分项目无法核对，已保留还原记录。请检查存储设备和权限。</string>
+    <string name="trash_move_pending">文件已移动，请打开垃圾桶核对还原信息。</string>
     <string name="trash_auto_cleaned_count">已自动清理 %d 个过期垃圾桶文件</string>
     <string name="trash_reindexed_count">已重新索引 %d 个垃圾桶文件</string>
 
@@ -222,11 +224,11 @@
     <string name="external_folder_access_cancelled_with_settings_hint">未授予文件夹访问，仅显示当前文件。你可以在设置页重新开启“显示文件夹授权提示”或授予“完整存储访问”。</string>
     <string name="external_folder_access_failed">无法从已授权文件夹加载列表</string>
     <string name="trash_retention_days_title">垃圾桶保留天数</string>
-    <string name="trash_retention_days_summary_default">自动删除超过 30 天的 App 垃圾桶文件</string>
+    <string name="trash_retention_days_summary_default">自动删除 App 垃圾桶中超过 30 天且可核对的本地文件</string>
     <string name="trash_retention_days_summary_disabled">停用（仅手动清理 App 垃圾桶）</string>
-    <string name="trash_retention_days_summary_format">自动删除超过 %d 天的 App 垃圾桶文件</string>
-    <string name="trash_retention_scope_note_with_system">保留天数仅适用于 App 垃圾桶。系统垃圾桶由 Android 管理，并且可能与其他相册 App 共享。</string>
-    <string name="trash_retention_scope_note_app_only">保留天数仅适用于 App 垃圾桶。</string>
+    <string name="trash_retention_days_summary_format">自动删除 App 垃圾桶中超过 %d 天且可核对的本地文件</string>
+    <string name="trash_retention_scope_note_with_system">只有可核对的 App 垃圾桶本地文件会自动清理。旧记录及文档需手动移除。系统垃圾桶由 Android 管理，并且可能与其他相册 App 共享。</string>
+    <string name="trash_retention_scope_note_app_only">只有可核对的 App 垃圾桶本地文件会自动清理。旧记录及文档需手动移除。</string>
     <string name="trash_retention_never">不自动删除</string>
     <string name="trash_retention_days_1">1 天</string>
     <string name="trash_retention_days_3">3 天</string>
@@ -464,7 +466,7 @@
     <string name="viewer_position_format">%1$d/%2$d</string>
 
     <!-- Trash -->
-    <string name="trash_subtitle_format">%1$d 个项目 · %2$d 天后删除</string>
+    <string name="trash_subtitle_format">%1$d 个项目 · 已核对的文件保留 %2$d 天</string>
     <string name="trash_subtitle_no_retention_format">%d 个项目</string>
     <string name="trash_remain_days_format">剩 %d 天</string>
     <string name="trash_from_label">来自 %s</string>
