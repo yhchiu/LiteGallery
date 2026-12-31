@@ -1,6 +1,8 @@
 # LiteGallery handoff for the next AI agent
 
-Last updated 2026-12-31, Asia/Taipei. The user is shutting down the development machine. No long-running acceptance test is in progress. Continue in Traditional Chinese with the user. This document is in English by request.
+2026-12-31, Asia/Taipei. Continue in Traditional Chinese with the user. This document is in English by request.
+
+**Follow-up after the original handoff.** The user chose to proceed with implementation and schedule longer validation by Git revision. Read the [revision matrix](performance-validation-backlog.md) and [selection report](../media-selection.md) first. Phase 04 now includes selection, bounded sharing and batch favorites. The next implementation step is 04D, recoverable batch trash. Validate on disposable media before enabling the action. Phase 03 acceptance remains open. An earlier bundle, APK or remote tracking branch can predate these commits. Check the latest code hash in the matrix before resuming.
 
 ## Recover the correct checkout first
 
@@ -31,18 +33,19 @@ If either ancestry check fails, locate the transferred checkout before changing 
 | `cb938f0` | Viewer favorite controls and Home collection |
 | `fe63041` | Pre-grid reference revision and performance report |
 | `0de76e5` | Local album and search badges, menu, undo and regression tests |
-| `8ac73c2` | Latest acceptance notes, raw measurements and updated plans |
+| `8ac73c2` | Grid acceptance notes, raw measurements and updated plans |
+| `4541429` | Phase 04 selection, verified sharing and batch favorites including follow-up safeguards |
 
-## Resume Phase 03, item 4C
+## Deferred Phase 03 acceptance, item 4C
 
-Start with the [roadmap and shared gates](2026-12-28-roadmap.md), [Favorites checklist](2026-12-28-03-favorites.md), [latest report](../favorite-grid.md) and [91 raw samples including warmups](../favorite-grid-performance.csv). Items 1, 2A, 2B, 3A, 3B, 4A and 4B are complete. **4C remains open.** Source expansion in 2C, backup evaluation and rollback checks also remain open. The recommended next work is acceptance, followed by [Phase 04 selection and batch actions](2026-12-28-04-selection-and-batch-actions.md).
+Start with the [roadmap and shared gates](2026-12-28-roadmap.md), [Favorites checklist](2026-12-28-03-favorites.md), [latest report](../favorite-grid.md) and [91 raw samples including warmups](../favorite-grid-performance.csv). Items 1, 2A, 2B, 3A, 3B, 4A and 4B are complete. **4C remains open.** Source expansion in 2C, backup evaluation and rollback checks also remain open.
 
 1. [ ] Verify the checkout, test host, device serial, fixture counts, permissions and matching app/test APKs. Run the two grid smoke tests below before a long run.
 2. [ ] Compare sustained browsing and search for equal durations with 0, 100, 10,000 and 100,000 favorites on 100,000 local photos. Start with a short rehearsal. Repeat with a 30-minute observation window per workload and a low-memory profile. Record PSS, Java/native heap, GC, descriptors, retained activities and snapshots during use and after leaving. Track wrong thumbnails, stale stars, crashes, ANRs and OOMs. Investigate growth across repeated cycles. Keep forced GC and heap dumps outside timed scrolling.
 3. [ ] Repeat Home Favorites opening for all four sizes. Report distributions of first submission, first usable thumbnail and final sorted list separately. The previous collection-size check was one sample per size. Recheck short and long normal album scrolling on a physical device where available. Keep the mixed 10,000-favorite finding visible.
 4. [ ] Compare first index creation against `fe63041` from equivalent clean snapshots. Separate pre-granted and interactive permission flows. The isolated `firstIndex` test builds its own Room instance and bypasses the production singleton open callback. Include a real fresh-install run to capture that cost. Collect at least five runs per condition for median and at least twenty for formal P95.
 5. [ ] Cover real video favorites through Viewer, album, search, Home, undo, playback return, rename, trash, restore and permanent deletion. Check the database, file identity and UI after each operation. Run video-only Home search separately. Exercise permission narrowing and recovery, multiple volumes and provider-specific restore IDs without broadening the current identity rules.
-6. [ ] Update the reports, raw samples and checklist with commands, revision, fixture, failures and limitations. Keep gates open where evidence is missing. Commit independently verified changes. Reserve long press for Phase 04 and represent select-all with exceptions.
+6. [ ] Update the reports, raw samples and checklist with commands, revision, fixture, failures and limitations. Keep gates open where evidence is missing. Commit independently verified changes.
 
 ## Machine and test environment
 

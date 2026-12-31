@@ -4,7 +4,13 @@
 
 **首版支援本機相簿、搜尋結果及我的最愛。全選範圍是使用者確認時、已完整載入的篩選結果。** 首版做分享、加入／移出最愛及移至垃圾桶。排除永久刪除、NAS、跨頁長期保留選取，以及直接對尚未載入的結果執行操作。複製、移動與批次改名另交付。
 
-## 現況與選案
+## 2026-12-31 進度
+
+已接入 [本機多選、分享與批次收藏](../media-selection.md)。對照版本與量測方法見[集中效能驗收待辦](performance-validation-backlog.md)。04D 批次垃圾桶尚未開放。
+
+目前沿用 MediaGridPresenter 的快速捲動和 FavoriteOptionsView，三種項目版面已有 48 dp 入口。模式內停用排序、分組和搜尋，旋轉重建時清除選取。收藏沿用 03 已驗證的單一主要儲存區，執行前只顯示件數與批次限制，逐批核對項目。範圍不明時先重新整理。分享要求可查證的 MediaStore URI，無法核對任一筆即整次停止。
+
+## 規劃時的現況與選案
 
 - [MediaAdapter](../../app/src/main/java/org/iurl/litegallery/MediaAdapter.kt) 已有長按、選取判斷和局部更新，但 `notifySelectionChanged` 會使用延遲建立的全列表路徑索引。[GroupedMediaAdapter](../../app/src/main/java/org/iurl/litegallery/GroupedMediaAdapter.kt) 點擊會轉成實際 `mediaIndex`，仍缺等效多選。標題、快速捲動位置和媒體序號不能混用。
 - [TrashBinActivity](../../app/src/main/java/org/iurl/litegallery/TrashBinActivity.kt) 全選收集所有路徑，執行時再篩選出清單。沿用簡單，卻讓全選成本隨媒體總數增加。[FolderDisplayBuilder](../../app/src/main/java/org/iurl/litegallery/FolderDisplayBuilder.kt) 已有篩選後的媒體序列及數量、容量和影片統計，可避免重算。
@@ -45,11 +51,21 @@
 
 ## 實作清單與測試
 
-- [ ] **A　選取核心**。新增 `MediaSelection.kt`、`SelectionScope.kt`、`MediaSelectionTest.kt`。用小清單窮舉與亂數比對參考集合，覆蓋重複切換、全選例外、未知大小、全排除及超過 4 GiB。以十萬項驗證全選不遍歷清單。
-- [ ] **B　共用 UI**。修改 `FolderDisplayBuilder.kt`、兩個 Adapter、`FolderViewActivity.kt`、`GlobalSearchResultsActivity.kt` 及三種 item 版面。沿用 03 的 presenter，新增 `GridSelectionController.kt`、`GridFastScrollController.kt` 及操作選單。測有無分組、快捲、旋轉、篩選、返回、快照到期和讀屏。檢查選取更新不啟動縮圖重載或全量路徑索引。
-- [ ] **C　分享與收藏**。從 `MediaViewerActivity.kt` 抽 `MediaShareRequestBuilder.kt`，新增 `BatchActionRunner.kt`。測混合媒體、URI 過長、無接收端、取消、重複加入和收藏頁移出全選。單張 Viewer 流程不得退步。
+- [x] **A　選取核心**。新增 `MediaSelection.kt`、`SelectionScope.kt`、`MediaSelectionTest.kt`。用小清單窮舉與亂數比對參考集合，覆蓋重複切換、全選例外、未知大小、全排除及超過 4 GiB。以十萬項驗證全選不遍歷清單。
+- [x] **B　共用 UI**。一般、分組、列表及詳細列表使用相同選取狀態。完成快捲、篩選、組態重建、返回、完整結果和版本失效的功能測試。
+- [ ] **B 補驗**。真機 TalkBack、窄螢幕、大字體、選取期間改授權，以及縮圖請求和路徑索引配置量測。
+- [x] **C1　分享請求**。抽出 MediaShareRequestBuilder，驗證混合 MIME、唯讀權限、URI 身分、件數與序列化上限。測試不發送給第三方。
+- [x] **C2　批次收藏**。接入 BatchActionRunner。測確認與取消、搜尋加入、全選排除後跨批移出、重試、部分項目不可處理和交易失敗。
+- [ ] **C 補驗**。單張 Viewer 分享、混合影片實際接收、無接收端、分享取消、裝置上收藏執行中取消及低空間。
 - [ ] **D　垃圾桶最後接入**。抽 `MediaTrashExecutor.kt`，串接 `TrashBinStore.kt`、03 變更流程及授權。新增 `BatchActionsTest.kt`。在可拋棄資料測額外插入、改名、撤權、部分成功、第二批拒絕、程序中斷及還原。核對每項身分與磁碟，誤刪和重複動作均為 0。
 - [ ] **E　容量與回退**。對 1k 至 100k 記錄全選至首個正確畫面時間、主執行緒分配、PSS、GC、每批耗時與峰值 URI 數。固定可見列時全選不新增隨 N 線性成長的物件，未用功能符合[共用門檻](2026-12-28-roadmap.md)。異常可分別停用批次動作或整個模式，保留單張入口和已成功紀錄。
+
+### 04D 接入前要處理的差異
+
+- [ ] **系統確認的生命週期**　目前 `GridSelectionController.onStop` 會退出多選並取消工作。系統確認可能觸發同一事件。新增獨立的在途請求狀態，由 Activity 接回結果。停止時取消未發出的批次，已發出的那一批仍須核對。重建時只接回請求識別和必要的有限狀態，勿重建全選或重發請求。
+- [ ] **可還原範圍**　先接 API 30 起已驗證的 MediaStore 路徑，使用 `createTrashRequest(..., true)`。Viewer 的 `performDelete` 包含永久刪除分支，批次入口只能走可還原流程。App 私有垃圾桶另驗同名衝突、記錄寫入失敗與移回原處，通過後再接。
+- [ ] **每批獨立核對**　現有 `FavoriteMediaChanges.prepare` 搭配 `MediaChangeAction.TRASH` 處理在庫收藏。`prepareTrash` 處理已在垃圾桶的項目，適用於還原或清除。用 `attach` 和 `finishRequest` 連結該批。無收藏的媒體沒有這筆日誌，也要查詢含垃圾桶的 MediaStore 結果，按完整身分及 `IS_TRASHED` 核實。只有系統回傳成功仍不足以計數。
+- [ ] **來源變動**　每一批都可能改變 MediaStore 世代及收藏版本。區分已確認的自有異動與外部變更。第二批送出前再核對原選取身分、授權和來源，無法歸因時停止並更新清單。以 101 項、第二次拒絕、插入同名新檔及還原驗證，保留拒絕項且新增項全程不受影響。
 
 ## 後續交付　複製、移動與重新命名
 

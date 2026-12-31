@@ -31,7 +31,7 @@ Both editions share all local-gallery functionality; only the optional network-s
 
 ## Privacy First
 
-**The Core edition is built so your data can never leave the device:**
+**The Core edition works offline.**
 - ✅ **No internet permission** - The Core build declares no `INTERNET` permission, so it cannot make network connections
 - ✅ **No background services** - No sneaky background activities
 - ✅ **Only storage permissions** - We only access what's necessary to show your media
@@ -39,7 +39,7 @@ Both editions share all local-gallery functionality; only the optional network-s
 - ✅ **No data collection** - Your browsing history stays on your device. Settings exports exclude saved positions and the switch that enables them.
 - ✅ **Offline-only** - Works completely offline, no server connections ever
 
-**All your photos and videos stay on your device, always.**
+When you choose **Share**, Android grants the receiving app temporary read access to the selected media. The receiving app can save a copy or send it elsewhere.
 
 > The **Plus** edition adds opt-in SMB / NFS network-share support and therefore requests the `INTERNET` permission. If a verifiable network-free build matters to you, use **Core**.
 
@@ -50,6 +50,11 @@ Both editions share all local-gallery functionality; only the optional network-s
 - **Multiple view modes** - Switch between Grid, List, and Detailed views
 - **Flexible sorting** - Sort by date or name, in ascending or descending order
 - **Fast media scanning** - Quickly scan and display all your media files
+
+### Select, share and favorite local media
+Long-press a photo or video, or choose **Select items** in a local album, search results or Favorites. Once all results load, **Select all** covers the current filtered list. Tap individual items to exclude them. The toolbar shows the count and size. Leaving the screen or rotating clears the selection.
+
+Share up to 100 verified items at once. If Android cannot verify every item or the request is too large, refresh the list or choose fewer items. On Android 11 and later, you can also add or remove favorites in batches on a single primary storage volume with verified access. Cancelling keeps completed batches. Removing favorites leaves the files in place.
 
 ### Remember where you stopped
 On Android 11 or later, open **Settings → Display Settings → Remember position in each folder**. This is off by default. It works in indexed local folders on a single primary storage volume with full access to photos or videos. After you scroll and let the view settle, the app saves the first visible item when you leave. Touching the grid cancels a pending jump.
