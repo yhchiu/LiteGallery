@@ -54,7 +54,7 @@ internal class BatchActionRunner(
         }
 
         /** At most one query per media type per batch, always on the verified primary volume. */
-        private fun verifyPrimary(resolver: ContentResolver, rows: List<MediaIndexEntity>): Set<String> {
+        internal fun verifyPrimary(resolver: ContentResolver, rows: List<MediaIndexEntity>): Set<String> {
             val verified = HashSet<String>()
             for ((type, items) in rows.groupBy { it.mediaType }) {
                 val uri = if (type == MEDIA_INDEX_TYPE_VIDEO) {
@@ -64,12 +64,15 @@ internal class BatchActionRunner(
                 val args = byId.keys.map { it.toString() }.toTypedArray()
                 val where = MediaColumns._ID + " IN (" + args.joinToString(",") { "?" } + ")"
                 val columns = arrayOf(MediaColumns._ID, MediaColumns.DATA, MediaColumns.DATE_MODIFIED,
-                    MediaColumns.SIZE, MediaColumns.GENERATION_ADDED)
+                    MediaColumns.SIZE, MediaColumns.GENERATION_ADDED, MediaColumns.IS_PENDING,
+                    MediaColumns.IS_TRASHED, MediaColumns.VOLUME_NAME)
                 checkNotNull(resolver.query(uri, columns, where, args, null)).use { cursor ->
                     while (cursor.moveToNext()) {
                         val row = byId[cursor.getLong(0)] ?: continue
                         if (row.path == cursor.getString(1) && row.dateModifiedMs / 1000L == cursor.getLong(2) &&
-                            row.sizeBytes == cursor.getLong(3) && row.generationAdded == cursor.getLong(4)) {
+                            row.sizeBytes == cursor.getLong(3) && row.generationAdded == cursor.getLong(4) &&
+                            !cursor.isNull(5) && cursor.getInt(5) == 0 && !cursor.isNull(6) && cursor.getInt(6) == 0 &&
+                            cursor.getString(7) == MediaStore.VOLUME_EXTERNAL_PRIMARY) {
                             verified.add(row.path)
                         }
                     }

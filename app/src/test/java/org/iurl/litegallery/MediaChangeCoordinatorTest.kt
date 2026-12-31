@@ -40,6 +40,70 @@ class MediaChangeCoordinatorTest {
     private fun cover(key: FavoriteIdentity) =
         checkNotNull(FolderCoverRef.create(key.volumeName, key.mediaStoreId, key.generationAdded, key.sourceVersion)).encode()
 
+    @Test fun trashBatchIsBoundToOneRequestAndKeepsUnverifiedRowsPending() = runBlocking {
+        val keys = (1L..99L).map { photo.copy(mediaStoreId = it) } + video.copy(mediaStoreId = 100L)
+        favorites.insertBatch(keys.dropLast(1).map { FavoriteEntity(it, 400) })
+        assertTrue(changes.prepareTrashBatch("first", keys))
+        assertEquals(1L, db.favoriteRevision.get())
+        assertEquals(64, dao.awaiting("first", "").size)
+        assertFalse(changes.settleTrashBatch("other", keys.associateWith { true }))
+        assertTrue(changes.settleTrashBatch("first", keys.drop(1).associateWith { it.mediaStoreId % 2L == 0L }))
+        assertEquals(2L, db.favoriteRevision.get())
+        assertEquals(keys.first(), dao.unresolved("").single().source)
+        assertEquals("pending", find(keys.first())?.state)
+        assertEquals("trash", find(keys[1])?.state)
+        assertEquals("active", find(keys[2])?.state)
+        assertNull(find(keys.last()))
+        assertTrue(changes.settleTrashBatch("first", mapOf(keys.first() to false)))
+        assertTrue(changes.prepareTrashBatch("second", listOf(keys.first())))
+        assertFalse(changes.settleTrashBatch("first", mapOf(keys.first() to true)))
+        assertEquals("pending", find(keys.first())?.state)
+        assertTrue(changes.settleTrashBatch("second", mapOf(keys.first() to false)))
+        assertEquals(400L, find(keys.first())?.addedAtMs)
+        assertTrue(dao.unresolved("").isEmpty())
+    }
+
+    @Test fun invalidFavoriteRollsBackAllTrashPreparationAndPublishesNothing() = runBlocking {
+        favorites.insert(original)
+        favorites.insert(FavoriteEntity(video, 2000))
+        try {
+            changes.prepareTrashBatch("bad", listOf(photo, video.copy(sizeBytes = 80)))
+            fail("Expected identity conflict")
+        } catch (_: IllegalStateException) {
+            assertEquals(original, find(photo))
+            assertTrue(dao.unresolved("").isEmpty())
+            assertEquals(0L, db.favoriteRevision.get())
+        }
+    }
+
+    @Test fun trashResultRequiresAllIdentitiesAndExplainedGenerationsForContinuation() {
+        val batch = TrashBatch("token", listOf(photo, video), LocalMediaAccess.MEDIA, 450, 104, 100)
+        val restored = TrashBatch.restore(batch.save())
+        assertEquals(batch.keys, restored.keys)
+        assertEquals(batch.source, restored.source)
+        assertEquals(100, restored.previous)
+        val observed = mapOf(photo to MediaTrashExecutor.Observed(true, 451),
+            video to MediaTrashExecutor.Observed(true, 452))
+        val ok = MediaTrashExecutor.summarize(restored, true, observed, 452)
+        assertEquals(MediaTrashExecutor.Outcome(102, 0, 0, 2, 452), ok)
+        assertNull(MediaTrashExecutor.summarize(restored, true, observed, 453).nextGeneration)
+        assertNull(MediaTrashExecutor.summarize(restored, true, observed, 450).nextGeneration)
+        assertNull(MediaTrashExecutor.summarize(restored, false, observed, 452).nextGeneration)
+        assertEquals(MediaTrashExecutor.Outcome(101, 0, 1, 2),
+            MediaTrashExecutor.summarize(restored, true, observed - photo, 452))
+        assertEquals(MediaTrashExecutor.Outcome(101, 1, 0, 2),
+            MediaTrashExecutor.summarize(restored, true, observed + (photo to MediaTrashExecutor.Observed(false, 451)), 452))
+        assertThrows(IllegalArgumentException::class.java) {
+            TrashBatch("token", listOf(photo, photo), LocalMediaAccess.MEDIA, 450, 2, 0)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            TrashBatch("token", listOf(photo), LocalMediaAccess.LIMITED, 450, 1, 0)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            TrashBatch("token", (1L..101).map { photo.copy(mediaStoreId = it) }, LocalMediaAccess.MEDIA, 450, 101, 0)
+        }
+    }
+
     @Test fun nonFavoriteCreatesNoJournalOrRevision() = runBlocking {
         assertNull(changes.prepare(photo, MediaChangeAction.RENAME))
         assertTrue(dao.unresolved("").isEmpty())

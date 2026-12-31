@@ -56,6 +56,59 @@ internal class MediaChangeCoordinator(private val db: MediaIndexDatabase) {
         return request
     }
 
+    /** Mark only the matching favorites in a verified system trash request, atomically. */
+    suspend fun prepareTrashBatch(request: String, keys: List<FavoriteIdentity>): Boolean {
+        require(keys.size in 1..MediaTrashExecutor.LIMIT && request.isNotEmpty())
+        val version = keys.first().sourceVersion
+        require(keys.all { it.volumeName == "external_primary" && it.sourceVersion == version })
+        var publish: (() -> Unit)? = null
+        db.withTransaction {
+            val now = System.currentTimeMillis()
+            for ((type, group) in keys.groupBy { it.mediaType }) {
+                val rows = dao.candidates(version, type, group.map { it.mediaStoreId })
+                    .associateBy { it.identity.mediaStoreId to it.identity.generationAdded }
+                for (key in group) {
+                    val row = rows[key.mediaStoreId to key.generationAdded] ?: continue
+                    check(row.identity == key && row.state == "active" && row.trashKey == null)
+                    dao.insert(PendingMediaChange(session + UUID.randomUUID(), MediaChangeAction.TRASH,
+                        now, request, key))
+                    check(dao.update(row.copy(state = "pending")) == 1)
+                    if (publish == null) publish = db.favoriteChange(true)
+                }
+            }
+        }
+        publish?.invoke()
+        return publish != null
+    }
+
+    /** Missing observations stay pending for recovery. A late result cannot settle a newer request. */
+    suspend fun settleTrashBatch(request: String, observed: Map<FavoriteIdentity, Boolean>): Boolean {
+        require(observed.size <= MediaTrashExecutor.LIMIT && request.isNotEmpty())
+        var publish: (() -> Unit)? = null
+        db.withTransaction {
+            var after = ""
+            while (true) {
+                val batch = dao.awaiting(request, after)
+                if (batch.isEmpty()) break
+                for (change in batch) {
+                    check(change.action == MediaChangeAction.TRASH)
+                    val key = change.source
+                    val trashed = observed[key] ?: continue
+                    val row = checkNotNull(favorite(key))
+                    check(row.identity == key && row.state == "pending" && row.trashKey == null)
+                    val next = if (trashed) row.copy(state = "trash", trashKey = key.trashKey())
+                        else row.copy(state = "active")
+                    check(dao.update(next) == 1)
+                    check(dao.complete(change.operationId) == 1)
+                    if (publish == null) publish = db.favoriteChange(true)
+                }
+                after = batch.last().operationId
+            }
+        }
+        publish?.invoke()
+        return publish != null
+    }
+
     suspend fun resolve(change: PendingMediaChange, outcome: Outcome): Boolean {
         val key = change.source
         var publish: (() -> Unit)? = null
