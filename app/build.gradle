@@ -40,9 +40,11 @@ android {
     buildTypes {
         debug {
             enableUnitTestCoverage true
+            buildConfigField "boolean", "PERF_TRACE", "true"
         }
 
         release {
+            buildConfigField "boolean", "PERF_TRACE", "false"
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
@@ -50,6 +52,7 @@ android {
 
         benchmark {
             initWith release
+            buildConfigField "boolean", "PERF_TRACE", "true"
             signingConfig signingConfigs.debug
             debuggable false
             matchingFallbacks = ['release']

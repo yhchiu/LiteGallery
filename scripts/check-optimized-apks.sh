@@ -32,6 +32,16 @@ for edition in core plus; do
     else
       grep -Fq 'android.permission.INTERNET' <<<"$permissions"
     fi
+    python3 - "$apk" "$type" <<'PYTHON'
+import sys
+import zipfile
+
+with zipfile.ZipFile(sys.argv[1]) as apk:
+    dex = [apk.read(name) for name in apk.namelist() if name.endswith(".dex")]
+    for label in (b"GalleryIndex", b"GalleryBatch", b"GalleryThumbnail", b"gallery.trace"):
+        if not dex or any(label in code for code in dex) != (sys.argv[2] == "benchmark"):
+            raise SystemExit(f"Unexpected performance marker configuration in {sys.argv[1]}")
+PYTHON
     echo "Verified $variant"
   done
 done

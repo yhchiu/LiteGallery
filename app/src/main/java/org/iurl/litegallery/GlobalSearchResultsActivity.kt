@@ -145,6 +145,7 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         ThemeHelper.captureCustomThemeGeneration(this)
         if (BuildConfig.DEBUG && savedInstanceState != null) intent.removeExtra(DEBUG_HOME_START)
+        if (BuildConfig.PERF_TRACE && savedInstanceState != null) intent.removeExtra(GalleryTrace.EXTRA)
         currentSearchName = savedInstanceState?.getString(EXTRA_NAME_QUERY)
             ?: intent.getStringExtra(EXTRA_NAME_QUERY).orEmpty()
         appliedSearchTitle = currentSearchName.trim()
@@ -698,6 +699,9 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
         }
         val anchor = if ((collection != null || afterTrash) && !scrollToTop) FavoriteAnchor.capture(binding.recyclerView, grid) else null
         val startedAt = prepared?.startedAt ?: SystemClock.elapsedRealtime()
+        val trace = if (BuildConfig.PERF_TRACE) intent.getIntExtra(GalleryTrace.EXTRA, 0) else 0
+        if (trace != 0) intent.removeExtra(GalleryTrace.EXTRA)
+        var firstTrace = trace
         // One monotonic timestamp also identifies the run. Never reuse it on edits or retries.
         val homeStart = if (BuildConfig.DEBUG) intent.getLongExtra(DEBUG_HOME_START, 0L) else 0L
         if (BuildConfig.DEBUG && homeStart > 0L) {
@@ -753,14 +757,18 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
                                 if (generation != displayGeneration) return@collect
                                 indexing.cancel()
                                 binding.folderEyebrowTextView.setText(eyebrow)
-                                if (BuildConfig.DEBUG && event.items.isNotEmpty()) {
-                                    binding.recyclerView.timeFirstThumbnail("searchThumbMs", startedAt, homeStart)
+                                if (BuildConfig.PERF_TRACE && (BuildConfig.DEBUG || firstTrace != 0) && event.items.isNotEmpty()) {
+                                    binding.recyclerView.timeFirstThumbnail("searchThumbMs", startedAt, homeStart, firstTrace)
                                 }
                                 if (anchor != null) return@collect
                                 unfilteredMediaItems = emptyList()
                                 mediaItems = emptyList()
                                 submitLoadingSkeletons(event.items, scrollToTop)
                                 canOpenPartialResults = true
+                                if (BuildConfig.PERF_TRACE && firstTrace != 0) {
+                                    GalleryTrace.finish(GalleryTrace.BATCH, firstTrace)
+                                    firstTrace = 0
+                                }
                                 if (BuildConfig.DEBUG) {
                                     val at = SystemClock.elapsedRealtime()
                                     val home = if (homeStart > 0L) " run=$homeStart homeFirstMs=${at - homeStart}" else ""

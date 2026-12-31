@@ -503,11 +503,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun submitHomeSearchFromView(view: SearchView) {
+        val trace = if (BuildConfig.PERF_TRACE && !folderSearch && hasAnyHomeSearchInput()) {
+            GalleryTrace.start(GalleryTrace.BATCH, GalleryTrace.THUMB)
+        } else 0
         val submittedAt = if (BuildConfig.DEBUG) SystemClock.elapsedRealtime() else 0L
         currentHomeSearchName = view.query?.toString().orEmpty()
         if (folderSearch) {
             filterHomeFolders()
-        } else if (openGlobalSearchResultsIfReady(submittedAt, currentHomeSearchName, currentHomeFilters)) {
+        } else if (openGlobalSearchResultsIfReady(submittedAt, currentHomeSearchName, currentHomeFilters, trace)) {
             // The results window takes focus. Avoid starting an IME transition in the
             // outgoing window as well. Returning here already collapses the search.
             return
@@ -567,7 +570,8 @@ class MainActivity : AppCompatActivity() {
     private fun openGlobalSearchResultsIfReady(
         submittedAt: Long,
         name: String,
-        filters: SearchFilterState
+        filters: SearchFilterState,
+        trace: Int = 0
     ): Boolean {
         if (!HomeSearchQueryFactory.canSubmit(name, filters)) {
             android.widget.Toast.makeText(
@@ -584,6 +588,7 @@ class MainActivity : AppCompatActivity() {
             filters = filters,
             indexedMediaTotalCount = currentHomeIndexedMediaTotalCount
         )
+        if (BuildConfig.PERF_TRACE && trace != 0) intent.putExtra(GalleryTrace.EXTRA, trace)
         if (BuildConfig.DEBUG) intent.putExtra(GlobalSearchResultsActivity.DEBUG_HOME_START, submittedAt)
         folderViewLauncher.launch(intent)
         return true

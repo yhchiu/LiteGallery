@@ -16,5 +16,8 @@ run_case() {
         grep -E 'stack=|\.kt:[0-9]+\)|^FAILURES|^Tests run|INSTRUMENTATION_(CODE|RESULT)' <<<"$result" | head -20 >&2 || true
         return 1
     fi
+    if [[ -n ${GALLERY_SAMPLES:-} ]]; then
+        sed -n "s/^INSTRUMENTATION_STATUS: gallerySample=//p" <<<"$result" >> "$GALLERY_SAMPLES"
+    fi
     echo "Passed $method"
 }

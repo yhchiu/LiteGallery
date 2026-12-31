@@ -479,6 +479,7 @@ class MediaIndexRepository internal constructor(
     }
 
     private suspend fun buildIndex(checkpoint: MediaStoreCheckpoint): MediaStoreCheckpoint {
+        val trace = if (BuildConfig.PERF_TRACE) GalleryTrace.start(GalleryTrace.INDEX) else 0
         val start = SystemClock.elapsedRealtime()
         var build = startBuild(checkpoint.version.orEmpty(), checkpoint.generation, checkpoint.reusable)
         val resumed = build.itemCount
@@ -513,6 +514,7 @@ class MediaIndexRepository internal constructor(
             latest.generation, System.currentTimeMillis())
         publishBuild(build, state, changes) { latest == readMediaStoreCheckpoint() }
         val end = SystemClock.elapsedRealtime()
+        if (BuildConfig.PERF_TRACE) GalleryTrace.finish(GalleryTrace.INDEX, trace)
         if (BuildConfig.DEBUG) android.util.Log.i("IndexPerf",
             "source=store queries=${if (changes == null) 2 else 6} rows=${build.itemCount - resumed} " +
                 "resumed=$resumed total=${dao.getMediaCount()} reconcileMs=${publishStart - readEnd} " +
