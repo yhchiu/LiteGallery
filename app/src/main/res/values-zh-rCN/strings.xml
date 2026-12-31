@@ -666,4 +666,16 @@
     <string name="saved_search_folder_help">请检查媒体权限和存储设备，或重新指定已索引的文件夹。</string>
     <string name="saved_search_change_folder">将“%1$s”的搜索范围改为这个文件夹吗？\n%2$s</string>
     <string name="saved_search_dates">固定修改日期 · %1$s（%2$s）</string>
+
+    <string name="album_library_title">我的相册</string>
+    <string name="album_library_empty">还没有智能相册。选择已保存的搜索条件，再点“显示为智能相册”。</string>
+    <string name="album_library_add">选择已保存的搜索</string>
+    <string name="album_library_error">无法加载相册，请重试。</string>
+    <string name="album_library_options">管理智能相册“%1$s”</string>
+    <string name="smart_album_show">显示为智能相册</string>
+    <string name="smart_album_hide">移除相册快捷方式</string>
+    <string name="smart_album_added">已添加到“我的相册”</string>
+    <string name="smart_album_removed">已移除快捷方式，搜索条件仍保留。</string>
+    <string name="smart_album_delete">要删除“%1$s”的搜索条件和相册快捷方式吗？照片、视频与收藏都会保留。</string>
+    <string name="smart_album_scoped">指定文件夹</string>
 </resources>

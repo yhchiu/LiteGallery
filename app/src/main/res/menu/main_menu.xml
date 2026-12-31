@@ -34,6 +34,11 @@
         app:showAsAction="ifRoom" />
 
     <item
+        android:id="@+id/action_album_library"
+        android:title="@string/album_library_title"
+        app:showAsAction="never" />
+
+    <item
         android:id="@+id/action_saved_searches"
         android:title="@string/saved_searches"
         app:showAsAction="never" />

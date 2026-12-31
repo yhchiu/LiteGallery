@@ -666,4 +666,16 @@
     <string name="saved_search_folder_help">請檢查媒體權限和儲存裝置，或重新指定已索引的資料夾。</string>
     <string name="saved_search_change_folder">將「%1$s」的搜尋範圍改為這個資料夾嗎？\n%2$s</string>
     <string name="saved_search_dates">固定修改日期 · %1$s（%2$s）</string>
+
+    <string name="album_library_title">我的相簿</string>
+    <string name="album_library_empty">還沒有智慧相簿。選擇已儲存的搜尋條件，再點「顯示為智慧相簿」。</string>
+    <string name="album_library_add">選擇已儲存搜尋</string>
+    <string name="album_library_error">無法載入相簿，請再試一次。</string>
+    <string name="album_library_options">管理智慧相簿「%1$s」</string>
+    <string name="smart_album_show">顯示為智慧相簿</string>
+    <string name="smart_album_hide">移除相簿捷徑</string>
+    <string name="smart_album_added">已加入「我的相簿」</string>
+    <string name="smart_album_removed">已移除捷徑，搜尋條件仍保留。</string>
+    <string name="smart_album_delete">要刪除「%1$s」的搜尋條件和相簿捷徑嗎？照片、影片與最愛都會保留。</string>
+    <string name="smart_album_scoped">指定資料夾</string>
 </resources>

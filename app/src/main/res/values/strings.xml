@@ -666,4 +666,16 @@
     <string name="saved_search_folder_help">Check media permissions and storage, or choose another indexed folder.</string>
     <string name="saved_search_change_folder">Use this folder for “%1$s”?\n%2$s</string>
     <string name="saved_search_dates">Fixed modification dates · %1$s (%2$s)</string>
+
+    <string name="album_library_title">My albums</string>
+    <string name="album_library_empty">No smart albums yet. Choose a saved search and tap “Show as smart album”.</string>
+    <string name="album_library_add">Choose a saved search</string>
+    <string name="album_library_error">Unable to load albums. Try again.</string>
+    <string name="album_library_options">Manage smart album “%1$s”</string>
+    <string name="smart_album_show">Show as smart album</string>
+    <string name="smart_album_hide">Remove album shortcut</string>
+    <string name="smart_album_added">Added to My albums</string>
+    <string name="smart_album_removed">Shortcut removed. Your saved search is still available.</string>
+    <string name="smart_album_delete">Delete the saved search “%1$s” and its album shortcut? Photos, videos and favorites will be kept.</string>
+    <string name="smart_album_scoped">One folder</string>
 </resources>

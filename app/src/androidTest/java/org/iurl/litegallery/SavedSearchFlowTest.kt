@@ -4,7 +4,10 @@ import android.app.Activity
 import android.content.Intent
 import android.os.Build
 import android.os.SystemClock
+import android.view.View
 import android.widget.TextView
+import androidx.activity.result.ActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.widget.SearchView
 import androidx.appcompat.widget.Toolbar
 import androidx.recyclerview.widget.RecyclerView
@@ -261,6 +264,165 @@ class SavedSearchFlowTest {
         }
     }
 
+    private fun albumPage(count: Int, position: Int = 0) {
+        waitUi("album page $count") {
+            val screen = resumed() as? AlbumLibraryActivity ?: return@waitUi false
+            val list = screen.findViewById<RecyclerView>(R.id.albumItems)
+            list.isShown && !list.hasPendingAdapterUpdates() && list.adapter?.itemCount == count &&
+                list.findViewHolderForAdapterPosition(position) != null
+        }
+    }
+
+    private fun albumEmpty() {
+        waitUi("no shortcuts") {
+            val screen = resumed() as? AlbumLibraryActivity ?: return@waitUi false
+            val status = screen.findViewById<TextView>(R.id.status)
+            status.isShown && status.text == context.getString(R.string.album_library_empty)
+        }
+    }
+
+    @Test fun albumShortcutLifecycle() = fixture {
+        val rule = SavedSearchDefinition("IMG_00010*.jpg", SearchFilterState(MediaTypeFilter.IMAGES),
+            "name_asc", FolderGroupBy.TYPE).inFolder(folder)
+        val saved = runBlocking { (SavedSearchStore(db).save(title, rule) as SavedSearchStore.Result.Saved).row }
+        ActivityScenario.launch(MainActivity::class.java).use {
+            select()
+            dialogClick(R.string.smart_album_show)
+            waitFor("shown as album") { row()?.showAsAlbum == true }
+            menu(R.string.album_library_title)
+            albumPage(1)
+            onView(withId(R.id.albumSummary)).check(matches(withText(containsString(rule.nameQuery))))
+            onView(withText(containsString(folder))).check(doesNotExist())
+            onView(withId(R.id.albumName)).perform(click())
+            expectTen()
+            main {
+                val search = toolbar()!!.menu.findItem(R.id.action_search).actionView as SearchView
+                search.setQuery("IMG_000100.jpg", true)
+            }
+            waitUi("temporary album search") { singleMatch() }
+            check(row()!!.decode() == rule)
+            menu(R.string.save_search)
+            dialogClick(R.string.saved_search_save)
+            dialogClick(R.string.overwrite)
+            waitFor("edited smart album") { row()?.decode()?.nameQuery == "IMG_000100.jpg" }
+            check(row()?.id == saved.id && row()?.showAsAlbum == true)
+            main { resumed()!!.finish() }
+            albumPage(1)
+            waitUi("updated album description") {
+                resumed()?.findViewById<TextView>(R.id.albumSummary)?.text?.contains("IMG_000100.jpg") == true
+            }
+            onView(withId(R.id.albumOptions)).perform(click())
+            dialogClick(R.string.rename)
+            val renamed = title + "New"
+            nameAndSave(renamed)
+            waitUi("renamed shortcut") {
+                resumed()?.findViewById<TextView>(R.id.albumName)?.text == renamed
+            }
+            onView(withId(R.id.albumOptions)).perform(click())
+            dialogClick(R.string.smart_album_hide)
+            albumEmpty()
+            check(row(renamed)?.id == saved.id && row(renamed)?.showAsAlbum == false)
+            onView(withId(R.id.statusAction)).perform(click())
+            onView(withText(renamed)).inRoot(isDialog()).perform(click())
+            dialogClick(R.string.smart_album_show)
+            albumPage(1)
+            onView(withId(R.id.albumOptions)).perform(click())
+            dialogClick(R.string.delete)
+            check(row(renamed)?.id == saved.id)
+            dialogClick(R.string.delete)
+            albumEmpty()
+            check(row(renamed) == null)
+            main { resumed()!!.finish() }
+            waitUi("back to Home") { resumed() is MainActivity }
+        }
+    }
+
+    @Test fun albumRechecksScopeAndForwardsResultAcrossRecreation() = fixture {
+        val rule = SavedSearchDefinition("IMG_000100.jpg", SearchFilterState(), "date_desc", FolderGroupBy.NONE)
+        val id = runBlocking {
+            dao.insert(SavedSearch(name = title, definitionVersion = 1,
+                definitionJson = SavedSearchCodec.encode(rule.inFolder(folder + "-detached")),
+                showAsAlbum = true, updatedAt = 7))
+        }
+        val intent = AlbumLibraryActivity.createIntent(context, 100_000)
+        ActivityScenario.launch(MainActivity::class.java).use { home ->
+            var returned: ActivityResult? = null
+            home.onActivity {
+                it.activityResultRegistry.register(title, ActivityResultContracts.StartActivityForResult()) { result ->
+                    returned = result
+                }.launch(intent)
+            }
+            albumPage(1)
+            var updated = false
+            main {
+                val list = resumed()!!.findViewById<RecyclerView>(R.id.albumItems)
+                list.adapter!!.registerAdapterDataObserver(object : RecyclerView.AdapterDataObserver() {
+                    override fun onItemRangeChanged(positionStart: Int, itemCount: Int) {
+                        updated = true
+                    }
+                })
+            }
+            onView(withId(R.id.albumName)).perform(click())
+            onView(withText(R.string.saved_search_open)).inRoot(isDialog()).check(doesNotExist())
+            dialogClick(R.string.saved_search_reassign)
+            onView(withText(folder)).inRoot(isDialog()).perform(click())
+            dialogClick(R.string.ok)
+            waitFor("fixed album scope") { row()?.decode() == rule.inFolder(folder) }
+            check(row()?.id == id && row()?.showAsAlbum == true)
+            waitUi("updated scope revision") { updated }
+            albumPage(1)
+            onView(withId(R.id.albumName)).perform(click())
+            waitUi("reassigned album result") { resumed() is GlobalSearchResultsActivity && singleMatch() }
+            // Return the real contract without mutating a fixture photo.
+            main {
+                val results = checkNotNull(resumed())
+                results.setResult(Activity.RESULT_OK, Intent().putExtra(MediaViewerActivity.RESULT_MEDIA_CHANGED, true))
+                results.finish()
+            }
+            albumPage(1)
+            val previous = main { (resumed() as AlbumLibraryActivity).also { it.recreate() } }
+            waitUi("new album library instance") { resumed() is AlbumLibraryActivity && resumed() !== previous }
+            albumPage(1)
+            main { resumed()!!.finish() }
+            waitUi("forwarded result") { resumed() is MainActivity && returned != null }
+            val result = main { checkNotNull(returned) }
+            check(result.resultCode == Activity.RESULT_OK)
+            check(result.data?.getBooleanExtra(MediaViewerActivity.RESULT_MEDIA_CHANGED, false) == true)
+        }
+    }
+
+    @Test fun pagedAlbumsSurviveRecreationAndUnreadableRulesCanBeUnpinned() = fixture {
+        val json = SavedSearchCodec.encode(SavedSearchDefinition(
+            "IMG", SearchFilterState(), "date_desc", FolderGroupBy.NONE))
+        val futureName = title + "Future"
+        runBlocking {
+            for (i in 0 until 32) {
+                dao.insert(SavedSearch(name = title + i, definitionVersion = 1, definitionJson = json,
+                    showAsAlbum = true, rank = i.toLong(), updatedAt = 1))
+            }
+            dao.insert(SavedSearch(name = futureName, definitionVersion = 999, definitionJson = "future",
+                showAsAlbum = true, rank = 32, updatedAt = 1))
+            dao.insert(SavedSearch(name = title + "Hidden", definitionVersion = 1, definitionJson = json,
+                showAsAlbum = false, rank = -1, updatedAt = 1))
+        }
+        val intent = AlbumLibraryActivity.createIntent(context, 100_000)
+        ActivityScenario.launch<AlbumLibraryActivity>(intent).use { screen ->
+            albumPage(32)
+            onView(withId(R.id.nextPage)).perform(click())
+            albumPage(1)
+            screen.recreate()
+            albumPage(1)
+            onView(withText(futureName)).perform(click())
+            onView(withText(R.string.saved_search_invalid)).inRoot(isDialog()).check(matches(isDisplayed()))
+            onView(withText(R.string.saved_search_open)).inRoot(isDialog()).check(doesNotExist())
+            dialogClick(R.string.smart_album_hide)
+            albumPage(32)
+            val future = checkNotNull(row(futureName))
+            check(!future.showAsAlbum && future.definitionVersion == 999 && future.definitionJson == "future")
+            check(!main { resumed()!!.findViewById<View>(R.id.pages).isShown })
+        }
+    }
+
     @Test fun limitedAccessHidesFolderAndKeepsRule() {
         assumeTrue(Build.PRODUCT.startsWith("sdk_") && Build.VERSION.SDK_INT >= 34 &&
             InstrumentationRegistry.getArguments().getString("savedLimited") == "100000")
@@ -269,7 +431,10 @@ class SavedSearchFlowTest {
             .inFolder(folder)
         val saved = runBlocking {
             check(dao.labels().isEmpty())
-            (SavedSearchStore(db).save(title, rule) as SavedSearchStore.Result.Saved).row
+            val store = SavedSearchStore(db)
+            val row = (store.save(title, rule) as SavedSearchStore.Result.Saved).row
+            check(store.setAlbum(row, true))
+            checkNotNull(dao.get(row.id))
         }
         try {
             ActivityScenario.launch(MainActivity::class.java).use {
@@ -282,6 +447,16 @@ class SavedSearchFlowTest {
                 onView(withText(R.string.saved_search_reassign)).inRoot(isDialog()).check(doesNotExist())
                 dialogClick(R.string.cancel)
                 check(row() == saved)
+                menu(R.string.album_library_title)
+                albumPage(1)
+                onView(withText(containsString(folder))).check(doesNotExist())
+                onView(withId(R.id.albumName)).perform(click())
+                onView(withText(containsString(warning))).inRoot(isDialog()).check(matches(isDisplayed()))
+                onView(withText(containsString(folder))).inRoot(isDialog()).check(doesNotExist())
+                onView(withText(R.string.saved_search_open)).inRoot(isDialog()).check(doesNotExist())
+                dialogClick(R.string.cancel)
+                check(row() == saved)
+                main { resumed()!!.finish() }
             }
         } finally {
             runBlocking { check(dao.delete(saved.id, saved.updatedAt) == 1) }

@@ -269,6 +269,10 @@ class MainActivity : AppCompatActivity() {
                 startActivity(Intent(this, SettingsActivity::class.java))
                 true
             }
+            R.id.action_album_library -> {
+                folderViewLauncher.launch(AlbumLibraryActivity.createIntent(this, currentHomeIndexedMediaTotalCount))
+                true
+            }
             R.id.action_saved_searches -> {
                 SavedSearchUi(this).browse { row, rule ->
                     folderViewLauncher.launch(GlobalSearchResultsActivity.savedIntent(

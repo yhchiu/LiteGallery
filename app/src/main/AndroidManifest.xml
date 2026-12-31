@@ -47,6 +47,13 @@
             android:theme="@style/Theme.LiteGallery.Pack.FirstLight.NoActionBar" />
 
         <activity
+            android:name=".AlbumLibraryActivity"
+            android:exported="false"
+            android:label="@string/album_library_title"
+            android:parentActivityName=".MainActivity"
+            android:theme="@style/Theme.LiteGallery.Pack.FirstLight.NoActionBar" />
+
+        <activity
             android:name=".GlobalSearchResultsActivity"
             android:exported="false"
             android:parentActivityName=".MainActivity"

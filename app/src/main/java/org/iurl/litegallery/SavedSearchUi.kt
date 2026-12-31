@@ -1,6 +1,7 @@
 package org.iurl.litegallery
 
 import android.app.AlertDialog
+import android.content.Context
 import android.text.InputType
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -8,6 +9,7 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import com.google.android.material.button.MaterialButton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -44,35 +46,42 @@ internal class SavedSearchUi(private val owner: AppCompatActivity) {
             AlertDialog.Builder(owner)
                 .setTitle(R.string.saved_searches)
                 .setItems(rows.map { it.name }.toTypedArray()) { _, which ->
-                    preview(rows[which].id, open)
+                    preview(rows[which].id, open = open)
                 }
                 .setNegativeButton(R.string.cancel, null)
                 .showThemed()
         }
     }
 
-    private fun preview(id: Long, open: (SavedSearch, SavedSearchDefinition) -> Unit) {
+    /** Tap an album to run it. Its options button and unavailable rules use the same preview as Home. */
+    fun preview(
+        id: Long, albumRevision: Long? = null, runDirectly: Boolean = false,
+        open: (SavedSearch, SavedSearchDefinition) -> Unit
+    ) {
         request({
             val row = db.savedSearchDao().get(id) ?: return@request null
+            if (albumRevision != null && (!row.showAsAlbum || row.updatedAt != albumRevision)) return@request null
             val rule = row.decode()
             val path = rule?.filters?.details?.folderPath
             Triple(row, rule, path == null || folderAvailable(path))
         }) { result ->
             val (row, rule, available) = result ?: return@request toast(R.string.saved_search_stale)
+            val access = LocalMediaAccess.scope(owner)
+            val scoped = rule?.filters?.details?.folderPath != null
+            val missing = scoped && (!available || !access.fullLibrary)
+            val warning = when {
+                missing -> R.string.saved_search_folder_help
+                access == LocalMediaAccess.NONE -> R.string.permission_required
+                else -> null
+            }
+            if (runDirectly && rule != null && warning == null) return@request open(row, rule)
+
             val dialog = AlertDialog.Builder(owner)
                 .setTitle(row.name)
                 .setNegativeButton(R.string.delete) { _, _ -> confirmDelete(row) }
             if (rule == null) {
                 dialog.setMessage(R.string.saved_search_invalid).setPositiveButton(R.string.cancel, null)
             } else {
-                val access = LocalMediaAccess.scope(owner)
-                val scoped = rule.filters.details.folderPath != null
-                val missing = scoped && (!available || !access.fullLibrary)
-                val warning = when {
-                    missing -> R.string.saved_search_folder_help
-                    access == LocalMediaAccess.NONE -> R.string.permission_required
-                    else -> null
-                }
                 dialog.setMessage(summary(rule, !missing) + (warning?.let { "\n\n" + owner.getString(it) } ?: ""))
                 dialog.setNeutralButton(R.string.rename) { _, _ -> editName(row.name, rule, row, !missing) }
                 when {
@@ -88,8 +97,31 @@ internal class SavedSearchUi(private val owner: AppCompatActivity) {
                     else -> dialog.setPositiveButton(R.string.cancel, null)
                 }
             }
-            dialog.showThemed()
+            if (row.showAsAlbum || rule != null) showWithShortcut(dialog, row) else dialog.showThemed()
         }
+    }
+
+    private fun showWithShortcut(dialog: AlertDialog.Builder, row: SavedSearch) {
+        val button = MaterialButton(owner, null, com.google.android.material.R.attr.materialButtonOutlinedStyle)
+        button.setText(if (row.showAsAlbum) R.string.smart_album_hide else R.string.smart_album_show)
+        val shown = dialog.setView(padded(button)).showThemed()
+        button.setOnClickListener {
+            shown.dismiss()
+            val visible = !row.showAsAlbum
+            request({ store.setAlbum(row, visible) }) { changed ->
+                toast(when {
+                    !changed -> R.string.saved_search_stale
+                    visible -> R.string.smart_album_added
+                    else -> R.string.smart_album_removed
+                })
+            }
+        }
+    }
+
+    private fun padded(child: android.view.View) = FrameLayout(owner).apply {
+        val padding = (20 * resources.displayMetrics.density).toInt()
+        setPadding(padding, 0, padding, 0)
+        addView(child)
     }
 
     private suspend fun folderAvailable(path: String) =
@@ -130,11 +162,7 @@ internal class SavedSearchUi(private val owner: AppCompatActivity) {
         val dialog = AlertDialog.Builder(owner)
             .setTitle(if (rename == null) R.string.save_search else R.string.rename)
             .setMessage(summary(rule, available && LocalMediaAccess.scope(owner).fullLibrary))
-            .setView(FrameLayout(owner).apply {
-                val padding = (20 * resources.displayMetrics.density).toInt()
-                setPadding(padding, 0, padding, 0)
-                addView(input)
-            })
+            .setView(padded(input))
             .setNegativeButton(R.string.cancel, null)
             .setPositiveButton(R.string.saved_search_save, null)
             .showThemed()
@@ -174,7 +202,8 @@ internal class SavedSearchUi(private val owner: AppCompatActivity) {
     }
 
     private fun confirmDelete(row: SavedSearch) {
-        confirm(owner.getString(R.string.saved_search_delete, row.name), R.string.delete) {
+        val message = if (row.showAsAlbum) R.string.smart_album_delete else R.string.saved_search_delete
+        confirm(owner.getString(message, row.name), R.string.delete) {
             request({ db.savedSearchDao().delete(row.id, row.updatedAt) }) {
                 toast(if (it == 1) R.string.saved_search_deleted else R.string.saved_search_stale)
             }
@@ -188,42 +217,9 @@ internal class SavedSearchUi(private val owner: AppCompatActivity) {
             .showThemed()
     }
 
-    private fun summary(rule: SavedSearchDefinition, showFolder: Boolean): String = with(owner) {
-        val filters = rule.filters
-        val details = filters.details
-        buildList {
-            if (rule.nameQuery.isNotBlank()) add(getString(R.string.file_name) + " · " + rule.nameQuery)
-            add(getString(when (filters.typeFilter) {
-                MediaTypeFilter.ALL -> R.string.search_chip_type_all
-                MediaTypeFilter.IMAGES -> R.string.search_chip_type_images
-                MediaTypeFilter.VIDEOS -> R.string.search_chip_type_videos
-            }) + if (details.extension.isEmpty()) "" else " · ." + details.extension)
-            add(when {
-                details.folderPath == null -> getString(R.string.search_all_folders)
-                showFolder -> getString(R.string.search_folder_scope) + " · " + details.folderPath
-                else -> getString(R.string.saved_search_folder_missing)
-            })
-            filters.dateRange?.let {
-                add(getString(R.string.saved_search_dates, SearchFilterUi.formatDateRange(owner, it, filters.dateZoneId),
-                    filters.dateZoneId))
-            }
-            filters.sizeRangeBytes?.let { add(SearchFilterUi.formatSizeRange(owner, it)) }
-            when (details.length) {
-                VideoLength.SHORT -> add(getString(R.string.search_video_short))
-                VideoLength.MEDIUM -> add(getString(R.string.search_video_medium))
-                VideoLength.LONG -> add(getString(R.string.search_video_long))
-                VideoLength.ANY -> Unit
-            }
-            if (details.minimumMegapixels > 0) add("≥ " + details.minimumMegapixels + " MP")
-            when (details.orientation) {
-                MediaOrientation.LANDSCAPE -> add(getString(R.string.search_landscape))
-                MediaOrientation.PORTRAIT -> add(getString(R.string.search_portrait))
-                MediaOrientation.SQUARE -> add(getString(R.string.search_square))
-                MediaOrientation.ANY -> Unit
-            }
-            add(sortOrderLabel(rule.sort) + " · " + getString(R.string.group_by) + " · " + groupByLabel(rule.group))
-        }.joinToString("\n")
-    }
+    private fun summary(rule: SavedSearchDefinition, showFolder: Boolean): String =
+        owner.savedSearchSummary(rule, if (showFolder) rule.filters.details.folderPath
+            else owner.getString(R.string.saved_search_folder_missing))
 
     private fun AlertDialog.Builder.showThemed() = show().also { ThemeHelper.applyRuntimeCustomColors(it) }
 
@@ -247,4 +243,45 @@ internal class SavedSearchUi(private val owner: AppCompatActivity) {
             } else onFailure()
         }
     }
+}
+
+/** A list summary deliberately omits the path. Only a checked, individual preview may supply one. */
+internal fun Context.savedSearchSummary(
+    rule: SavedSearchDefinition, folderLabel: String? = null, separator: String = "\n"
+): String {
+    val owner = this
+    val filters = rule.filters
+    val details = filters.details
+    return buildList {
+        if (rule.nameQuery.isNotBlank()) add(getString(R.string.file_name) + " · " + rule.nameQuery)
+        add(getString(when (filters.typeFilter) {
+            MediaTypeFilter.ALL -> R.string.search_chip_type_all
+            MediaTypeFilter.IMAGES -> R.string.search_chip_type_images
+            MediaTypeFilter.VIDEOS -> R.string.search_chip_type_videos
+        }) + if (details.extension.isEmpty()) "" else " · ." + details.extension)
+        add(when {
+            details.folderPath == null -> getString(R.string.search_all_folders)
+            folderLabel == null -> getString(R.string.smart_album_scoped)
+            else -> getString(R.string.search_folder_scope) + " · " + folderLabel
+        })
+        filters.dateRange?.let {
+            add(getString(R.string.saved_search_dates, SearchFilterUi.formatDateRange(owner, it, filters.dateZoneId),
+                filters.dateZoneId))
+        }
+        filters.sizeRangeBytes?.let { add(SearchFilterUi.formatSizeRange(owner, it)) }
+        when (details.length) {
+            VideoLength.SHORT -> add(getString(R.string.search_video_short))
+            VideoLength.MEDIUM -> add(getString(R.string.search_video_medium))
+            VideoLength.LONG -> add(getString(R.string.search_video_long))
+            VideoLength.ANY -> Unit
+        }
+        if (details.minimumMegapixels > 0) add("≥ " + details.minimumMegapixels + " MP")
+        when (details.orientation) {
+            MediaOrientation.LANDSCAPE -> add(getString(R.string.search_landscape))
+            MediaOrientation.PORTRAIT -> add(getString(R.string.search_portrait))
+            MediaOrientation.SQUARE -> add(getString(R.string.search_square))
+            MediaOrientation.ANY -> Unit
+        }
+        add(sortOrderLabel(rule.sort) + " · " + getString(R.string.group_by) + " · " + groupByLabel(rule.group))
+    }.joinToString(separator)
 }
