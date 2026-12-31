@@ -16,10 +16,11 @@ class MediaRefResolverTest {
         500_000, 4096, "video/mp4")
 
     private fun rows(
-        volume: String? = "abcd-1234", count: Int = 1, path: String? = item.path
+        volume: String? = "abcd-1234", count: Int = 1, path: String? = item.path,
+        modified: Long? = 500, size: Long? = 4096
     ) = MatrixCursor(arrayOf(MediaColumns._ID, MediaColumns.DATA, MediaColumns.DATE_MODIFIED,
         MediaColumns.SIZE, MediaColumns.VOLUME_NAME, MediaColumns.GENERATION_ADDED)).apply {
-        repeat(count) { addRow(arrayOf<Any?>(42L, path, 500L, 4096L, volume, 1234L)) }
+        repeat(count) { addRow(arrayOf<Any?>(42L, path, modified, size, volume, 1234L)) }
     }
 
     @Test
@@ -41,6 +42,15 @@ class MediaRefResolverTest {
         assertNull(MediaRefResolver.match(rows(), item.copy(id = 43)))
         assertNull(MediaRefResolver.match(rows(), item.copy(size = 4097)))
         assertNull(MediaRefResolver.match(rows(), item.copy(dateModified = 510_000)))
+    }
+
+    @Test
+    fun shareNeedsPositiveSizeAndDateFromProvider() {
+        for (value in listOf(null, 0L, -1L)) {
+            assertNull(MediaRefResolver.match(rows(modified = value), item, requireMetadata = true))
+            assertNull(MediaRefResolver.match(rows(size = value), item, requireMetadata = true))
+        }
+        assertEquals(42L, MediaRefResolver.match(rows(), item, requireMetadata = true)?.id)
     }
 
     @Test

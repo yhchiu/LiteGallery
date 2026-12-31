@@ -2,24 +2,24 @@ package org.iurl.litegallery
 
 import android.os.Build
 import android.text.format.Formatter
-import androidx.appcompat.app.AlertDialog
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import android.view.Menu
 import android.view.View
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.DefaultLifecycleObserver
-import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.appbar.MaterialToolbar
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.iurl.litegallery.databinding.ActivityFolderViewBinding
 
 /** Owns only the current screen. Never serialize positions or replay them on a new result. */
@@ -86,7 +86,9 @@ internal class GridSelectionController(
         view.tag = row
         view.setOnClickListener(this)
         view.setOnLongClickListener(this)
-        selection?.let { render(view, index, it) }
+        // Prefetched holders may stay in the cache until after selection ends, without
+        // a detach callback or another bind. Set their check only when attached.
+        selection?.let { if (view.isAttachedToWindow) render(view, index, it) }
     }
 
     private fun indexOf(view: View): Int {
@@ -105,15 +107,22 @@ internal class GridSelectionController(
     override fun onLongClick(view: View): Boolean {
         val index = indexOf(view)
         if (index < 0) return true
-        if (selection == null) start(index) else toggle(view, index)
+        if (selection == null) start(index, view.tag) else toggle(view, index)
         return true
     }
 
-    private fun start(index: Int?) {
+    private fun sameSource(scope: SelectionScope): Boolean =
+        scope.access != LocalMediaAccess.NONE && scope.access == LocalMediaAccess.scope(owner) &&
+            scope.publishedRevision == MediaIndexDatabase.getInstance(owner).publishedRevision.get()
+
+    private fun start(index: Int?, bound: Any? = null) {
         val scope = if (grid.canSelect && list.isShown && !list.hasPendingAdapterUpdates()) snapshot() else null
-        if (scope == null || scope.items.isEmpty() || scope.access == LocalMediaAccess.NONE ||
-            scope.access != LocalMediaAccess.scope(owner) || index != null && index !in scope.items.indices) {
+        if (scope == null || scope.items.isEmpty()) {
             Toast.makeText(owner, R.string.media_selection_loading, Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (!sameSource(scope) || index != null && scope.items.getOrNull(index) != bound) {
+            Toast.makeText(owner, R.string.media_selection_stale, Toast.LENGTH_SHORT).show()
             return
         }
         val state = MediaSelection(scope)
@@ -140,7 +149,7 @@ internal class GridSelectionController(
     private fun current(): MediaSelection? {
         val state = selection ?: return null
         val latest = snapshot()
-        if (latest != null && state.scope.matches(latest) && latest.access == LocalMediaAccess.scope(owner)) {
+        if (latest != null && state.scope.matches(latest) && sameSource(latest)) {
             return state
         }
         finish(stale = true)
@@ -306,7 +315,7 @@ internal class GridSelectionController(
         binding.searchFilterRow.visibility = filterVisibility
         binding.groupStatusChip.isEnabled = true
         binding.sortStatusChip.isEnabled = true
-        binding.swipeRefresh.isEnabled = refreshEnabled
+        grid.restoreRefresh(refreshEnabled)
         repaint()
         grid.selecting(false)
         if (stale && !owner.isFinishing) {

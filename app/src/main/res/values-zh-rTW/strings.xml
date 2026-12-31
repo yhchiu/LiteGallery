@@ -120,7 +120,7 @@
     <string name="batch_favorites_result">已變更 %1$d 項，原已符合 %2$d 項，略過 %3$d 項，未處理 %4$d 項</string>
     <string name="media_select">選取項目</string>
     <string name="media_selection_loading">請等全部結果載入後再選取。</string>
-    <string name="media_selection_stale">結果已變更，請重新選取。</string>
+    <string name="media_selection_stale">結果已變更，請重新整理後再選取。</string>
     <string name="media_selection_fraction">%1$d / %2$d</string>
     <string name="media_selection_count">已選 %1$d／%2$d 項</string>
     <string name="media_selection_unknown">%1$d 項大小未知</string>

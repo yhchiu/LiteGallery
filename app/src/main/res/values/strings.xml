@@ -120,7 +120,7 @@
     <string name="batch_favorites_result">Changed %1$d · Already set %2$d · Skipped %3$d · Unprocessed %4$d</string>
     <string name="media_select">Select items</string>
     <string name="media_selection_loading">Wait for all results to load, then select items.</string>
-    <string name="media_selection_stale">Results changed. Select items again.</string>
+    <string name="media_selection_stale">Results changed. Refresh and select again.</string>
     <string name="media_selection_fraction">%1$d / %2$d</string>
     <string name="media_selection_count">%1$d of %2$d selected</string>
     <string name="media_selection_unknown">%1$d sizes unknown</string>

@@ -60,7 +60,7 @@ internal object MediaRefResolver {
     }
 
     /** IO only. Match the complete DATA value, never just a relative directory and name. */
-    fun resolveFile(resolver: ContentResolver, item: MediaItem): MediaRef? {
+    fun resolveFile(resolver: ContentResolver, item: MediaItem, requireMetadata: Boolean = false): MediaRef? {
         if (!item.path.startsWith('/')) return null
         val collection = if (item.isVideo) MediaStore.Video.Media.EXTERNAL_CONTENT_URI
             else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
@@ -69,13 +69,13 @@ internal object MediaRefResolver {
         if (Build.VERSION.SDK_INT >= 30) columns.add(MediaColumns.GENERATION_ADDED)
         return try {
             resolver.query(collection, columns.toTypedArray(), "${MediaColumns.DATA} = ?",
-                arrayOf(item.path), null)?.use { match(it, item) }
+                arrayOf(item.path), null)?.use { match(it, item, requireMetadata) }
         } catch (_: Exception) {
             null
         }
     }
 
-    internal fun match(cursor: Cursor, item: MediaItem): MediaRef? {
+    internal fun match(cursor: Cursor, item: MediaItem, requireMetadata: Boolean = false): MediaRef? {
         if (!cursor.moveToFirst() || cursor.count != 1) return null
         val path = cursor.getString(cursor.getColumnIndexOrThrow(MediaColumns.DATA))
         if (path != item.path) return null
@@ -86,6 +86,7 @@ internal object MediaRefResolver {
         if (item.id > 0) {
             val size = cursor.getLong(cursor.getColumnIndexOrThrow(MediaColumns.SIZE))
             val modified = cursor.getLong(cursor.getColumnIndexOrThrow(MediaColumns.DATE_MODIFIED))
+            if (requireMetadata && (size <= 0 || modified <= 0)) return null
             if (item.size > 0 && size > 0 && size != item.size) return null
             if (item.dateModified > 0 && modified > 0 && modified != item.dateModified / 1000) return null
         }

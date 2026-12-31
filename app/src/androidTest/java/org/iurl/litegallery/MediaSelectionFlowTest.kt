@@ -188,6 +188,35 @@ class MediaSelectionFlowTest {
         }
     }
 
+    @Test fun newIndexInvalidatesBothSelectionAndOldAlbum() = fixture("grid", "none") {
+        val intent = Intent(context, FolderViewActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra(FolderViewActivity.EXTRA_FOLDER_PATH, folder)
+            .putExtra(FolderViewActivity.EXTRA_FOLDER_NAME, "LiteGalleryBench")
+        ActivityScenario.launch<FolderViewActivity>(intent).use {
+            await("complete album") { ready() && grid()?.adapter is MediaAdapter }
+            main {
+                check(row(0)!!.performLongClick())
+                state(1, 100_000)
+                action(R.id.action_select_all)
+                val list = grid()!!
+                val adapter = list.adapter as MediaAdapter
+                val cached = adapter.createViewHolder(list, adapter.getItemViewType(42))
+                adapter.bindViewHolder(cached, 42)
+                check(cached.itemView.findViewById<FavoriteOptionsView>(R.id.favoriteOptions).checked == null)
+                check(!cached.itemView.isSelected)
+                // Simulate publication without changing MediaStore, permissions or any files.
+                MediaIndexDatabase.getInstance(context).publishedRevision.incrementAndGet()
+                action(R.id.action_clear_selection)
+                check(bar()?.isShown != true && button(0)?.checked == null)
+            }
+            await("normal album") { ready() }
+            main {
+                check(row(1)!!.performLongClick())
+                check(bar()?.isShown != true)
+            }
+        }
+    }
+
     @Test fun provisionalResultCannotBeSelected() = fixture("grid", "none") {
         val resume = CompletableDeferred<Unit>()
         MediaIndexRepository.afterFirstSearchPageForTest = { withTimeout(60_000) { resume.await() } }

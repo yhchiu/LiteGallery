@@ -73,6 +73,7 @@ class FolderViewActivity : AppCompatActivity() {
     private var isLoadingMediaItems = false
     private var displayedStats = FolderDisplayStats.EMPTY
     private var hasCompleteFolder = false
+    private var loadedRevision = -1L
     private var lastSwipeRefreshAtMs = 0L
     private var folderLoadJob: Job? = null
     private var volumesChanged = false
@@ -471,7 +472,7 @@ class FolderViewActivity : AppCompatActivity() {
             liveFilterJob?.isActive == true || mediaItems.size != displayedStats.itemCount ||
             lastAppliedSearchKey != SearchQueryKey(NameMatcher.normalizePattern(currentSearchName), currentSearchFilters)
         ) return null
-        return SelectionScope(mediaItems, displayedStats, displayGeneration, access, mediaScanner.publishedRevision)
+        return SelectionScope(mediaItems, displayedStats, displayGeneration, access, loadedRevision)
     }
 
     private fun openMediaViewer(skeleton: MediaItemSkeleton, position: Int) {
@@ -1162,6 +1163,9 @@ class FolderViewActivity : AppCompatActivity() {
                     mediaScanner.synchronizeMediaIndexIfNeeded()
                 }
                 
+                // A direct MediaStore read has no Room stamp. Don't adopt an index published
+                // after this read started, even if the result is still on screen.
+                val startRevision = mediaScanner.publishedRevision
                 FolderMediaRepository.loadFolderStreamed(this@FolderViewActivity, folderPath, useIndex = !fromSwipeRefresh)
                     .collect { event ->
                         when (event) {
@@ -1214,6 +1218,7 @@ class FolderViewActivity : AppCompatActivity() {
                                     val displayResult = if (unchanged) null else buildDisplayResultForCurrentState(loadedSkeletons)
                                     if (generation != displayGeneration) return@collect
 
+                                    loadedRevision = event.stamp?.revision ?: startRevision
                                     hasCompleteFolder = true
                                     positions?.loaded(event)
                                     grid.deferFastScrollerUntilFinalLoad = false

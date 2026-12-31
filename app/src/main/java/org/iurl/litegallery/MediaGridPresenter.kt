@@ -47,6 +47,12 @@ internal class MediaGridPresenter(
         favorites?.selecting(value)
     }
 
+    fun restoreRefresh(enabled: Boolean) {
+        // Back can close selection while another finger is still dragging the thumb.
+        if (dragRange > 0) swipeRefreshEnabledBeforeFastScroll = enabled
+        else binding.swipeRefresh.isEnabled = enabled
+    }
+
     fun mediaIndexAt(position: Int): Int = when (binding.recyclerView.adapter) {
         mediaAdapter -> if (position in mediaAdapter.currentList.indices) position else -1
         groupedMediaAdapter ->

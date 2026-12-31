@@ -66,13 +66,16 @@ internal object MediaShareRequestBuilder {
         val index = MediaIndexRepository(context, db)
         val checkpoint = index.readMediaStoreCheckpoint()
         check(scope.publishedRevision == index.publishedRevision)
+        if (Build.VERSION.SDK_INT >= 29) check(checkpoint.version != null)
         val indexed = if (Build.VERSION.SDK_INT >= 30) {
             db.mediaIndexDao().findByPaths(rows.map { it.path }).associateBy { it.path }
         } else emptyMap()
         val refs = rows.map { row ->
             currentCoroutineContext().ensureActive()
             check(row.id > 0 && row.path.startsWith('/') && !row.isRemote && row.size > 0 && row.dateModified > 0)
-            val ref = checkNotNull(MediaRefResolver.resolveFile(context.contentResolver, row.toMediaItem()))
+            val ref = checkNotNull(MediaRefResolver.resolveFile(
+                context.contentResolver, row.toMediaItem(), requireMetadata = true
+            ))
             if (Build.VERSION.SDK_INT >= 30) {
                 val entry = checkNotNull(indexed[row.path])
                 check(entry.toMediaItemSkeleton() == row && entry.generationAdded > 0 &&
