@@ -13,6 +13,7 @@ import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.action.ViewActions.click
+import androidx.test.espresso.matcher.RootMatchers.isDialog
 import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.platform.app.InstrumentationRegistry
@@ -431,10 +432,10 @@ class FavoriteFlowTest {
                 check(menu.performIdentifierAction(R.id.action_remove_favorites, 0))
                 row
             }
-            onView(withId(android.R.id.button2)).perform(click())
+            onView(withId(android.R.id.button2)).inRoot(isDialog()).perform(click())
             check(runBlocking { checkNotNull(repo.page()).items.size } == 205)
             main { check(selectionBar().menu.performIdentifierAction(R.id.action_remove_favorites, 0)) }
-            onView(withId(android.R.id.button1)).perform(click())
+            onView(withId(android.R.id.button1)).inRoot(isDialog()).perform(click())
             expectGrid(1)
             expectOptions(0, true)
             check(runBlocking { checkNotNull(repo.page()).items.single() } == kept)
@@ -454,7 +455,7 @@ class FavoriteFlowTest {
                     check(list.findViewHolderForAdapterPosition(0)!!.itemView.performLongClick())
                     check(selectionBar().menu.performIdentifierAction(R.id.action_add_favorites, 0))
                 }
-                onView(withId(android.R.id.button1)).perform(click())
+                onView(withId(android.R.id.button1)).inRoot(isDialog()).perform(click())
                 expectOptions(0, true)
                 check(selected(row))
             }
