@@ -690,4 +690,6 @@
     <string name="modified_month_number">Month</string>
     <string name="modified_previous">Previous month</string>
     <string name="modified_next">Next month</string>
+    <string name="manual_album_permission">Grant access to photos or videos to open manual albums. Selected items only is unsupported.</string>
+    <string name="manual_album_unavailable">Manual albums need Android 11 or later and a single primary storage volume.</string>
 </resources>

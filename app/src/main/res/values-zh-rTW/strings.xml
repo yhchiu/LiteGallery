@@ -690,4 +690,6 @@
     <string name="modified_month_number">月份</string>
     <string name="modified_previous">上個月</string>
     <string name="modified_next">下個月</string>
+    <string name="manual_album_permission">請允許存取相片或影片。手動相簿不支援僅授權選定的項目。</string>
+    <string name="manual_album_unavailable">手動相簿需要 Android 11 以上且只有單一主要儲存區。</string>
 </resources>
