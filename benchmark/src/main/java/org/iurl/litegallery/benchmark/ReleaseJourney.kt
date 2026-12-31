@@ -2,6 +2,8 @@ package org.iurl.litegallery.benchmark
 
 import android.os.Build
 import android.os.SystemClock
+import android.provider.MediaStore
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Until
 import org.junit.Before
@@ -12,20 +14,42 @@ import java.util.regex.Pattern
 class ReleaseJourney {
     private val ui = GalleryUi()
     private val device = ui.device
-    private val photo = By.descContains("LGProbe.jpg")
+    private val photo = ui.id("favoriteOptions").descContains("LGProbe.jpg")
     private val positive = By.res("android", "button1")
 
     @Before fun launch() = with(ui) {
         check(Build.PRODUCT.startsWith("sdk_") && args.getString("fixture") == "LGSmoke")
+        val fresh = args.getString("fresh") == "true"
+        if (fresh) awaitMediaStore()
         device.executeShellCommand("am force-stop $APP")
         device.executeShellCommand("am start -W -n $APP/.MainActivity")
-        if (args.getString("fresh") == "true") {
+        if (fresh) {
             find(By.res(Pattern.compile("com\\.(google\\.)?android\\.permissioncontroller:id/permission_allow_all_button"))).click()
         }
         home()
         find(id("statPhotos").text("1"))
         find(id("statVideos").text("1"))
         check(device.hasObject(By.text("Network Shares")) == (args.getString("edition") == "plus"))
+    }
+
+    // On first boot the mount scan may finish after the explicit scan broadcast.
+    // A later generation would correctly invalidate the gallery's edit snapshot.
+    private fun awaitMediaStore() {
+        check(Build.VERSION.SDK_INT == 34)
+        val context = InstrumentationRegistry.getInstrumentation().context
+        fun generation() = MediaStore.getGeneration(context, MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val start = SystemClock.elapsedRealtime()
+        var changed = start
+        var stamp = generation()
+        while (true) {
+            SystemClock.sleep(250)
+            val next = generation()
+            val now = SystemClock.elapsedRealtime()
+            if (next != stamp) changed = now
+            stamp = next
+            if (now - start >= 8_000 && now - changed >= 3_000) return
+            check(now - start < 45_000) { "MediaStore did not settle before first launch" }
+        }
     }
 
     private fun home() {
@@ -52,12 +76,17 @@ class ReleaseJourney {
         find(photo)
     }
 
+    private fun photoMenu(action: String) = with(ui) {
+        device.waitForIdle()
+        find(photo).click()
+        choose(action)
+    }
+
     @Test fun seed() = with(ui) {
         prepareSearch("LGProbe")
         submit()
         result()
-        find(photo).click()
-        choose("Add to favorites")
+        photoMenu("Add to favorites")
         find(By.descContains("Saved, favorite options"))
         menu("Save search")
         nameDialog("Probe rule")
@@ -126,8 +155,7 @@ class ReleaseJourney {
         menu("My albums")
         choose("Probe album")
         result()
-        find(photo).click()
-        choose("Remove from this album")
+        photoMenu("Remove from this album")
         find(positive).click()
         find(id("emptyView"))
         backHome()

@@ -299,7 +299,7 @@ GitHub Actions workflows in `.github/workflows/`:
 | --- | --- | --- |
 | `unit-tests.yml` | On branch and non-release tag pushes, by hand, or from the release workflow | Runs `testCoreDebugUnitTest` and `testPlusDebugUnitTest` and uploads HTML reports on failure |
 | `build-debug-apk.yml` | By hand (**Actions > Build debug APK > Run workflow**; the button appears once the workflow is on the default branch) | Builds the core and plus debug APKs and uploads them as artifacts for 30 days. The optional `ref` input builds another branch, tag, or commit SHA |
-| `release.yml` | When a new `vMAJOR.MINOR.PATCH` tag is pushed | Runs unit tests, builds and signs both release APKs, verifies them and publishes a GitHub Release |
+| `release.yml` | When a new `vMAJOR.MINOR.PATCH` tag is pushed | Runs unit tests, checks optimized builds, signs both APKs and runs Android 14 smoke tests before publishing the tested files |
 
 Debug APKs from CI are signed with a key generated for each run, so a newer CI
 build cannot be installed over an older one: uninstall first.
@@ -333,6 +333,15 @@ The [Release APKs workflow](.github/workflows/release.yml) publishes
 automatically generated release notes. If a secret is missing or verification
 fails, fix the issue and rerun the failed jobs in Actions.
 
+The signing job has no checkout. The smoke job installs both signed APKs on a
+clean Android 14 emulator and drives them with an independent UI Automator
+APK. Only the publish job can write a release. It downloads the same artifact
+ID that passed the smoke job. Signed candidates are retained for one day.
+The workflow stores both R8 mapping files in a separate artifact named
+`r8-mapping-<tag>-<commit>` for up to 90 days. Archive it before expiration
+if you need to retrace crashes for older versions. Keep each edition's
+`mapping.txt` with the exact tag and commit that produced it.
+
 The tag sets `versionName` to `6.2.0-core` or `6.2.0-plus` and `versionCode`
 to `60200` (`major * 10000 + minor * 100 + patch`). Use a major version from
 1 to 99999 and minor and patch numbers from 0 to 99, without leading zeros.
@@ -341,6 +350,12 @@ To check the unsigned build locally, run
 Omitting `-PreleaseTag` keeps the defaults in `app/build.gradle`.
 
 ## Performance Benchmark
+
+See [optimized build validation](docs/phase05-release.md) for the independent
+release tests, optional v10 upgrade and read-only share fixtures, and the
+100,000-photo Macrobenchmark suite. Run the large fixture on a dedicated
+device. Shared CI runners only check build configuration and functional
+journeys. Their timings do not enforce the 200 ms search target.
 
 LiteGallery aims to stay smooth with 50,000 photos in one folder.
 `scripts/perf-bench.sh` measures that on a real device, so two builds (for

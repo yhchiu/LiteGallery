@@ -27,7 +27,31 @@ jobs:
           cache: gradle
 
       - name: Build both editions at the tagged version
-        run: bash gradlew -PreleaseTag="$GITHUB_REF_NAME" assembleCoreRelease assemblePlusRelease
+        run: |
+          free -h
+          cat /proc/swaps
+          bash gradlew --max-workers=2 -Dorg.gradle.jvmargs=-Xmx3072m -PreleaseTag="$GITHUB_REF_NAME" \
+            :app:assembleCoreRelease :app:assemblePlusRelease \
+            :app:assembleCoreBenchmark :app:assemblePlusBenchmark :benchmark:assembleBenchmark
+          bash scripts/check-optimized-apks.sh
+          bash scripts/test-05f-run.sh
+          python3 scripts/test_metrics_05f.py
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: r8-mapping-${{ github.ref_name }}-${{ github.sha }}
+          path: |
+            app/build/outputs/mapping/coreRelease/mapping.txt
+            app/build/outputs/mapping/plusRelease/mapping.txt
+          retention-days: 90
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: gallery-test-driver
+          path: benchmark/build/outputs/apk/benchmark/benchmark-benchmark.apk
+          retention-days: 1
+          if-no-files-found: error
 
       - uses: actions/upload-artifact@v7
         with:
@@ -38,13 +62,13 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # Keep signing credentials and write access off the Gradle runner.
-  publish:
+  # The signing runner never checks out the project or runs a test APK.
+  sign:
     needs: build
     runs-on: ubuntu-24.04
     environment: release
-    permissions:
-      contents: write
+    outputs:
+      candidate: ${{ steps.candidate.outputs.artifact-id }}
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -80,6 +104,64 @@ jobs:
             "$tools/apksigner" verify --verbose "$apk"
             "$tools/aapt" dump badging "$apk" | grep -F "versionName='${GITHUB_REF_NAME#v}-$flavor'"
           done
+
+      - uses: actions/upload-artifact@v7
+        id: candidate
+        with:
+          name: signed-candidate-${{ github.run_attempt }}
+          path: LiteGallery-*.apk
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+  smoke:
+    needs: sign
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Prepare Android 14 and the synthetic media tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y acl ffmpeg
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            emulator 'system-images;android-34;default;x86_64'
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: gallery-test-driver
+          path: driver
+
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.sign.outputs.candidate }}
+          merge-multiple: true
+          path: signed
+
+      - name: Verify both signed APKs from a separate process
+        run: |
+          bash scripts/release-emulator.sh driver/benchmark-benchmark.apk \
+            "signed/LiteGallery-core-$GITHUB_REF_NAME.apk" "signed/LiteGallery-plus-$GITHUB_REF_NAME.apk"
+
+  publish:
+    needs: [sign, smoke]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.sign.outputs.candidate }}
+          merge-multiple: true
 
       - name: Create GitHub Release
         env:
