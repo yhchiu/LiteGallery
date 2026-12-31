@@ -269,6 +269,10 @@ class MainActivity : AppCompatActivity() {
                 startActivity(Intent(this, SettingsActivity::class.java))
                 true
             }
+            R.id.action_timeline -> {
+                MediaCategories.month(this) { range -> openCategory(SearchFilterState(dateRange = range)) }
+                true
+            }
             R.id.action_album_library -> {
                 folderViewLauncher.launch(AlbumLibraryActivity.createIntent(this, currentHomeIndexedMediaTotalCount))
                 true
@@ -305,7 +309,10 @@ class MainActivity : AppCompatActivity() {
                 openGlobalSearchResultsIfReady(submittedAt, "", SearchFilterState(typeFilter = type))
             },
             onFoldersClick = ::openFolderSearch,
-            onManageHidden = ::manageHiddenFolders
+            onManageHidden = ::manageHiddenFolders,
+            onLargeFiles = {
+                MediaCategories.largeFiles(this) { range -> openCategory(SearchFilterState(sizeRangeBytes = range)) }
+            }
         )
         updateHomeSortIndicator()
 
@@ -549,6 +556,13 @@ class MainActivity : AppCompatActivity() {
     private fun hasAnyHomeSearchInput(): Boolean =
         currentHomeSearchName.isNotBlank() ||
             currentHomeFilters.hasFilters
+
+    private fun openCategory(filters: SearchFilterState) {
+        if (hasStoragePermissions()) {
+            folderViewLauncher.launch(GlobalSearchResultsActivity.categoryIntent(
+                this, filters, currentHomeIndexedMediaTotalCount))
+        } else android.widget.Toast.makeText(this, R.string.permission_required, android.widget.Toast.LENGTH_SHORT).show()
+    }
 
     private fun openGlobalSearchResultsIfReady(
         submittedAt: Long,

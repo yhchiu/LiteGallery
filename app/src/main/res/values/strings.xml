@@ -549,10 +549,10 @@
     <string name="search_date_last_year">Last year</string>
     <string name="search_date_custom">Custom...</string>
     <string name="search_chip_size_any">Any size</string>
-    <string name="search_chip_size_lt_1mb">&lt; 1 MB</string>
-    <string name="search_chip_size_1_10mb">1-10 MB</string>
-    <string name="search_chip_size_10_100mb">10-100 MB</string>
-    <string name="search_chip_size_gt_100mb">&gt; 100 MB</string>
+    <string name="search_chip_size_lt_1mb">&lt; 1 MiB</string>
+    <string name="search_chip_size_1_10mb">1 to &lt; 10 MiB</string>
+    <string name="search_chip_size_10_100mb">10 to &lt; 100 MiB</string>
+    <string name="search_chip_size_gt_100mb">≥ 100 MiB</string>
     <string name="search_chip_size_custom">Custom</string>
     <string name="search_no_results">No results matching filters</string>
     <string name="search_no_folders">No folders matching filters</string>
@@ -567,7 +567,7 @@
     <string name="search_size_title">Size</string>
     <string name="search_size_custom_title">Custom size range</string>
     <string name="search_size_min">Minimum</string>
-    <string name="search_size_max">Maximum</string>
+    <string name="search_size_max">Maximum (optional)</string>
     <string name="search_date_title">Date range</string>
     <string name="search_date_start_label">Start date</string>
     <string name="search_date_end_label">End date</string>
@@ -678,4 +678,16 @@
     <string name="smart_album_removed">Shortcut removed. Your saved search is still available.</string>
     <string name="smart_album_delete">Delete the saved search “%1$s” and its album shortcut? Photos, videos and favorites will be kept.</string>
     <string name="smart_album_scoped">One folder</string>
+
+    <string name="large_files">Large files</string>
+    <string name="large_files_help">Choose a minimum size. Files with unknown sizes are excluded.</string>
+    <string name="large_files_custom">Custom minimum (MiB)</string>
+    <string name="large_files_label">%1$s • Browse large files</string>
+    <string name="search_chip_size_gib">≥ 1 GiB</string>
+    <string name="modified_timeline">Timeline by date modified</string>
+    <string name="modified_month">Month modified</string>
+    <string name="modified_year">Year</string>
+    <string name="modified_month_number">Month</string>
+    <string name="modified_previous">Previous month</string>
+    <string name="modified_next">Next month</string>
 </resources>

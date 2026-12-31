@@ -14,6 +14,7 @@ data class FolderDisplayLabels(
     val imageType: String,
     val videoType: String,
     val otherType: String,
+    val dayZone: java.time.ZoneId? = null,
     val formatSize: (Long) -> String
 )
 
@@ -300,6 +301,25 @@ object FolderDisplayBuilder {
     }
 
     private fun createDateGroupSelector(labels: FolderDisplayLabels): (MediaItemSkeleton) -> GroupInfo {
+        labels.dayZone?.let { zone ->
+            val unknown = GroupInfo("date:unknown", labels.unknownDate)
+            val groups = HashMap<Long, GroupInfo>()
+            var first = 0L
+            var until = 0L
+            var last = unknown
+            return { item ->
+                val ms = item.dateModified
+                if (ms <= 0L) unknown else {
+                    if (ms < first || ms >= until) {
+                        val day = java.time.Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()
+                        first = day.atStartOfDay(zone).toInstant().toEpochMilli()
+                        until = day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+                        last = groups.getOrPut(first) { GroupInfo("day:$day", day.toString().replace('-', '/')) }
+                    }
+                    last
+                }
+            }
+        }
         val calendar = Calendar.getInstance()
         val groupCache = HashMap<Int, GroupInfo>()
         val unknownGroup = GroupInfo("date:unknown", labels.unknownDate)

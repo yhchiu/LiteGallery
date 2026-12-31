@@ -28,7 +28,8 @@ class HomeQuickFilterTest {
     private var folderClicks = 0
     private var sortClicks = 0
     private var manageClicks = 0
-    private val adapter = HomeOverviewAdapter({ sortClicks++ }, { media.add(it) }, { folderClicks++ }, { manageClicks++ })
+    private var sizeClicks = 0
+    private val adapter = HomeOverviewAdapter({ sortClicks++ }, { media.add(it) }, { folderClicks++ }, { manageClicks++ }, { sizeClicks++ })
     private val holder = adapter.onCreateViewHolder(parent, HomeOverviewAdapter.HEADER_VIEW_TYPE)
     private val photos = view(R.id.openPhotos)
     private val videos = view(R.id.openVideos)
@@ -68,7 +69,7 @@ class HomeQuickFilterTest {
         for (id in listOf(R.id.overviewTotal, R.id.statPhotos, R.id.statVideos, R.id.statFolders, R.id.statSize)) {
             assertEquals("…", text(id))
         }
-        for (action in listOf(photos, videos, folders)) {
+        for (action in listOf(photos, videos, folders, view(R.id.openLargeFiles))) {
             assertFalse(action.isEnabled)
             action.performClick()
         }
@@ -77,6 +78,8 @@ class HomeQuickFilterTest {
         photos.performClick()
         videos.performClick()
         folders.performClick()
+        view(R.id.openLargeFiles).performClick()
+        assertEquals(0, sizeClicks)
         assertTrue(media.isEmpty())
         assertEquals(0, folderClicks)
     }
@@ -84,7 +87,7 @@ class HomeQuickFilterTest {
     @Test
     fun onlyLocalCategoriesAreActionsAndEachHasOneAccessibleTarget() {
         show(full)
-        for (action in listOf(photos, videos, folders)) {
+        for (action in listOf(photos, videos, folders, view(R.id.openLargeFiles))) {
             assertTrue(action.isEnabled && action.isFocusable && action.isClickable)
             assertNotNull(action.background)
             assertTrue(action.minimumHeight >= 48 * activity.resources.displayMetrics.density)
@@ -97,7 +100,7 @@ class HomeQuickFilterTest {
         assertEquals(activity.getString(R.string.home_browse_videos, text(R.id.statVideos)), videos.contentDescription)
         assertEquals(activity.getString(R.string.home_search_folders, text(R.id.statFolders)), folders.contentDescription)
         assertFalse(view(R.id.overviewTotal).isClickable)
-        assertFalse((view(R.id.statSize).parent as View).isClickable)
+        assertEquals(1, sizeClicks)
         view(R.id.sortLabel).performClick()
         assertEquals(1, sortClicks)
     }

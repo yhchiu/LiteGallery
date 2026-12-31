@@ -65,6 +65,14 @@ class AlbumLibraryActivity : AppCompatActivity() {
         offset = savedInstanceState?.getInt(STATE_OFFSET) ?: 0
         if (savedInstanceState?.getBoolean(STATE_CHANGED) == true) reportChange()
         binding.toolbar.setNavigationOnClickListener { finish() }
+        binding.toolbar.menu.add(R.string.large_files).setOnMenuItemClickListener {
+            MediaCategories.largeFiles(this) { category(SearchFilterState(sizeRangeBytes = it)) }
+            true
+        }
+        binding.toolbar.menu.add(R.string.modified_timeline).setOnMenuItemClickListener {
+            MediaCategories.month(this) { category(SearchFilterState(dateRange = it)) }
+            true
+        }
         binding.addAlbum.setOnClickListener { searches.browse(::open) }
         binding.previousPage.setOnClickListener { load(offset - PAGE_SIZE) }
         binding.nextPage.setOnClickListener { load(offset + PAGE_SIZE) }
@@ -90,13 +98,20 @@ class AlbumLibraryActivity : AppCompatActivity() {
         super.onPause()
     }
 
+    private fun category(filters: SearchFilterState) {
+        if (opening || LocalMediaAccess.scope(this) == LocalMediaAccess.NONE) return
+        opening = true
+        results.launch(GlobalSearchResultsActivity.categoryIntent(this, filters, total()))
+    }
+
+    private fun total() = if (!mediaChanged && LocalMediaAccess.scope(this).fullLibrary) {
+        intent.getIntExtra(EXTRA_TOTAL, 0)
+    } else 0
+
     private fun open(row: SavedSearch, rule: SavedSearchDefinition) {
         if (opening) return
         opening = true
-        val total = if (!mediaChanged && LocalMediaAccess.scope(this).fullLibrary) {
-            intent.getIntExtra(EXTRA_TOTAL, 0)
-        } else 0
-        results.launch(GlobalSearchResultsActivity.savedIntent(this, row.name, rule, total))
+        results.launch(GlobalSearchResultsActivity.savedIntent(this, row.name, rule, total()))
     }
 
     private fun load(start: Int) {

@@ -33,7 +33,8 @@ object SearchFilterUi {
     private val RANGE_LT_1_MB = 1L until MB
     private val RANGE_1_TO_10_MB = MB until (10L * MB)
     private val RANGE_10_TO_100_MB = (10L * MB) until (100L * MB)
-    private val RANGE_GT_100_MB = (100L * MB)..Long.MAX_VALUE
+    private val RANGE_GT_100_MB = MediaCategories.minimum(100)!!
+    private val RANGE_GIB = MediaCategories.minimum(1024)!!
 
     // The stub forwards later visibility changes to the inflated button.
     internal fun bindClearButton(stub: ViewStub, clear: () -> Unit) {
@@ -208,7 +209,13 @@ object SearchFilterUi {
             RANGE_1_TO_10_MB -> context.getString(R.string.search_chip_size_1_10mb)
             RANGE_10_TO_100_MB -> context.getString(R.string.search_chip_size_10_100mb)
             RANGE_GT_100_MB -> context.getString(R.string.search_chip_size_gt_100mb)
+            RANGE_GIB -> context.getString(R.string.search_chip_size_gib)
             else -> {
+                if (range.last == Long.MAX_VALUE) {
+                    if (range.first % MB == 0L) return "≥ ${range.first / MB} MiB"
+                    if (range.first % KB == 0L) return "≥ ${range.first / KB} KiB"
+                    return "≥ ${range.first} B"
+                }
                 val min = FormatterCompat.formatShortFileSize(context, range.first)
                 val max = FormatterCompat.formatShortFileSize(context, range.last)
                 "$min - $max"
@@ -243,6 +250,7 @@ object SearchFilterUi {
             activity.getString(R.string.search_date_last_30_days),
             activity.getString(R.string.search_date_this_year),
             activity.getString(R.string.search_date_last_year),
+            activity.getString(R.string.modified_month),
             activity.getString(R.string.search_date_custom)
         )
         val checked = quickRanges.indexOf(currentRange).takeIf { it >= 0 } ?: labels.lastIndex
@@ -255,7 +263,9 @@ object SearchFilterUi {
                     dialog.dismiss()
                 } else {
                     dialog.dismiss()
-                    showCustomDateRangePicker(activity, currentRange, currentZoneId, onRangeSelected)
+                    if (which == quickRanges.size) {
+                        MediaCategories.month(activity, currentRange, currentZoneId, onRangeSelected)
+                    } else showCustomDateRangePicker(activity, currentRange, currentZoneId, onRangeSelected)
                 }
             }
             .setNegativeButton(R.string.cancel, null)
@@ -267,52 +277,15 @@ object SearchFilterUi {
         currentRange: LongRange?,
         onRangeSelected: (LongRange?) -> Unit
     ) {
-        val labels = arrayOf(
-            activity.getString(R.string.search_chip_size_any),
-            activity.getString(R.string.search_chip_size_lt_1mb),
-            activity.getString(R.string.search_chip_size_1_10mb),
-            activity.getString(R.string.search_chip_size_10_100mb),
-            activity.getString(R.string.search_chip_size_gt_100mb),
-            activity.getString(R.string.search_chip_size_custom)
-        )
-        val checked = when (currentRange) {
-            null -> 0
-            RANGE_LT_1_MB -> 1
-            RANGE_1_TO_10_MB -> 2
-            RANGE_10_TO_100_MB -> 3
-            RANGE_GT_100_MB -> 4
-            else -> 5
-        }
-
+        val ranges = listOf(null, RANGE_LT_1_MB, RANGE_1_TO_10_MB, RANGE_10_TO_100_MB, RANGE_GT_100_MB, RANGE_GIB)
+        val labels = ranges.map { formatSizeRange(activity, it) } + activity.getString(R.string.search_chip_size_custom)
+        val checked = ranges.indexOf(currentRange).takeIf { it >= 0 } ?: labels.lastIndex
         AlertDialog.Builder(activity)
             .setTitle(R.string.search_size_title)
-            .setSingleChoiceItems(labels, checked) { dialog, which ->
-                when (which) {
-                    0 -> {
-                        onRangeSelected(null)
-                        dialog.dismiss()
-                    }
-                    1 -> {
-                        onRangeSelected(RANGE_LT_1_MB)
-                        dialog.dismiss()
-                    }
-                    2 -> {
-                        onRangeSelected(RANGE_1_TO_10_MB)
-                        dialog.dismiss()
-                    }
-                    3 -> {
-                        onRangeSelected(RANGE_10_TO_100_MB)
-                        dialog.dismiss()
-                    }
-                    4 -> {
-                        onRangeSelected(RANGE_GT_100_MB)
-                        dialog.dismiss()
-                    }
-                    5 -> {
-                        dialog.dismiss()
-                        showCustomSizeDialog(activity, onRangeSelected)
-                    }
-                }
+            .setSingleChoiceItems(labels.toTypedArray(), checked) { dialog, which ->
+                dialog.dismiss()
+                if (which < ranges.size) onRangeSelected(ranges[which])
+                else showCustomSizeDialog(activity, onRangeSelected)
             }
             .setNegativeButton(R.string.cancel, null)
             .showThemed()
@@ -396,7 +369,7 @@ object SearchFilterUi {
             adapter = ArrayAdapter(
                 activity,
                 android.R.layout.simple_spinner_dropdown_item,
-                arrayOf("KB", "MB", "GB")
+                arrayOf("KiB", "MiB", "GiB")
             )
             setSelection(1)
         }
@@ -439,7 +412,8 @@ object SearchFilterUi {
 
     private fun parseCustomRange(minText: String?, maxText: String?, multiplier: Long): LongRange? {
         val minValue = minText?.trim()?.toLongOrNull() ?: return null
-        val maxValue = maxText?.trim()?.toLongOrNull() ?: return null
+        if (maxText.isNullOrBlank()) return MediaCategories.minimum(minValue, multiplier)
+        val maxValue = maxText.trim().toLongOrNull() ?: return null
         if (minValue < 0L || maxValue < 0L || maxValue < minValue) return null
         if (minValue > Long.MAX_VALUE / multiplier || maxValue > Long.MAX_VALUE / multiplier) return null
         val minBytes = minValue * multiplier

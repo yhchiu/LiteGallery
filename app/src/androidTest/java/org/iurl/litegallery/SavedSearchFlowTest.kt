@@ -264,6 +264,49 @@ class SavedSearchFlowTest {
         }
     }
 
+    @Test fun homeCategoryFiltersRemainSaveableAndGrouped() = fixture {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            waitUi("size shortcut") { resumed()?.findViewById<View>(R.id.openLargeFiles)?.isEnabled == true }
+            onView(withId(R.id.openLargeFiles)).perform(click())
+            dialogClick(R.string.search_chip_size_gib)
+            waitUi("large files") { resumed() is GlobalSearchResultsActivity && toolbar()?.isLaidOut == true }
+            menu(R.string.save_search)
+            nameAndSave(title)
+            waitFor("size rule") { row() != null }
+            val saved = row()!!
+            check(saved.decode() == SavedSearchDefinition("",
+                SearchFilterState(sizeRangeBytes = 1073741824L..Long.MAX_VALUE), "date_desc", FolderGroupBy.NONE))
+            main { resumed()!!.finish() }
+            waitUi("home") { resumed() is MainActivity }
+            val previous = java.time.YearMonth.now().minusMonths(1)
+            menu(R.string.modified_timeline)
+            dialogClick(R.string.modified_previous)
+            dialogClick(R.string.ok)
+            waitUi("timeline") { resumed() is GlobalSearchResultsActivity && toolbar()?.isLaidOut == true }
+            menu(R.string.save_search)
+            nameAndSave(title + "Month")
+            waitFor("month rule") { row(title + "Month") != null }
+            val month = checkNotNull(row(title + "Month")?.decode())
+            check(month.group == FolderGroupBy.DATE && month.sort == "date_desc")
+            check(month.filters.dateRange == MediaCategories.range(previous, java.time.ZoneId.systemDefault()))
+            main { resumed()!!.finish() }
+            waitUi("home again") { resumed() is MainActivity }
+            select()
+            dialogClick(R.string.smart_album_show)
+            waitFor("large file shortcut") { row()?.showAsAlbum == true }
+            menu(R.string.album_library_title)
+            albumPage(1)
+            onView(withId(R.id.albumName)).perform(click())
+            waitUi("reopened size shortcut") {
+                resumed() is GlobalSearchResultsActivity && resumed()?.findViewById<TextView>(R.id.searchSizeChip)
+                    ?.text == context.getString(R.string.search_chip_size_gib)
+            }
+            main { resumed()!!.finish() }
+            albumPage(1)
+            main { resumed()!!.finish() }
+        }
+    }
+
     private fun albumPage(count: Int, position: Int = 0) {
         waitUi("album page $count") {
             val screen = resumed() as? AlbumLibraryActivity ?: return@waitUi false

@@ -29,6 +29,7 @@ object MediaIndexSearchSql {
         }
 
         query.dateRange?.let { range ->
+            if (range.startMsInclusive <= 0L) where += "dateModifiedMs > 0"
             where += "dateModifiedMs >= ?"
             args += range.startMsInclusive
             where += "dateModifiedMs < ?"

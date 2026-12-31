@@ -44,6 +44,11 @@
         app:showAsAction="never" />
 
     <item
+        android:id="@+id/action_timeline"
+        android:title="@string/modified_timeline"
+        app:showAsAction="never" />
+
+    <item
         android:id="@+id/action_manage_hidden"
         android:title="@string/folder_manage_hidden"
         app:showAsAction="never" />

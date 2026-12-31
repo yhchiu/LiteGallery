@@ -54,7 +54,7 @@ data class MediaSearchQuery(
         }
 
         dateRange?.let { range ->
-            if (item.dateModified !in range) return false
+            if (item.dateModified <= 0L || item.dateModified !in range) return false
         }
 
         if (!details.matchesExtension(item.name)) return false

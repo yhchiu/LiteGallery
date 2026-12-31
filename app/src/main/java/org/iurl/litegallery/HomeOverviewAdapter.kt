@@ -25,7 +25,8 @@ class HomeOverviewAdapter(
     private val onSortClick: () -> Unit,
     private val onMediaClick: (MediaTypeFilter) -> Unit,
     private val onFoldersClick: () -> Unit,
-    private val onManageHidden: () -> Unit = {}
+    private val onManageHidden: () -> Unit = {},
+    private val onLargeFiles: () -> Unit = {}
 ) : RecyclerView.Adapter<HomeOverviewAdapter.HeaderViewHolder>() {
 
     private var stats: OverviewStats? = null
@@ -79,6 +80,7 @@ class HomeOverviewAdapter(
         private val photosView: TextView = itemView.findViewById(R.id.statPhotos)
         private val videosView: TextView = itemView.findViewById(R.id.statVideos)
         private val foldersView: TextView = itemView.findViewById(R.id.statFolders)
+        private val largeFiles: View = itemView.findViewById(R.id.openLargeFiles)
         private val sizeView: TextView = itemView.findViewById(R.id.statSize)
         private val sectionTitle: TextView = itemView.findViewById(R.id.folderSectionTitle)
         private val sortLabelView: Chip = itemView.findViewById(R.id.sortLabel)
@@ -96,6 +98,11 @@ class HomeOverviewAdapter(
             overviewLabel.setText(if (snapshot == null) R.string.scanning_for_media else R.string.home_overview_label)
             totalView.text = snapshot?.let { numberFormat.format(it.totalItems) } ?: "…"
             sizeView.text = snapshot?.let { Formatter.formatShortFileSize(itemView.context, it.totalSizeBytes) } ?: "…"
+            largeFiles.isEnabled = snapshot != null
+            largeFiles.contentDescription = itemView.context.getString(R.string.large_files_label, sizeView.text)
+            largeFiles.setOnClickListener {
+                if (snapshot != null && snapshot === stats) onLargeFiles()
+            }
             bindAction(openPhotos, photosView, snapshot?.totalPhotos, R.string.home_browse_photos,
                 if (snapshot?.totalPhotos == null) R.string.home_photos_not_granted else R.string.home_no_photos
             ) { onMediaClick(MediaTypeFilter.IMAGES) }

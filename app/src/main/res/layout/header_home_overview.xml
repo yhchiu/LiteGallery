@@ -172,6 +172,9 @@
             </LinearLayout>
 
             <LinearLayout
+                android:id="@+id/openLargeFiles"
+                android:background="?attr/selectableItemBackground"
+                android:focusable="true"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
@@ -180,6 +183,7 @@
                 android:orientation="vertical">
 
                 <TextView
+                    android:importantForAccessibility="no"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="@string/home_stat_size"
@@ -187,6 +191,7 @@
                     android:textColor="?attr/colorOnSurfaceVariant" />
 
                 <TextView
+                    android:importantForAccessibility="no"
                     android:id="@+id/statSize"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"

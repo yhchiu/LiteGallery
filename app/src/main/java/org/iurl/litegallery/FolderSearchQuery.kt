@@ -22,7 +22,7 @@ data class FolderSearchQuery(
         }
 
         dateRange?.let { range ->
-            if (folder.latestDateModifiedMs !in range) return false
+            if (folder.latestDateModifiedMs <= 0L || folder.latestDateModifiedMs !in range) return false
         }
 
         nameMatcher?.let { matcher ->

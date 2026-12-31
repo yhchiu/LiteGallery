@@ -1001,6 +1001,7 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
     private fun folderDisplayLabels(): FolderDisplayLabels {
         val appContext = applicationContext
         return FolderDisplayLabels(
+            dayZone = MediaCategories.monthZone(currentSearchFilters),
             unknownDate = getString(R.string.group_unknown_date),
             unknownSize = getString(R.string.group_unknown_size),
             imageType = getString(R.string.group_type_image),
@@ -1221,6 +1222,11 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
         private const val EXTRA_SAVED_SORT = "saved_sort"
         private const val EXTRA_SAVED_GROUP = "saved_group"
         private const val EXTRA_SAVED_TITLE = "saved_title"
+
+        internal fun categoryIntent(context: Context, filters: SearchFilterState, total: Int): Intent =
+            createIntent(context, "", filters, total)
+                .putExtra(EXTRA_SAVED_SORT, "date_desc")
+                .putExtra(EXTRA_SAVED_GROUP, if (filters.dateRange != null) "date" else "none")
 
         internal fun savedIntent(
             context: Context, title: String, rule: SavedSearchDefinition, total: Int
