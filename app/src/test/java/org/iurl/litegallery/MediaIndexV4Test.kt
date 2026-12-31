@@ -100,10 +100,11 @@ class MediaIndexV4Test {
         playback: Migration = MediaIndexDatabase.MIGRATION_6_7,
         favorites: Migration = MediaIndexDatabase.MIGRATION_7_8,
         changes: Migration = MediaIndexDatabase.MIGRATION_8_9,
-        searches: Migration = MediaIndexDatabase.MIGRATION_9_10
+        searches: Migration = MediaIndexDatabase.MIGRATION_9_10,
+        albums: Migration = MediaIndexDatabase.MIGRATION_10_11
     ) =
         Room.databaseBuilder(context, MediaIndexDatabase::class.java, name)
-            .addMigrations(migration, positions, playback, favorites, changes, searches)
+            .addMigrations(migration, positions, playback, favorites, changes, searches, albums)
             .allowMainThreadQueries()
             .build()
 
@@ -156,7 +157,7 @@ class MediaIndexV4Test {
                     val db = open()
                     try {
                         val raw = db.openHelper.writableDatabase
-                        assertEquals(10, raw.version)
+                        assertEquals(11, raw.version)
                         raw.query("SELECT count(*) FROM folder_positions").use { rows ->
                             assertTrue(rows.moveToFirst())
                             assertEquals(0, rows.getInt(0))
@@ -201,7 +202,7 @@ class MediaIndexV4Test {
                 repeat(2) {
                     val db = open()
                     try {
-                        assertEquals(10, db.openHelper.writableDatabase.version)
+                        assertEquals(11, db.openHelper.writableDatabase.version)
                         runBlocking {
                             val folder = "/storage/emulated/0/DCIM/Camera"
                             if (populated) assertSnapshots(db.mediaIndexDao())
@@ -246,7 +247,7 @@ class MediaIndexV4Test {
                 repeat(2) { attempt ->
                     val db = open()
                     try {
-                        assertEquals(10, db.openHelper.writableDatabase.version)
+                        assertEquals(11, db.openHelper.writableDatabase.version)
                         runBlocking {
                             val folder = "/storage/emulated/0/DCIM/Camera"
                             if (populated) assertSnapshots(db.mediaIndexDao())
@@ -290,7 +291,7 @@ class MediaIndexV4Test {
                 repeat(2) { attempt ->
                     val db = open()
                     try {
-                        assertEquals(10, db.openHelper.writableDatabase.version)
+                        assertEquals(11, db.openHelper.writableDatabase.version)
                         runBlocking {
                             val dao = db.mediaChangeDao()
                             val coordinator = MediaChangeCoordinator(db)
@@ -323,6 +324,36 @@ class MediaIndexV4Test {
         }
     }
 
+    @Test fun v10UpgradeRetainsSmartAlbumsAndRetriesInterruptedMigration() {
+        context.deleteDatabase(name)
+        try {
+            createFixture(version = 10)
+            val interrupted = open(albums = object : Migration(10, 11) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    MediaIndexDatabase.MIGRATION_10_11.migrate(db)
+                    error("interrupted")
+                }
+            })
+            try {
+                assertThrows(IllegalStateException::class.java) { interrupted.openHelper.writableDatabase }
+            } finally { interrupted.close() }
+            repeat(2) {
+                val db = open()
+                try {
+                    assertEquals(11, db.openHelper.writableDatabase.version)
+                    runBlocking {
+                        val shortcut = checkNotNull(db.savedSearchDao().get(1))
+                        assertTrue(shortcut.showAsAlbum)
+                        assertEquals("future", shortcut.definitionJson)
+                        assertSnapshots(db.mediaIndexDao())
+                        assertTrue(db.favoriteDao().hasEntries())
+                        assertTrue(!db.albumDao().hasAlbums())
+                    }
+                } finally { db.close() }
+            }
+        } finally { context.deleteDatabase(name) }
+    }
+
     @Test fun v9UpgradePreservesPersonalDataAndRulesSurviveIndexReplacement() {
         context.deleteDatabase(name)
         try {
@@ -344,7 +375,7 @@ class MediaIndexV4Test {
             repeat(2) { attempt ->
                 val db = open()
                 try {
-                    assertEquals(10, db.openHelper.writableDatabase.version)
+                    assertEquals(11, db.openHelper.writableDatabase.version)
                     runBlocking {
                         val dao = db.savedSearchDao()
                         if (attempt == 0) {

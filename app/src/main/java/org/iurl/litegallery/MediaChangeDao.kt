@@ -10,7 +10,7 @@ import androidx.room.Update
 
 enum class MediaChangeAction { RENAME, TRASH, RESTORE, DELETE, PURGE }
 
-/** Only unresolved mutations of an existing favorite. No path, Intent or file payload. */
+/** Unresolved mutations of a favorite or manual album member. No path, Intent or file payload. */
 @Entity(tableName = "pending_media_changes")
 data class PendingMediaChange(
     @PrimaryKey val operationId: String,
@@ -27,6 +27,12 @@ interface MediaChangeDao {
 
     @Update
     suspend fun update(row: FavoriteEntity): Int
+
+    @Query("""
+        SELECT * FROM pending_media_changes WHERE volumeName = 'external_primary'
+        AND sourceVersion = :version AND mediaType = :type AND mediaStoreId IN (:ids)
+    """)
+    suspend fun pendingFor(version: String, type: String, ids: List<Long>): List<PendingMediaChange>
 
     @Query("SELECT * FROM pending_media_changes WHERE operationId = :id")
     suspend fun pending(id: String): PendingMediaChange?

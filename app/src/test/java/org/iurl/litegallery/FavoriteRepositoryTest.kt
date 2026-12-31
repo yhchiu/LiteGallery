@@ -349,4 +349,110 @@ class FavoriteRepositoryTest {
         assertNull(repo.page()?.next)
         assertEquals(2, resolves)
     }
+
+    @Test fun manualAlbumsPageIndependentlyAndSurviveCancelledBatchesAndRebuilds() = runBlocking {
+        val albums = VirtualAlbumRepository(db)
+        val a = checkNotNull(albums.save(" Photos "))
+        val b = checkNotNull(albums.save("Photos B"))
+        assertNull(albums.save("PHOTOS"))
+        val images = (1..305).map {
+            photo.copy(mediaStoreId = 100L + it, name = "$it.jpg", path = "$folder/$it.jpg")
+        }
+        index.upsertMedia(images)
+        val state = selectedRows(images.map { it.toMediaItemSkeleton() } + clip)
+        fun runner() = BatchActionRunner(db, repo) { batch -> batch.mapTo(hashSetOf()) { it.path } }
+        val interrupted = runner()
+        try {
+            interrupted.change(state, true, a) { throw kotlinx.coroutines.CancellationException("stop") }
+            fail("expected cancellation")
+        } catch (_: kotlinx.coroutines.CancellationException) {
+            assertEquals(100, interrupted.progress.changed)
+            assertEquals(100, repo.page(albumId = a.id)?.items?.size)
+        }
+        val retry = runner()
+        retry.change(state, true, a) {}
+        assertEquals(BatchActionRunner.Progress(changed = 206, unchanged = 100), retry.progress)
+        val first = checkNotNull(repo.page(albumId = a.id))
+        val next = checkNotNull(first.next)
+        assertEquals(256, first.items.size)
+        assertNull(repo.page(next, b.id))
+        assertNull(repo.page(next))
+        assertEquals(clip, repo.page(next, a.id)?.items?.last())
+        runner().change(selectedRows(listOf(clip)), true, b) {}
+        assertNull(repo.page(next, a.id))
+        assertNull(db.favoriteWindows.value)
+        assertTrue(rows().isEmpty())
+        save(clip)
+        index.upsertMedia(listOf(video.copy(generationAdded = 93)))
+        assertTrue(checkNotNull(repo.page(albumId = b.id)).items.isEmpty())
+        index.upsertMedia(listOf(video))
+        assertEquals(listOf(clip), repo.page(albumId = b.id)?.items)
+        val renamed = checkNotNull(albums.save("New", b))
+        assertTrue(runCatching { albums.delete(b) }.isFailure)
+        albums.delete(renamed)
+        assertNull(repo.page(albumId = b.id))
+        assertFalse(db.albumDao().hasMembers(b.id))
+        val remove = runner()
+        remove.change(state, false, a) {}
+        assertEquals(306, remove.progress.changed)
+        assertFalse(db.albumDao().hasMembers(a.id))
+        assertEquals(listOf(clip), rows())
+        assertEquals(video, index.findByPaths(listOf(video.path)).single())
+    }
+
+    @Test fun unresolvedManualChangeCannotBeCopiedIntoOtherCollections() = runBlocking {
+        val store = VirtualAlbumRepository(db)
+        val a = checkNotNull(store.save("A"))
+        val b = checkNotNull(store.save("B"))
+        val state = selectedRows(listOf(item))
+        fun runner() = BatchActionRunner(db, repo) { setOf(item.path) }
+        runner().change(state, true, a) {}
+        val selection = checkNotNull(repo.selection(item))
+        val journal = MediaChangeCoordinator(db)
+        val op = checkNotNull(journal.prepare(selection.identity, MediaChangeAction.TRASH))
+        assertFalse(repo.set(selection, true, 10))
+        val skipped = runner()
+        skipped.change(state, true, b) {}
+        assertEquals(1, skipped.progress.skipped)
+        assertFalse(db.albumDao().hasMembers(b.id))
+        assertTrue(runCatching { store.delete(a) }.isFailure)
+        assertTrue(journal.resolve(op, MediaChangeCoordinator.Outcome.Cancelled))
+        assertEquals(listOf(item), repo.page(albumId = a.id)?.items)
+    }
+
+    @Test fun albumPagesUseTheCompositeKeyWithoutSortingTheWholeLibrary() {
+        val sql = "EXPLAIN QUERY PLAN " + ALBUM_PAGE_SQL
+        val plans = mutableListOf<String>()
+        db.openHelper.readableDatabase.query(sql, arrayOf<Any>(1, "image", 0, "external_primary", "v", 257)).use {
+            while (it.moveToNext()) plans.add(it.getString(3))
+        }
+        assertTrue(plans.toString(), plans.any { "SEARCH" in it && "virtual_album_members" in it })
+        assertTrue(plans.toString(), plans.any { "SEARCH" in it && "media_items" in it && "virtual_album" !in it })
+        assertTrue(plans.toString(), plans.none { "TEMP B-TREE" in it })
+    }
+
+    @Test fun timelineAndSizeFilterKeepWildcardAndLiteralSqlCharactersAcrossSavedRules() = runBlocking {
+        val zone = java.time.ZoneId.of("Asia/Taipei")
+        val month = MediaCategories.range(java.time.YearMonth.of(2024, 2), zone)
+        val floor = checkNotNull(MediaCategories.minimum(100))
+        val pattern = "相片_%\\iMg*.JpG"
+        val filename = "相片_%\\IMG001.jpg"
+        val filters = SearchFilterState(dateRange = month, sizeRangeBytes = floor, dateZoneId = zone.id)
+        val rule = SavedSearchDefinition(pattern, filters, "date_desc", FolderGroupBy.DATE)
+        val decoded = checkNotNull(SavedSearchCodec.decode(SavedSearchCodec.VERSION, SavedSearchCodec.encode(rule)))
+        assertEquals(rule, decoded)
+        assertEquals(zone, MediaCategories.monthZone(decoded.filters))
+        val query = MediaSearchQuery(pattern, NameMatcher.compile(pattern), dateRange = month, sizeRangeBytes = floor)
+        val model = photo.copy(name = filename, dateModifiedMs = month.startMsInclusive, sizeBytes = floor.first)
+        val rows = listOf(model, model.copy(dateModifiedMs = month.endMsExclusive - 1),
+            model.copy(dateModifiedMs = month.endMsExclusive), model.copy(dateModifiedMs = 0),
+            model.copy(sizeBytes = floor.first - 1), model.copy(name = "相片XY\\IMG001.jpg"))
+            .mapIndexed { i, row -> row.copy(mediaStoreId = i + 100L, path = "$folder/$i/${row.name}") }
+        index.upsertMedia(rows)
+        val sql = MediaIndexSearchSql.buildQuery(query, rule.sort, 100)
+        val expected = listOf(101L, 100L)
+        assertEquals(expected, index.searchMediaWindow(sql).map { it.id })
+        assertEquals(expected, rows.map { it.toMediaItemSkeleton() }.filter(query::matches)
+            .sortedByDescending { it.dateModified }.map { it.id })
+    }
 }

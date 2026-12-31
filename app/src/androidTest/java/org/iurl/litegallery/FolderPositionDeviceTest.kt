@@ -31,7 +31,7 @@ class FolderPositionDeviceTest {
         fun open() = Room.databaseBuilder(context, MediaIndexDatabase::class.java, name)
             .addMigrations(MediaIndexDatabase.MIGRATION_5_6, MediaIndexDatabase.MIGRATION_6_7,
                 MediaIndexDatabase.MIGRATION_7_8, MediaIndexDatabase.MIGRATION_8_9,
-                MediaIndexDatabase.MIGRATION_9_10).build()
+                MediaIndexDatabase.MIGRATION_9_10, MediaIndexDatabase.MIGRATION_10_11).build()
         var db = open()
         try {
             val started = SystemClock.elapsedRealtime()

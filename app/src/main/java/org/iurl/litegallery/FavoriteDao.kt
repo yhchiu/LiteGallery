@@ -6,7 +6,7 @@ import androidx.room.Insert
 import androidx.room.Query
 
 // Visibility always requires a matching, published media row. Never match a path alone.
-private const val VISIBLE = """
+internal const val VISIBLE = """
     f.volumeName = :volume AND f.sourceVersion = :version
     AND f.state = 'active' AND f.trashKey IS NULL
     AND m.mediaType = f.mediaType AND m.mediaStoreId = f.mediaStoreId
@@ -16,7 +16,7 @@ private const val VISIBLE = """
     AND substr(m.path, 1, 1) = '/'
 """
 
-private const val SKELETON = """
+internal const val SKELETON = """
     m.mediaStoreId AS id, m.path, m.name, m.dateModifiedMs AS dateModified,
     m.sizeBytes AS size, m.mediaType = 'video' AS isVideo
 """

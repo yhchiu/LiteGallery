@@ -96,7 +96,7 @@ internal class MediaTrashExecutor(context: Context) {
         val uris = keys.map { ContentUris.withAppendedId(collection(it.mediaType), it.mediaStoreId) }
         val sender = MediaStore.createTrashRequest(app.contentResolver, uris, true).intentSender
         checkCurrent(session)
-        val tracked = journal.prepareTrashBatch(batch.request, keys)
+        val tracked = journal.prepareTrashBatch(batch.request, keys, state.scope.albumId)
         if (tracked) session.favorites++
         try {
             checkCurrent(session)

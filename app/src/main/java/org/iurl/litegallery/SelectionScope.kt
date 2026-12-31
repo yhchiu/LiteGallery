@@ -10,7 +10,9 @@ internal class SelectionScope(
     val displayGeneration: Int,
     val access: LocalMediaAccess,
     val publishedRevision: Long,
-    val favoriteRevision: Long? = null
+    val favoriteRevision: Long? = null,
+    val albumRevision: Long? = null,
+    val albumId: Long? = null
 ) {
     init {
         require(items.size == stats.itemCount && stats.unknownSizeCount in 0..items.size)
@@ -19,5 +21,6 @@ internal class SelectionScope(
     fun matches(other: SelectionScope): Boolean =
         items === other.items && stats == other.stats && displayGeneration == other.displayGeneration &&
             access == other.access && publishedRevision == other.publishedRevision &&
-            favoriteRevision == other.favoriteRevision
+            favoriteRevision == other.favoriteRevision && albumRevision == other.albumRevision &&
+            albumId == other.albumId
 }

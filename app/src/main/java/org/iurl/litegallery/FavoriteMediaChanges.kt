@@ -28,7 +28,7 @@ internal class FavoriteMediaChanges private constructor(
         suspend fun open(context: Context): FavoriteMediaChanges? {
             if (Build.VERSION.SDK_INT < 30 || !MediaIndexDatabase.hasDatabaseFile(context)) return null
             val db = MediaIndexDatabase.getInstance(context)
-            if (!db.favoriteDao().hasEntries()) return null
+            if (!db.favoriteDao().hasEntries() && !db.albumDao().hasAlbums()) return null
             return FavoriteMediaChanges(context.applicationContext, db)
         }
 
@@ -75,8 +75,8 @@ internal class FavoriteMediaChanges private constructor(
         if (item.id <= 0 || ref.volume != "external_primary" || !item.path.startsWith('/')) return null
         val version = version(item.isVideo) ?: return null
         val added = ref.generationAdded ?: return null
-        val saved = db.favoriteDao().find("external_primary", version, type(item.isVideo), item.id, added)
-            ?: return null
+        val saved = journal.tracked(FavoriteIdentity("external_primary", version, type(item.isVideo),
+            item.id, added, item.size, item.dateModified)) ?: return null
         check(item.id == ref.id && item.isVideo == ref.isVideo && item.size == saved.identity.sizeBytes &&
             item.dateModified == saved.identity.dateModifiedMs)
         check(read(saved.identity) == Outcome.Observed(saved.identity, trashed = false))
@@ -96,9 +96,11 @@ internal class FavoriteMediaChanges private constructor(
             }
             if (ids.isEmpty()) continue
             val version = version(video) ?: continue
-            val rows = db.mediaChangeDao().candidates(version, type(video), ids)
+            val rows = db.mediaChangeDao().candidates(version, type(video), ids) +
+                if (db.albumDao().hasAlbums()) db.albumDao().memberships(version, type(video), ids)
+                    .map { it.entry } else emptyList()
             for ((id, entries) in rows.groupBy { it.identity.mediaStoreId }) {
-                result[ContentUris.withAppendedId(root, id)] = entries.map { it.identity }
+                result[ContentUris.withAppendedId(root, id)] = entries.map { it.identity }.distinct()
             }
         }
         return result

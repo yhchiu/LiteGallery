@@ -29,13 +29,18 @@ internal class BatchActionRunner(
         state: MediaSelection,
         selected: Boolean,
         report: suspend (Progress) -> Unit
+    ) = change(state, selected, null, report)
+
+    suspend fun change(
+        state: MediaSelection, selected: Boolean, album: VirtualAlbum?, report: suspend (Progress) -> Unit
     ) = withContext(Dispatchers.IO) {
-        var revision = state.scope.favoriteRevision ?: db.favoriteRevision.get()
+        var revision = if (album == null) state.scope.favoriteRevision ?: db.favoriteRevision.get()
+            else state.scope.albumRevision ?: db.albumRevision.get()
         val now = System.currentTimeMillis()
         state.forEachBatch(LIMIT) { rows ->
             currentCoroutineContext().ensureActive()
             FavoriteEdits.writer.withLock {
-                val result = favorites.setBatch(rows, state.scope, selected, revision, now, verify)
+                val result = favorites.setBatch(rows, state.scope, selected, revision, now, verify, album)
                 if (result.changed > 0) revision++
                 progress += result
             }

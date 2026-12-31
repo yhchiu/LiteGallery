@@ -61,8 +61,10 @@ internal class FavoriteRepository(
             source.published == db.publishedRevision.get()
     }
 
-    private fun Source.stillCurrent(revision: Long) =
-        checkpoint() == stamp && revision == db.favoriteRevision.get() && published == db.publishedRevision.get()
+    private fun revisionFor(albumId: Long?) = if (albumId == null) db.favoriteRevision.get() else db.albumRevision.get()
+
+    private fun Source.stillCurrent(revision: Long, albumId: Long? = null) =
+        checkpoint() == stamp && revision == revisionFor(albumId) && published == db.publishedRevision.get()
 
     private suspend fun source(): Source? {
         val revision = db.publishedRevision.get()
@@ -123,6 +125,9 @@ internal class FavoriteRepository(
         val accepted = db.withTransaction {
             if (!published(source) || identify(item, source) != key) return@withTransaction false
             val saved = entry(key)
+            if (selected && saved == null && db.mediaChangeDao()
+                    .pendingFor(key.sourceVersion, key.mediaType, listOf(key.mediaStoreId))
+                    .any { it.source.generationAdded == key.generationAdded }) return@withTransaction false
             if (saved != null && !saved.activeFor(key)) return@withTransaction false
             if (selected == (saved != null)) return@withTransaction true
             if (selected) dao.insert(FavoriteEntity(key, nowMs))
@@ -141,12 +146,13 @@ internal class FavoriteRepository(
         selected: Boolean,
         revision: Long,
         nowMs: Long,
-        verify: (List<MediaIndexEntity>) -> Set<String>
+        verify: (List<MediaIndexEntity>) -> Set<String>,
+        album: VirtualAlbum? = null
     ): BatchActionRunner.Progress {
         require(rows.size in 1..BatchActionRunner.LIMIT)
         val source = checkNotNull(source())
         check(source.published == scope.publishedRevision && source.scope == scope.access.name &&
-            revision == db.favoriteRevision.get())
+            revision == revisionFor(album?.id))
         val indexed = db.mediaIndexDao().findByPaths(rows.map { it.path }).associateBy { it.path }
         val candidates = rows.mapNotNull { row ->
             indexed[row.path]?.takeIf {
@@ -159,29 +165,46 @@ internal class FavoriteRepository(
             FavoriteIdentity(VOLUME, source.version, it.mediaType, it.mediaStoreId,
                 it.generationAdded, it.sizeBytes, it.dateModifiedMs)
         }
-        check(keys.distinct().size == keys.size && source.stillCurrent(revision))
+        check(keys.distinct().size == keys.size && source.stillCurrent(revision, album?.id))
         currentCoroutineContext().ensureActive()
         // Once dispatched, publish the exact result of this short transaction even if the
         // screen stops. A cancelled job may never start the next batch.
         return withContext(NonCancellable) {
             var publish: (() -> Unit)? = null
             val result = db.withTransaction {
-                check(published(source) && revision == db.favoriteRevision.get())
+                check(published(source) && revision == revisionFor(album?.id))
+                if (album != null) {
+                    check(db.albumDao().get(album.id) == album)
+                    scope.favoriteRevision?.let { check(it == db.favoriteRevision.get()) }
+                } else scope.albumRevision?.let { check(it == db.albumRevision.get()) }
+                val pending = HashSet<Triple<String, Long, Long>>()
                 val saved = keys.groupBy { it.mediaType }.flatMap { (type, items) ->
-                    db.mediaChangeDao().candidates(source.version, type, items.map { it.mediaStoreId })
+                    val ids = items.map { it.mediaStoreId }
+                    if (selected) db.mediaChangeDao().pendingFor(source.version, type, ids)
+                        .mapTo(pending) { it.source.primaryKey() }
+                    if (album == null) db.mediaChangeDao().candidates(source.version, type, ids)
+                    else db.albumDao().candidates(album.id, source.version, type, ids).map { it.entry }
                 }.associateBy { it.identity.primaryKey() }
                 val changes = ArrayList<FavoriteEntity>()
                 var unchanged = 0
                 for (key in keys) {
+                    if (key.primaryKey() in pending) continue
                     val old = saved[key.primaryKey()]
                     if (old != null && !old.activeFor(key)) continue
                     if (selected == (old != null)) unchanged++
                     else changes.add(old ?: FavoriteEntity(key, nowMs))
                 }
                 if (changes.isNotEmpty()) {
-                    if (selected) dao.insertBatch(changes)
-                    else check(dao.deleteBatch(changes) == changes.size)
-                    publish = db.favoriteChange(selected || dao.hasEntries())
+                    if (album != null) {
+                        val members = changes.map { AlbumMember(album.id, it) }
+                        if (selected) db.albumDao().add(members)
+                        else check(db.albumDao().remove(members) == members.size)
+                        publish = { db.albumRevision.incrementAndGet() }
+                    } else {
+                        if (selected) dao.insertBatch(changes)
+                        else check(dao.deleteBatch(changes) == changes.size)
+                        publish = db.favoriteChange(selected || dao.hasEntries())
+                    }
                 }
                 BatchActionRunner.Progress(changes.size, unchanged, rows.size - changes.size - unchanged)
             }
@@ -217,7 +240,8 @@ internal class FavoriteRepository(
         internal val published: Long,
         internal val revision: Long,
         internal val video: Boolean,
-        internal val afterId: Long
+        internal val afterId: Long,
+        internal val albumId: Long? = null
     )
 
     data class Page(
@@ -228,12 +252,14 @@ internal class FavoriteRepository(
         val revision: Long
     )
 
-    suspend fun page(after: Cursor? = null): Page? = withContext(Dispatchers.IO) {
+    suspend fun page(after: Cursor? = null, albumId: Long? = null): Page? = withContext(Dispatchers.IO) {
         if (after == null) recoverPending?.invoke()
-        val revision = db.favoriteRevision.get()
+        val revision = revisionFor(albumId)
+        // Later pages are protected by the cursor's album ID and revision, including deletion.
+        if (after == null && albumId != null && db.albumDao().get(albumId) == null) return@withContext null
         val source = source() ?: return@withContext null
         if (after != null && (after.published != source.published ||
-            after.stamp != source.stamp || after.revision != revision)) return@withContext null
+            after.albumId != albumId || after.stamp != source.stamp || after.revision != revision)) return@withContext null
 
         var video = after?.video ?: !source.allows(false)
         if (!source.allows(video)) return@withContext null
@@ -241,10 +267,13 @@ internal class FavoriteRepository(
         // Rechecking the live source dominates small pages. Keep the first batch small, then
         // use the same bound as album and search loads, without weakening the checks.
         val limit = if (after == null) FIRST_PAGE else MediaScanner.CHUNK_SIZE
-        val rows = dao.page(VOLUME, source.version, type, after?.afterId ?: 0L, limit + 1)
+        suspend fun read(kind: String, start: Long, count: Int) =
+            if (albumId == null) dao.page(VOLUME, source.version, kind, start, count)
+            else db.albumDao().page(albumId, VOLUME, source.version, kind, start, count)
+        val rows = read(type, after?.afterId ?: 0L, limit + 1)
         // Carry the same source and revision across the image/video boundary.
         val page = if (!video && rows.size <= limit && source.allows(true)) {
-            val videos = dao.page(VOLUME, source.version, MEDIA_INDEX_TYPE_VIDEO, 0L, limit + 1 - rows.size)
+            val videos = read(MEDIA_INDEX_TYPE_VIDEO, 0L, limit + 1 - rows.size)
             video = true
             rows + videos
         } else rows
@@ -252,10 +281,10 @@ internal class FavoriteRepository(
             page.size <= limit -> null
             else -> {
                 val last = page[limit - 1]
-                Cursor(source.stamp, source.published, revision, video, if (last.isVideo == video) last.id else 0L)
+                Cursor(source.stamp, source.published, revision, video, if (last.isVideo == video) last.id else 0L, albumId)
             }
         }
         val items = if (next == null) page else page.subList(0, limit)
-        Page(items, next, source.stamp, source.published, revision).takeIf { source.stillCurrent(revision) }
+        Page(items, next, source.stamp, source.published, revision).takeIf { source.stillCurrent(revision, albumId) }
     }
 }

@@ -262,4 +262,50 @@ class MediaChangeCoordinatorTest {
         assertNull(db.folderPositionDao().position(folder))
         assertNull(find())
     }
+
+    @Test fun manualOnlyAndSharedFileChangesUseOneJournalAndKeepIndependentTimes() = runBlocking {
+        val albums = VirtualAlbumRepository(db)
+        val a = checkNotNull(albums.save("A"))
+        val b = checkNotNull(albums.save("B"))
+        val members = db.albumDao()
+        members.add(listOf(AlbumMember(a.id, original), AlbumMember(b.id, original.copy(addedAtMs = 2000))))
+        fun ids() = listOf(photo.mediaStoreId)
+        suspend fun entries() = members.memberships("v1", "image", ids()).map { it.entry }
+        assertTrue(changes.prepareTrashBatch("no", listOf(photo)))
+        assertEquals(1, dao.unresolved("").size)
+        assertTrue(entries().all { it.state == "pending" })
+        assertTrue(changes.settleTrashBatch("no", mapOf(photo to false)))
+        assertTrue(entries().all { it.state == "active" })
+        assertNull(db.favoriteWindows.value)
+        assertNull(find())
+        favorites.insert(original.copy(addedAtMs = 999))
+        assertTrue(changes.prepareTrashBatch("yes", listOf(photo)))
+        assertTrue(changes.settleTrashBatch("yes", mapOf(photo to true)))
+        assertTrue(entries().all { it.state == "trash" && it.trashKey == find()?.trashKey })
+        val restore = prepare(MediaChangeAction.RESTORE)
+        assertTrue(changes.resolve(restore, Outcome.Observed(photo, false)))
+        val target = photo.copy(mediaStoreId = 77, generationAdded = 100)
+        members.add(listOf(AlbumMember(a.id, FavoriteEntity(target, 500))))
+        val rename = prepare(MediaChangeAction.RENAME)
+        assertFalse(changes.resolve(rename, Outcome.Renamed(target.copy(sizeBytes = 2), folder)))
+        assertTrue(changes.resolve(rename, Outcome.Renamed(target, folder)))
+        assertTrue(entries().isEmpty())
+        assertEquals(999L, find(target)?.addedAtMs)
+        val moved = members.memberships("v1", "image", listOf(77))
+        assertEquals(mapOf(a.id to 500L, b.id to 2000L), moved.associate { it.albumId to it.entry.addedAtMs })
+        db.openHelper.writableDatabase.execSQL("""
+            CREATE TRIGGER failDelete AFTER DELETE ON virtual_album_members
+            BEGIN SELECT RAISE(ABORT, 'rollback'); END
+        """.trimIndent())
+        val delete = prepare(MediaChangeAction.DELETE, target)
+        assertTrue(runCatching { changes.resolve(delete, Outcome.Deleted) }.isFailure)
+        assertEquals("pending", find(target)?.state)
+        assertEquals(2, members.memberships("v1", "image", listOf(77)).size)
+        db.openHelper.writableDatabase.execSQL("DROP TRIGGER failDelete")
+        assertTrue(changes.resolve(delete, Outcome.Deleted))
+        assertTrue(dao.unresolved("").isEmpty())
+        assertNull(find(target))
+        assertFalse(members.hasMembers(a.id))
+        assertFalse(members.hasMembers(b.id))
+    }
 }

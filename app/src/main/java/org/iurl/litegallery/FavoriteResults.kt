@@ -10,7 +10,8 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
 
 /** A single explicit collection read. No media scan on an empty collection or an unsupported grant. */
-internal class FavoriteResults(private val app: Context) {
+internal class FavoriteResults(private val app: Context, val albumId: Long? = null) {
+    private fun revisionNow() = if (albumId == null) db.favoriteRevision.get() else db.albumRevision.get()
     private val db by lazy { MediaIndexDatabase.getInstance(app) }
     private val index by lazy { MediaIndexRepository(app, db) }
     private var stamp: MediaIndexRepository.MediaStoreCheckpoint? = null
@@ -20,9 +21,9 @@ internal class FavoriteResults(private val app: Context) {
         private set
 
     private fun requireSource(): MediaIndexRepository.MediaStoreCheckpoint {
-        error = R.string.favorites_permission
+        error = if (albumId == null) R.string.favorites_permission else R.string.manual_album_permission
         check(!LocalMediaAccess.scope(app).mustRefresh)
-        error = R.string.favorites_unavailable
+        error = if (albumId == null) R.string.favorites_unavailable else R.string.manual_album_unavailable
         check(Build.VERSION.SDK_INT >= 30)
         val source = index.readMediaStoreCheckpoint()
         check(source.reusable)
@@ -30,7 +31,7 @@ internal class FavoriteResults(private val app: Context) {
         return source
     }
 
-    fun unchanged() = revision == db.favoriteRevision.get() && published == db.publishedRevision.get()
+    fun unchanged() = revision == revisionNow() && published == db.publishedRevision.get()
 
     suspend fun stillCurrent(): Boolean {
         FavoriteEdits.awaitIdle()
@@ -42,9 +43,13 @@ internal class FavoriteResults(private val app: Context) {
     fun pages(): Flow<LoadEvent> = flow {
         FavoriteEdits.awaitIdle()
         val source = requireSource()
-        revision = db.favoriteRevision.get()
+        revision = revisionNow()
         published = db.publishedRevision.get()
-        if (!db.favoriteDao().hasEntries()) {
+        val present = if (albumId == null) db.favoriteDao().hasEntries() else {
+            checkNotNull(db.albumDao().get(albumId))
+            db.albumDao().hasMembers(albumId)
+        }
+        if (!present) {
             stamp = source
             emit(LoadEvent.FirstScreen(emptyList()))
             emit(LoadEvent.Progress(emptyList(), 0, true))
@@ -55,7 +60,7 @@ internal class FavoriteResults(private val app: Context) {
             index.synchronizeIndexIfNeeded()
         }
         val favorites = FavoriteRepository.create(app)
-        var page = checkNotNull(favorites.page())
+        var page = checkNotNull(favorites.page(albumId = albumId))
         revision = page.revision
         published = page.published
         stamp = page.stamp
@@ -63,7 +68,7 @@ internal class FavoriteResults(private val app: Context) {
         emit(LoadEvent.FirstScreen(page.items))
         if (page.next == null) emit(LoadEvent.Progress(emptyList(), total, true))
         while (page.next != null) {
-            page = checkNotNull(favorites.page(page.next))
+            page = checkNotNull(favorites.page(page.next, albumId))
             total += page.items.size
             emit(LoadEvent.Progress(page.items, total, page.next == null))
         }
