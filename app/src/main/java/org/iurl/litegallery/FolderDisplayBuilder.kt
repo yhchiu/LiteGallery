@@ -1,5 +1,6 @@
 package org.iurl.litegallery
 
+import java.math.BigInteger
 import java.util.Calendar
 import java.util.Locale
 import kotlin.math.ceil
@@ -27,7 +28,10 @@ data class FolderDisplayResult(
 data class FolderDisplayStats(
     val itemCount: Int,
     val totalSizeBytes: Long,
-    val videoCount: Int
+    val videoCount: Int,
+    val unknownSizeCount: Int = 0,
+    // Only populated when the exact total cannot fit in a Long.
+    val oversizedTotal: BigInteger? = null
 ) {
     companion object {
         val EMPTY = FolderDisplayStats(itemCount = 0, totalSizeBytes = 0L, videoCount = 0)
@@ -135,16 +139,28 @@ object FolderDisplayBuilder {
     ): FolderDisplayStats {
         var totalSizeBytes = 0L
         var videoCount = 0
+        var unknown = 0
+        var oversized: BigInteger? = null
         items.forEachIndexed { index, item ->
             if (index % CANCELLATION_CHECK_INTERVAL == 0) ensureActive()
             visit(index, item)
-            totalSizeBytes += item.size.coerceAtLeast(0L)
+            val size = item.size
+            if (size <= 0L) {
+                unknown++
+            } else if (size <= Long.MAX_VALUE - totalSizeBytes) {
+                totalSizeBytes += size
+            } else {
+                oversized = (oversized ?: BigInteger.valueOf(totalSizeBytes)) + BigInteger.valueOf(size)
+                totalSizeBytes = Long.MAX_VALUE
+            }
             if (item.isVideo) videoCount++
         }
         return FolderDisplayStats(
             itemCount = items.size,
             totalSizeBytes = totalSizeBytes,
-            videoCount = videoCount
+            videoCount = videoCount,
+            unknownSizeCount = unknown,
+            oversizedTotal = oversized
         )
     }
 
