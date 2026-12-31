@@ -441,11 +441,13 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
             prefetch = { metadataRequests.prefetch(it, currentViewMode, displayedStats.takeUnless { isLoadingMediaItems }) }
         )
         if (favorites != null) {
-            grid.enableFavorites(this, collectionCurrent = { favorites?.unchanged() == true }) {
-                loadSearchResults(null, true)
-            }
-        } else grid.enableFavorites(this)
-        grid.enableSelection(this, ::openMediaViewer, ::selectionScope)
+            val reload = { loadSearchResults(null, true) }
+            grid.enableFavorites(this, collectionCurrent = { favorites?.unchanged() == true }, collectionChanged = reload)
+            grid.enableSelection(this, ::openMediaViewer, ::selectionScope, reload)
+        } else {
+            grid.enableFavorites(this)
+            grid.enableSelection(this, ::openMediaViewer, ::selectionScope)
+        }
         grid.updateLayoutManager(currentViewMode)
     }
 

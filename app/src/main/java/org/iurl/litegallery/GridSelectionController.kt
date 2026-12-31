@@ -1,6 +1,11 @@
 package org.iurl.litegallery
 
+import android.os.Build
 import android.text.format.Formatter
+import androidx.appcompat.app.AlertDialog
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import android.view.Menu
 import android.view.View
 import android.widget.Toast
@@ -23,7 +28,8 @@ internal class GridSelectionController(
     private val binding: ActivityFolderViewBinding,
     private val grid: MediaGridPresenter,
     private val open: (MediaItemSkeleton, Int) -> Unit,
-    private val snapshot: () -> SelectionScope?
+    private val snapshot: () -> SelectionScope?,
+    private val collectionChanged: (() -> Unit)?
 ) : View.OnLongClickListener, View.OnClickListener, RecyclerView.OnChildAttachStateChangeListener,
     DefaultLifecycleObserver {
 
@@ -32,6 +38,7 @@ internal class GridSelectionController(
     private var filterVisibility = View.GONE
     private var refreshEnabled = false
     private var work: Job? = null
+    private var confirmation: AlertDialog? = null
     private val back = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() = finish()
     }
@@ -43,6 +50,10 @@ internal class GridSelectionController(
                 if (work?.isActive == true) return@setOnMenuItemClickListener true
                 val state = current() ?: return@setOnMenuItemClickListener true
                 when (item.itemId) {
+                    R.id.action_add_favorites, R.id.action_remove_favorites -> {
+                        confirmFavorites(state, item.itemId == R.id.action_add_favorites)
+                        return@setOnMenuItemClickListener true
+                    }
                     R.id.action_share_selection -> {
                         share(state)
                         return@setOnMenuItemClickListener true
@@ -120,6 +131,7 @@ internal class GridSelectionController(
         binding.groupStatusChip.isEnabled = false
         binding.sortStatusChip.isEnabled = false
         binding.swipeRefresh.isEnabled = false
+        toolbar.navigationContentDescription = owner.getString(R.string.close)
         toolbar.visibility = View.VISIBLE
         updateSummary(state)
         repaint()
@@ -155,9 +167,68 @@ internal class GridSelectionController(
             state.oversizedTotal != null -> owner.getString(R.string.media_selection_minimum, size)
             else -> size
         }
+        val canFavorite = Build.VERSION.SDK_INT >= 30 && !state.scope.access.mustRefresh &&
+            MediaIndexDatabase.getInstance(owner).favoriteSource.value
+        toolbar.menu.findItem(R.id.action_add_favorites).apply {
+            isVisible = canFavorite && collectionChanged == null
+            isEnabled = state.count > 0
+        }
+        toolbar.menu.findItem(R.id.action_remove_favorites).apply {
+            isVisible = canFavorite
+            isEnabled = state.count > 0
+        }
         toolbar.menu.findItem(R.id.action_share_selection).isEnabled = state.count > 0
         toolbar.menu.findItem(R.id.action_select_all).isEnabled = !state.isAllSelected
         toolbar.menu.findItem(R.id.action_clear_selection).isEnabled = state.count > 0
+    }
+
+    private fun confirmFavorites(state: MediaSelection, add: Boolean) {
+        if (state.count == 0 || confirmation != null) return
+        val action = if (add) R.string.favorite_add else R.string.favorite_remove
+        confirmation = MaterialAlertDialogBuilder(owner)
+            .setTitle(action)
+            .setMessage(owner.getString(R.string.batch_favorites_confirm, state.count, BatchActionRunner.LIMIT))
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(action) { _, _ ->
+                if (selection === state && current() === state) changeFavorites(state, add)
+            }
+            .setOnDismissListener { confirmation = null }
+            .show()
+    }
+
+    private fun changeFavorites(state: MediaSelection, add: Boolean) {
+        val total = state.count
+        val runner = BatchActionRunner.create(owner)
+        toolbar.menu.setGroupEnabled(0, false)
+        toolbar.navigationContentDescription = owner.getString(R.string.cancel)
+        toolbar.subtitle = owner.getString(R.string.batch_favorites_progress, 0, total)
+        work = owner.lifecycleScope.launch {
+            try {
+                runner.favorites(state, add) { progress ->
+                    withContext(Dispatchers.Main.immediate) {
+                        if (selection === state) {
+                            toolbar.subtitle = owner.getString(R.string.batch_favorites_progress, progress.processed, total)
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // A failed batch rolls back. The summary counts only acknowledged commits.
+            } finally {
+                val result = runner.progress
+                if (selection === state) {
+                    work = null
+                    finish()
+                }
+                if (owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && !owner.isFinishing) {
+                    val message = owner.getString(R.string.batch_favorites_result, result.changed,
+                        result.unchanged, result.skipped, total - result.processed)
+                    Toast.makeText(owner, message, Toast.LENGTH_LONG).show()
+                    if (result.changed > 0) collectionChanged?.invoke()
+                }
+            }
+        }
     }
 
     private fun share(state: MediaSelection) {
@@ -224,6 +295,7 @@ internal class GridSelectionController(
 
     fun finish(stale: Boolean = false) {
         if (selection == null) return
+        confirmation?.dismiss()
         work?.cancel()
         work = null
         selection = null

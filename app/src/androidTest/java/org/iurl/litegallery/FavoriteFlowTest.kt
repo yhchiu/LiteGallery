@@ -413,6 +413,59 @@ class FavoriteFlowTest {
         }
     }
 
+    private fun selectionBar() =
+        resumed()!!.findViewById<androidx.appcompat.widget.Toolbar>(R.id.selectionToolbar)
+
+    @Test fun batchRemoveKeepsExceptionAndRefreshesCollection() = seed(205) {
+        ActivityScenario.launch<GlobalSearchResultsActivity>(GlobalSearchResultsActivity.favoritesIntent(context)).use {
+            expectGrid(205)
+            expectOptions(0, true)
+            val kept = main {
+                val list = grid()!!
+                val row = (list.adapter as MediaAdapter).currentList.first()
+                check(list.findViewHolderForAdapterPosition(0)!!.itemView.performLongClick())
+                val menu = selectionBar().menu
+                check(!menu.findItem(R.id.action_add_favorites).isVisible)
+                check(menu.performIdentifierAction(R.id.action_select_all, 0))
+                check(options(0)!!.performClick())
+                check(menu.performIdentifierAction(R.id.action_remove_favorites, 0))
+                row
+            }
+            onView(withId(android.R.id.button2)).perform(click())
+            check(runBlocking { checkNotNull(repo.page()).items.size } == 205)
+            main { check(selectionBar().menu.performIdentifierAction(R.id.action_remove_favorites, 0)) }
+            onView(withId(android.R.id.button1)).perform(click())
+            expectGrid(1)
+            expectOptions(0, true)
+            check(runBlocking { checkNotNull(repo.page()).items.single() } == kept)
+        }
+    }
+
+    @Test fun batchAddFromSearchRefreshesVisibleStar() {
+        val row = prepare().first()
+        val search = GlobalSearchResultsActivity.createIntent(context, row.name, MediaTypeFilter.IMAGES,
+            null, null, 100_000).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            ActivityScenario.launch<GlobalSearchResultsActivity>(search).use {
+                expectOptions(0, false)
+                main {
+                    val list = grid()!!
+                    check((list.adapter as MediaAdapter).currentList.single() == row)
+                    check(list.findViewHolderForAdapterPosition(0)!!.itemView.performLongClick())
+                    check(selectionBar().menu.performIdentifierAction(R.id.action_add_favorites, 0))
+                }
+                onView(withId(android.R.id.button1)).perform(click())
+                expectOptions(0, true)
+                check(selected(row))
+            }
+        } finally {
+            runBlocking {
+                FavoriteEdits.awaitIdle()
+                repo.selection(row)?.takeIf { it.selected }?.let { repo.set(it, false, 0) }
+            }
+        }
+    }
+
     @Test fun collectionSizes() {
         for (count in listOf(0, 100, 10_000, 100_000)) seed(count) {
             val before = SystemClock.elapsedRealtime()

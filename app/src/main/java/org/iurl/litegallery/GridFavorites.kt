@@ -50,6 +50,7 @@ internal class GridFavorites(
                     .collect { (source, version) ->
                         enabled = source && !LocalMediaAccess.scope(owner).mustRefresh
                         revision = version
+                        if (selecting) return@collect
                         reset()
                         // A completed edit on an idle grid should be visible immediately.
                         settle(delayMs = 0L)

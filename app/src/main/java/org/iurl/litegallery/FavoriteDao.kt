@@ -48,6 +48,12 @@ interface FavoriteDao {
     @Delete
     suspend fun delete(row: FavoriteEntity): Int
 
+    @Insert
+    suspend fun insertBatch(rows: List<FavoriteEntity>)
+
+    @Delete
+    suspend fun deleteBatch(rows: List<FavoriteEntity>): Int
+
     @Query("""
         SELECT generationAdded FROM media_items
         WHERE mediaType = :type AND mediaStoreId = :id AND path = :path

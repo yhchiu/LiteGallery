@@ -228,6 +228,91 @@ class FavoriteRepositoryTest {
         assertEquals(2L, db.favoriteRevision.get())
     }
 
+    private fun selectedRows(items: List<MediaItemSkeleton>): MediaSelection {
+        val stats = FolderDisplayStats(items.size, items.sumOf { it.size }, items.count { it.isVideo })
+        return MediaSelection(SelectionScope(items, stats, 1, LocalMediaAccess.MEDIA,
+            db.publishedRevision.get())).apply { selectAll(true) }
+    }
+
+    @Test fun cancelledBatchPreservesCommitsAndExplicitRetryOnlyAddsMissingItems() = runBlocking {
+        val images = (1..205).map {
+            photo.copy(mediaStoreId = 100L + it, name = "$it.jpg", path = "$folder/$it.jpg")
+        }
+        index.upsertMedia(images)
+        val state = selectedRows(images.map { it.toMediaItemSkeleton() })
+        state.toggle(0)
+        val sizes = mutableListOf<Int>()
+        fun runner() = BatchActionRunner(db, repo) { batch ->
+            sizes.add(batch.size)
+            batch.mapTo(hashSetOf()) { it.path }
+        }
+        val first = runner()
+        try {
+            first.favorites(state, true) { throw kotlinx.coroutines.CancellationException("stop") }
+            fail("Expected cancellation")
+        } catch (_: kotlinx.coroutines.CancellationException) {
+            assertEquals(BatchActionRunner.Progress(changed = 100), first.progress)
+            assertEquals(100, rows().size)
+        }
+        val retry = runner()
+        retry.favorites(state, true) {}
+        assertEquals(listOf(100, 100, 100, 4), sizes)
+        assertEquals(BatchActionRunner.Progress(changed = 104, unchanged = 100), retry.progress)
+        assertEquals(state.scope.items.drop(1), rows())
+        assertEquals(3L, db.favoriteRevision.get())
+        val remove = runner()
+        remove.favorites(state, false) {}
+        assertEquals(BatchActionRunner.Progress(changed = 204), remove.progress)
+        assertFalse(favorites.hasEntries())
+        assertNull(db.favoriteWindows.value)
+    }
+
+    @Test fun batchSkipsMissingPendingAndUnverifiedRowsWithoutOverwritingThem() = runBlocking {
+        val pending = FavoriteEntity(checkNotNull(repo.selection(item)).identity, 50, "pending", "t-1")
+        favorites.insert(pending)
+        val state = selectedRows(listOf(item, clip, item.copy(path = "$folder/missing")))
+        val filtered = BatchActionRunner(db, repo) { setOf(item.path) }
+        filtered.favorites(state, true) {}
+        assertEquals(BatchActionRunner.Progress(skipped = 3), filtered.progress)
+        val retry = BatchActionRunner(db, repo) { setOf(item.path, clip.path) }
+        retry.favorites(state, true) {}
+        assertEquals(BatchActionRunner.Progress(changed = 1, skipped = 2), retry.progress)
+        assertEquals(listOf(clip), rows())
+        assertEquals(pending, favorites.find("external_primary", "v", "image", 7, 11))
+    }
+
+    @Test fun staleSourceAndFailedTransactionNeverPublishPartialBatch() = runBlocking {
+        val state = selectedRows(listOf(item, clip))
+        val stale = BatchActionRunner(db, repo) {
+            current = original.copy(limited = true)
+            setOf(item.path, clip.path)
+        }
+        try {
+            stale.favorites(state, true) {}
+            fail("Expected stale source")
+        } catch (_: IllegalStateException) {
+            assertFalse(favorites.hasEntries())
+            assertEquals(0, stale.progress.processed)
+        }
+        current = original
+        val sql = db.openHelper.writableDatabase
+        sql.execSQL("""
+            CREATE TRIGGER interruptBatch AFTER INSERT ON favorites WHEN NEW.mediaType = 'video'
+            BEGIN SELECT RAISE(ABORT, 'interrupted'); END
+        """.trimIndent())
+        val failed = BatchActionRunner(db, repo) { setOf(item.path, clip.path) }
+        try {
+            failed.favorites(state, true) {}
+            fail("Expected rollback")
+        } catch (_: SQLiteException) {
+            assertFalse(favorites.hasEntries())
+            assertEquals(0, failed.progress.processed)
+            assertEquals(0L, db.favoriteRevision.get())
+        } finally {
+            sql.execSQL("DROP TRIGGER interruptBatch")
+        }
+    }
+
     @Test fun oversizedWindowIsRejectedBeforeReadingAnySource() {
         assertThrows(IllegalArgumentException::class.java) {
             runBlocking { repo.visible(List(FavoriteRepository.WINDOW + 1) { item }) }

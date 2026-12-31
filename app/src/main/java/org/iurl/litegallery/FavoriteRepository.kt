@@ -4,6 +4,9 @@ import android.content.Context
 import androidx.room.withTransaction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 /**
  * Explicit operations only. A null result means that the caller must discard its snapshot.
@@ -130,6 +133,66 @@ internal class FavoriteRepository(
         publish?.invoke()
         accepted
     }
+
+    /** Called on IO under the same per-batch writer lock as Viewer. No provider IO in Room. */
+    internal suspend fun setBatch(
+        rows: List<MediaItemSkeleton>,
+        scope: SelectionScope,
+        selected: Boolean,
+        revision: Long,
+        nowMs: Long,
+        verify: (List<MediaIndexEntity>) -> Set<String>
+    ): BatchActionRunner.Progress {
+        require(rows.size in 1..BatchActionRunner.LIMIT)
+        val source = checkNotNull(source())
+        check(source.published == scope.publishedRevision && source.scope == scope.access.name &&
+            revision == db.favoriteRevision.get())
+        val indexed = db.mediaIndexDao().findByPaths(rows.map { it.path }).associateBy { it.path }
+        val candidates = rows.mapNotNull { row ->
+            indexed[row.path]?.takeIf {
+                row.eligible() && source.allows(row.isVideo) && it.generationAdded > 0 &&
+                    it.toMediaItemSkeleton() == row
+            }
+        }
+        val verified = verify(candidates)
+        val keys = candidates.filter { it.path in verified }.map {
+            FavoriteIdentity(VOLUME, source.version, it.mediaType, it.mediaStoreId,
+                it.generationAdded, it.sizeBytes, it.dateModifiedMs)
+        }
+        check(keys.distinct().size == keys.size && source.stillCurrent(revision))
+        currentCoroutineContext().ensureActive()
+        // Once dispatched, publish the exact result of this short transaction even if the
+        // screen stops. A cancelled job may never start the next batch.
+        return withContext(NonCancellable) {
+            var publish: (() -> Unit)? = null
+            val result = db.withTransaction {
+                check(published(source) && revision == db.favoriteRevision.get())
+                val saved = keys.groupBy { it.mediaType }.flatMap { (type, items) ->
+                    db.mediaChangeDao().candidates(source.version, type, items.map { it.mediaStoreId })
+                }.associateBy { it.identity.primaryKey() }
+                val changes = ArrayList<FavoriteEntity>()
+                var unchanged = 0
+                for (key in keys) {
+                    val old = saved[key.primaryKey()]
+                    if (old != null && !old.activeFor(key)) continue
+                    if (selected == (old != null)) unchanged++
+                    else changes.add(old ?: FavoriteEntity(key, nowMs))
+                }
+                if (changes.isNotEmpty()) {
+                    if (selected) dao.insertBatch(changes)
+                    else check(dao.deleteBatch(changes) == changes.size)
+                    publish = db.favoriteChange(selected || dao.hasEntries())
+                }
+                BatchActionRunner.Progress(changes.size, unchanged, rows.size - changes.size - unchanged)
+            }
+            publish?.invoke()
+            result
+        }
+    }
+
+    // The candidate query already restricts volume and source version. Compare the other
+    // primary-key fields first so changed metadata cannot overwrite a pending favorite.
+    private fun FavoriteIdentity.primaryKey() = Triple(mediaType, mediaStoreId, generationAdded)
 
     /** The caller supplies only the settled viewport. Returning the input rows avoids stale badges. */
     suspend fun visible(items: List<MediaItemSkeleton>): Set<MediaItemSkeleton>? {

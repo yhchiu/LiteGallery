@@ -31,9 +31,10 @@ internal class MediaGridPresenter(
     fun enableSelection(
         owner: androidx.appcompat.app.AppCompatActivity,
         open: (MediaItemSkeleton, Int) -> Unit,
-        snapshot: () -> SelectionScope?
+        snapshot: () -> SelectionScope?,
+        collectionChanged: (() -> Unit)? = null
     ) {
-        selection = GridSelectionController(owner, binding, this, open, snapshot)
+        selection = GridSelectionController(owner, binding, this, open, snapshot, collectionChanged)
         mediaAdapter.selection = selection
         groupedMediaAdapter.selection = selection
     }

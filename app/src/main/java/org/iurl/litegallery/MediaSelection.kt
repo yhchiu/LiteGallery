@@ -48,6 +48,27 @@ internal class MediaSelection(val scope: SelectionScope) {
         oversizedTotal = if (selected) scope.stats.oversizedTotal else null
     }
 
+    /** The controller freezes toggles until this worker stops. Never retain a second full list. */
+    suspend fun forEachBatch(limit: Int, consume: suspend (List<MediaItemSkeleton>) -> Unit) {
+        require(limit > 0)
+        var buffer = ArrayList<MediaItemSkeleton>(limit)
+        suspend fun append(index: Int) {
+            buffer.add(scope.items[index])
+            if (buffer.size == limit) {
+                consume(buffer)
+                buffer = ArrayList(limit)
+            }
+        }
+        if (all) {
+            for (i in scope.items.indices) {
+                if (exceptions.isEmpty() || i !in exceptions) append(i)
+            }
+        } else {
+            for (i in exceptions) append(i)
+        }
+        if (buffer.isNotEmpty()) consume(buffer)
+    }
+
     /** A bounded action such as sharing can ask for a small list in media order. */
     fun selectedItems(limit: Int): List<MediaItemSkeleton>? {
         if (count > limit) return null
