@@ -54,7 +54,25 @@ class BatchTrashDeviceTest {
         }
     }
 
-    private fun sync() = runBlocking { index.synchronizeIndexIfNeeded() }
+    /** API 34 can rescan the fixture seconds after a scanner or trash callback. Only wait
+     * between independent test steps, never between consent, denial and result assertions. */
+    private fun syncFixture() {
+        val start = SystemClock.elapsedRealtime()
+        var lastChange = start
+        var stamp = index.readMediaStoreCheckpoint()
+        check(stamp.reusable)
+        while (true) {
+            SystemClock.sleep(250)
+            val next = index.readMediaStoreCheckpoint()
+            check(next.reusable && next.version == stamp.version)
+            val now = SystemClock.elapsedRealtime()
+            if (next != stamp) lastChange = now
+            stamp = next
+            if (now - start >= 6500 && now - lastChange >= 1500) break
+            check(now - start < 30_000) { "MediaStore did not settle after fixture change" }
+        }
+        runBlocking { index.synchronizeIndexIfNeeded() }
+    }
 
     private fun guard() {
         assumeTrue(Build.VERSION.SDK_INT == 34 && Build.PRODUCT.startsWith("sdk_") &&
@@ -94,9 +112,7 @@ class BatchTrashDeviceTest {
         val scanned = CountDownLatch(count)
         MediaScannerConnection.scanFile(context, files, null) { _, uri -> if (uri != null) scanned.countDown() }
         check(scanned.await(30, TimeUnit.SECONDS))
-        // API 34 can publish another generation asynchronously after the scanner returns.
-        SystemClock.sleep(6500)
-        sync()
+        syncFixture()
         val rows = runBlocking {
             db.mediaIndexDao().skeletonPage(folder, Long.MAX_VALUE, 0, count + 1)
         }
@@ -232,7 +248,7 @@ class BatchTrashDeviceTest {
             consent(tracked, MediaChangeAction.RESTORE, true)
             waitFor("restore settled") { pending().isEmpty() }
         }
-        sync()
+        syncFixture()
     }
 
     private fun fixture(count: Int, test: (List<MediaItemSkeleton>) -> Unit) {
@@ -275,8 +291,7 @@ class BatchTrashDeviceTest {
     @Test fun renameAfterPreflightStopsBeforeSystemRequest() {
         guard()
         val id = insertPhoto("before.jpg")
-        SystemClock.sleep(6500)
-        sync()
+        syncFixture()
         val row = runBlocking { db.mediaIndexDao().skeletonPage(folder, Long.MAX_VALUE, 0, 2).single() }
         check(row.id == id && row.path == "$folder/before.jpg")
         val state = MediaSelection(SelectionScope(listOf(row), FolderDisplayStats(1, row.size, 0),
@@ -307,8 +322,7 @@ class BatchTrashDeviceTest {
             guard()
             check(!marker.exists())
             val ids = listOf(insertPhoto("first.jpg"), insertPhoto("second.jpg"), insertPhoto("third.jpg"))
-            SystemClock.sleep(6500)
-            sync()
+            syncFixture()
             val rows = runBlocking { db.mediaIndexDao().skeletonPage(folder, Long.MAX_VALUE, 0, 4) }
             check(rows.size == 3 && rows.map { it.id }.toSet() == ids.toSet())
             seed(rows)
@@ -345,7 +359,7 @@ class BatchTrashDeviceTest {
             return
         }
         check(LocalMediaAccess.scope(context) == LocalMediaAccess.MEDIA)
-        sync()
+        syncFixture()
         check(pending() == before)
         val repo = FavoriteRepository.create(context)
         val active = runBlocking { checkNotNull(repo.page()).items }
@@ -358,7 +372,7 @@ class BatchTrashDeviceTest {
         check(context.contentResolver.update(uri, ContentValues().apply {
             put(MediaColumns.IS_TRASHED, 0)
         }, null, null) == 1)
-        sync()
+        syncFixture()
         val restored = runBlocking { db.mediaIndexDao().skeletonPage(folder, Long.MAX_VALUE, 0, 4) }
         check(restored.size == 3 && restored.map { it.id }.toSet() == ids.toSet())
         checkFiles(restored, emptySet())
