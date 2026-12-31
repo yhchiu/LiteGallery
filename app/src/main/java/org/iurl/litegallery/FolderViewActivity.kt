@@ -323,6 +323,7 @@ class FolderViewActivity : AppCompatActivity() {
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
         menuInflater.inflate(R.menu.folder_view_menu, menu)
+        grid.addSelectionEntry(menu)
         sortMenuItem = menu.findItem(R.id.action_sort)
         searchMenuItem = menu.findItem(R.id.action_search)
         setupSearchMenuItem(searchMenuItem)
@@ -457,8 +458,20 @@ class FolderViewActivity : AppCompatActivity() {
             onDragStarted = { positions?.startDrag() },
             onDragStopped = { positions?.stopDrag() }
         )
-        if (folderPath.startsWith('/') && !MediaSourceRegistry.isManaged(folderPath)) grid.enableFavorites(this)
+        if (!MediaSourceRegistry.isManaged(folderPath)) {
+            if (folderPath.startsWith('/')) grid.enableFavorites(this)
+            grid.enableSelection(this, ::openMediaViewer, ::selectionScope)
+        }
         grid.updateLayoutManager(currentViewMode)
+    }
+
+    private fun selectionScope(): SelectionScope? {
+        val access = localAccess ?: return null
+        if (!hasCompleteFolder || isLoadingMediaItems || transformJob?.isActive == true ||
+            liveFilterJob?.isActive == true || mediaItems.size != displayedStats.itemCount ||
+            lastAppliedSearchKey != SearchQueryKey(NameMatcher.normalizePattern(currentSearchName), currentSearchFilters)
+        ) return null
+        return SelectionScope(mediaItems, displayedStats, displayGeneration, access, mediaScanner.publishedRevision)
     }
 
     private fun openMediaViewer(skeleton: MediaItemSkeleton, position: Int) {

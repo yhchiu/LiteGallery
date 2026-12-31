@@ -24,6 +24,34 @@ internal class MediaGridPresenter(
     private val onDragStopped: (() -> Unit)? = null
 ) {
     private var favorites: GridFavorites? = null
+    private var selection: GridSelectionController? = null
+    private var committed = false
+    internal val canSelect get() = committed && !deferFastScrollerUntilFinalLoad && dragRange == 0
+
+    fun enableSelection(
+        owner: androidx.appcompat.app.AppCompatActivity,
+        open: (MediaItemSkeleton, Int) -> Unit,
+        snapshot: () -> SelectionScope?
+    ) {
+        selection = GridSelectionController(owner, binding, this, open, snapshot)
+        mediaAdapter.selection = selection
+        groupedMediaAdapter.selection = selection
+    }
+
+    fun addSelectionEntry(menu: android.view.Menu) {
+        selection?.addEntry(menu)
+    }
+
+    fun selecting(value: Boolean) {
+        favorites?.selecting(value)
+    }
+
+    fun mediaIndexAt(position: Int): Int = when (binding.recyclerView.adapter) {
+        mediaAdapter -> if (position in mediaAdapter.currentList.indices) position else -1
+        groupedMediaAdapter ->
+            (groupedMediaAdapter.currentList.getOrNull(position) as? FolderDisplayItem.Media)?.mediaIndex ?: -1
+        else -> -1
+    }
 
     fun enableFavorites(
         owner: androidx.appcompat.app.AppCompatActivity,
@@ -39,6 +67,7 @@ internal class MediaGridPresenter(
     var deferFastScrollerUntilFinalLoad = false
         set(value) {
             field = value
+            if (value) selection?.finish(stale = true)
             favorites?.loading(value)
         }
     var fastScrollStartedAt = 0L
@@ -105,6 +134,10 @@ internal class MediaGridPresenter(
     fun release() {
         // Framework callbacks may retain the stopped view hierarchy.
         binding.fastScrollerView.setDragListener(null)
+        selection?.finish()
+        selection = null
+        mediaAdapter.selection = null
+        groupedMediaAdapter.selection = null
         favorites?.release()
         mediaAdapter.favorites = null
         groupedMediaAdapter.favorites = null
@@ -242,6 +275,8 @@ internal class MediaGridPresenter(
     }
 
     fun resetSections() {
+        committed = false
+        selection?.finish(stale = true)
         favorites?.reset()
         fastScrollSections = emptyList()
         binding.fastScrollerView.setSections(emptyList())
@@ -250,6 +285,7 @@ internal class MediaGridPresenter(
     }
 
     fun commitSections(sections: List<FastScrollSection>) {
+        committed = true
         favorites?.settle()
         fastScrollSections = sections
         binding.fastScrollerView.setSections(sections)

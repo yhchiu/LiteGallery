@@ -339,6 +339,7 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
         menuInflater.inflate(R.menu.global_search_menu, menu)
+        grid.addSelectionEntry(menu)
         sortMenuItem = menu.findItem(R.id.action_sort)
         searchMenuItem = menu.findItem(R.id.action_search)
         if (favorites != null) {
@@ -444,6 +445,7 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
                 loadSearchResults(null, true)
             }
         } else grid.enableFavorites(this)
+        grid.enableSelection(this, ::openMediaViewer, ::selectionScope)
         grid.updateLayoutManager(currentViewMode)
     }
 
@@ -980,6 +982,19 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
             otherType = getString(R.string.group_type_other),
             formatSize = { bytes -> Formatter.formatShortFileSize(appContext, bytes) }
         )
+    }
+
+    private fun selectionScope(): SelectionScope? {
+        val access = accessScope ?: return null
+        if (!hasCompletedSearch || isLoadingMediaItems || transformJob?.isActive == true ||
+            resumeCheck?.isActive == true || mediaItems.size != displayedStats.itemCount ||
+            loadedRevision != mediaScanner.publishedRevision || favorites?.unchanged() == false
+        ) return null
+        if (favorites == null &&
+            appliedSearchKey != SearchQueryKey(NameMatcher.normalizePattern(currentSearchName), currentSearchFilters)
+        ) return null
+        return SelectionScope(mediaItems, displayedStats, displayGeneration, access, loadedRevision,
+            favorites?.let { MediaIndexDatabase.getInstance(this).favoriteRevision.get() })
     }
 
     private fun openMediaViewer(skeleton: MediaItemSkeleton, position: Int) {

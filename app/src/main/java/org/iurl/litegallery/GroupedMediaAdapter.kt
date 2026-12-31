@@ -36,6 +36,7 @@ class GroupedMediaAdapter(
     )
 
     internal var favorites: GridFavorites? = null
+    internal var selection: GridSelectionController? = null
 
     var viewMode: MediaAdapter.ViewMode = MediaAdapter.ViewMode.GRID
         set(value) {
@@ -165,6 +166,12 @@ class GroupedMediaAdapter(
         return differ.currentList.getOrNull(position) is FolderDisplayItem.Header
     }
 
+    private fun bindActions(view: android.view.View, row: FolderDisplayItem.Media) {
+        val controller = selection
+        if (controller != null) controller.bind(view, row.skeleton, row.mediaIndex)
+        else view.setOnClickListener { onMediaClick(row.skeleton, row.mediaIndex) }
+    }
+
     inner class HeaderViewHolder(private val binding: ItemGroupHeaderBinding) :
         RecyclerView.ViewHolder(binding.root) {
 
@@ -193,9 +200,7 @@ class GroupedMediaAdapter(
             binding.sourceBadgeTextView.visibility = android.view.View.GONE
             binding.sourceBadgeTextView.contentDescription = null
 
-            binding.root.setOnClickListener {
-                onMediaClick(skeleton, displayItem.mediaIndex)
-            }
+            bindActions(binding.root, displayItem)
         }
     }
 
@@ -206,9 +211,7 @@ class GroupedMediaAdapter(
             val skeleton = displayItem.skeleton
             bindThumbnail(binding, skeleton, mediaItem)
             binding.fileNameTextView.text = skeleton.name
-            binding.root.setOnClickListener {
-                onMediaClick(skeleton, displayItem.mediaIndex)
-            }
+            bindActions(binding.root, displayItem)
         }
     }
 
@@ -243,9 +246,7 @@ class GroupedMediaAdapter(
                 binding.dateTextView.visibility = android.view.View.GONE
             }
 
-            binding.root.setOnClickListener {
-                onMediaClick(skeleton, displayItem.mediaIndex)
-            }
+            bindActions(binding.root, displayItem)
         }
     }
 

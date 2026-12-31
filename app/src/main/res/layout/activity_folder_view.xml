@@ -17,6 +17,12 @@
         app:navigationIcon="@drawable/ic_arrow_back"
         app:navigationIconTint="?attr/colorOnSurface" />
 
+    <ViewStub
+        android:id="@+id/selectionToolbarStub"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout="@layout/media_selection_toolbar" />
+
     <HorizontalScrollView
         android:id="@+id/searchFilterRow"
         android:layout_width="match_parent"

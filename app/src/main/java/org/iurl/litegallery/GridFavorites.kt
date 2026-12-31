@@ -34,6 +34,7 @@ internal class GridFavorites(
     private var published = -1L
     private var loading = false
     private var dragging = false
+    private var selecting = false
     private var window: List<MediaItemSkeleton> = emptyList()
     private var saved: Set<MediaItemSkeleton> = emptySet()
     private var read: Job? = null
@@ -95,6 +96,7 @@ internal class GridFavorites(
     }
 
     private fun render(button: View, item: MediaItemSkeleton) {
+        if (selecting) return
         val eligible = enabled && !loading && item.id > 0 && item.size > 0 && item.dateModified > 0 && item.path.startsWith('/')
         button.visibility = if (eligible) View.VISIBLE else View.GONE
         if (eligible && !button.hasOnClickListeners()) button.setOnClickListener(this)
@@ -139,6 +141,13 @@ internal class GridFavorites(
         }
     }
 
+    fun selecting(value: Boolean) {
+        selecting = value
+        undo?.dismiss()
+        reset()
+        if (!value) settle()
+    }
+
     fun dragging(value: Boolean) {
         dragging = value
         if (value) cancelPending() else settle()
@@ -157,7 +166,7 @@ internal class GridFavorites(
         }
     }
 
-    private fun idle() = enabled && !loading && !dragging && list.scrollState == RecyclerView.SCROLL_STATE_IDLE
+    private fun idle() = enabled && !selecting && !loading && !dragging && list.scrollState == RecyclerView.SCROLL_STATE_IDLE
 
     // 100ms pauses between consecutive short scrolls can exceed 120ms on slower frames.
     fun settle(delayMs: Long = 220L) {

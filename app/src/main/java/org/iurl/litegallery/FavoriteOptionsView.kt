@@ -17,6 +17,12 @@ class FavoriteOptionsView(context: Context, attrs: AttributeSet?) : View(context
         val backgroundInk = ink(0x80000000.toInt())
         val pressedInk = ink(0xD0000000.toInt())
         val dots = ink(Color.WHITE)
+        val blue = ink(0xFF1455AD.toInt())
+        val ring = ink(Color.WHITE).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2f
+            strokeCap = Paint.Cap.ROUND
+        }
         val gold = ink(0xFFFFD54F.toInt())
         val star = PathParser.createPathFromPathData(
             "M12,17.27L18.18,21l-1.64,-7.03L22,9.24l-7.19,-0.61L12,2 " +
@@ -24,12 +30,35 @@ class FavoriteOptionsView(context: Context, attrs: AttributeSet?) : View(context
         )
     }
 
-    override fun getAccessibilityClassName(): CharSequence = Button::class.java.name
+    // Reuse the same touch target. No extra view or drawable on an unselected grid.
+    internal var checked: Boolean? = null
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
+
+    override fun performClick(): Boolean {
+        if (checked != null) return (parent as? View)?.performClick() == true
+        return super.performClick()
+    }
+
+    override fun getAccessibilityClassName(): CharSequence =
+        if (checked == null) Button::class.java.name else android.widget.CheckBox::class.java.name
 
     override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
         super.onInitializeAccessibilityNodeInfo(info)
         val row = tag as? MediaItemSkeleton ?: return
-        info.contentDescription = "$contentDescription · ${row.name}"
+        val selected = checked
+        if (selected == null) {
+            info.contentDescription = "$contentDescription · ${row.name}"
+        } else {
+            info.isCheckable = true
+            info.isChecked = selected
+            info.contentDescription = context.getString(
+                if (selected) R.string.media_deselect_item else R.string.media_select_item, row.name
+            )
+        }
     }
 
     override fun drawableStateChanged() {
@@ -43,7 +72,14 @@ class FavoriteOptionsView(context: Context, attrs: AttributeSet?) : View(context
         canvas.translate(width / 2f, height / 2f)
         canvas.scale(scale, scale)
         canvas.drawCircle(0f, 0f, if (isFocused) 17f else 14f, if (isPressed || isFocused) pressedInk else backgroundInk)
-        if (isActivated) {
+        if (checked != null) {
+            if (checked == true) {
+                canvas.drawCircle(0f, 0f, 11f, blue)
+                canvas.drawLine(-5f, 0f, -1f, 4f, ring)
+                canvas.drawLine(-1f, 4f, 6f, -4f, ring)
+            }
+            canvas.drawCircle(0f, 0f, 11f, ring)
+        } else if (isActivated) {
             canvas.translate(-12f, -12f)
             canvas.drawPath(star, gold)
         } else {

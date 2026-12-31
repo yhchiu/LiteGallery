@@ -385,6 +385,34 @@ class FavoriteFlowTest {
         }
     }
 
+    @Test fun selectionInFavoritesDoesNotChangeMembership() = seed(100) {
+        val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(context)
+        val mode = prefs.getString("default_view_mode", null)
+        try {
+            prefs.edit().putString("default_view_mode", "detailed").commit()
+            ActivityScenario.launch<GlobalSearchResultsActivity>(GlobalSearchResultsActivity.favoritesIntent(context)).use {
+                expectGrid(100)
+                expectOptions(0, true)
+                main {
+                    val first = grid()!!.findViewHolderForAdapterPosition(0)!!.itemView
+                    check(first.findViewById<View>(R.id.resolutionTextView) != null)
+                    check(first.performLongClick())
+                    val screen = resumed() as GlobalSearchResultsActivity
+                    val bar = screen.findViewById<androidx.appcompat.widget.Toolbar>(R.id.selectionToolbar)
+                    check(bar.menu.performIdentifierAction(R.id.action_select_all, 0))
+                    check(options(1)!!.performClick())
+                    check(bar.title == context.getString(R.string.media_selection_fraction, 99, 100))
+                    screen.onBackPressedDispatcher.onBackPressed()
+                }
+                expectOptions(0, true)
+                expectOptions(1, true)
+                check(runBlocking { checkNotNull(repo.page()).items.size } == 100)
+            }
+        } finally {
+            prefs.edit().putString("default_view_mode", mode).commit()
+        }
+    }
+
     @Test fun collectionSizes() {
         for (count in listOf(0, 100, 10_000, 100_000)) seed(count) {
             val before = SystemClock.elapsedRealtime()

@@ -41,6 +41,7 @@ class MediaAdapter(
         }
 
     internal var favorites: GridFavorites? = null
+    internal var selection: GridSelectionController? = null
 
     var viewMode: ViewMode = ViewMode.GRID
         set(value) {
@@ -249,20 +250,7 @@ class MediaAdapter(
                     sourceBadgeContentDescriptionProvider?.invoke(skeleton)
             }
 
-            binding.root.setOnClickListener {
-                onMediaClick(skeleton, position)
-            }
-
-            binding.root.setOnLongClickListener {
-                if (onMediaLongClick != null) {
-                    onMediaLongClick.invoke(skeleton, position)
-                    true
-                } else {
-                    false
-                }
-            }
-
-            applySelectionState(binding.root, skeleton)
+            bindActions(binding.root, skeleton, position)
         }
     }
 
@@ -296,20 +284,7 @@ class MediaAdapter(
 
             binding.fileNameTextView.text = skeleton.name
 
-            binding.root.setOnClickListener {
-                onMediaClick(skeleton, position)
-            }
-
-            binding.root.setOnLongClickListener {
-                if (onMediaLongClick != null) {
-                    onMediaLongClick.invoke(skeleton, position)
-                    true
-                } else {
-                    false
-                }
-            }
-
-            applySelectionState(binding.root, skeleton)
+            bindActions(binding.root, skeleton, position)
         }
     }
 
@@ -366,21 +341,18 @@ class MediaAdapter(
                 binding.dateTextView.visibility = android.view.View.GONE
             }
 
-            binding.root.setOnClickListener {
-                onMediaClick(skeleton, position)
-            }
-
-            binding.root.setOnLongClickListener {
-                if (onMediaLongClick != null) {
-                    onMediaLongClick.invoke(skeleton, position)
-                    true
-                } else {
-                    false
-                }
-            }
-
-            applySelectionState(binding.root, skeleton)
+            bindActions(binding.root, skeleton, position)
         }
+    }
+
+    private fun bindActions(view: android.view.View, item: MediaItemSkeleton, position: Int) {
+        selection?.let { return it.bind(view, item, position) }
+        view.setOnClickListener { onMediaClick(item, position) }
+        view.setOnLongClickListener {
+            onMediaLongClick?.invoke(item, position)
+            onMediaLongClick != null
+        }
+        applySelectionState(view, item)
     }
 
     private fun applySelectionState(root: android.view.View, skeleton: MediaItemSkeleton) {

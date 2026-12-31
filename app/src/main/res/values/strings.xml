@@ -111,6 +111,15 @@
     <string name="delete_selected_permanently">Delete Selected Permanently</string>
     <string name="delete_selected_confirmation">Permanently delete %d selected files?</string>
     <string name="trash_selected_count">%d selected</string>
+    <string name="media_select">Select items</string>
+    <string name="media_selection_loading">Wait for all results to load, then select items.</string>
+    <string name="media_selection_stale">Results changed. Select items again.</string>
+    <string name="media_selection_fraction">%1$d / %2$d</string>
+    <string name="media_selection_count">%1$d of %2$d selected</string>
+    <string name="media_selection_unknown">%1$d sizes unknown</string>
+    <string name="media_selection_minimum">At least %1$s</string>
+    <string name="media_select_item">Select %1$s</string>
+    <string name="media_deselect_item">Deselect %1$s</string>
     <string name="select_all">Select All</string>
     <string name="clear_selection">Clear Selection</string>
     <string name="trash_auto_cleaned_count">Auto-cleaned %d expired trash files</string>
