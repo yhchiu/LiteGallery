@@ -1287,12 +1287,7 @@ class MediaViewerActivity : AppCompatActivity() {
         val item = getCurrentMediaItem() ?: return
         try {
             val uri = buildSecureUriForItem(item) ?: return
-            val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                type = item.mimeType
-                putExtra(android.content.Intent.EXTRA_STREAM, uri)
-                clipData = android.content.ClipData.newUri(contentResolver, "media", uri)
-                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
+            val shareIntent = MediaShareRequestBuilder.single(this, uri, item.mimeType)
             startActivity(android.content.Intent.createChooser(shareIntent, getString(R.string.share)))
         } catch (e: Exception) {
             android.util.Log.e("MediaViewerActivity", "Share failed: ${e.message}")

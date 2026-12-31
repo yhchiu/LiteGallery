@@ -111,6 +111,10 @@
     <string name="delete_selected_permanently">永久刪除已選取</string>
     <string name="delete_selected_confirmation">永久刪除已選取的 %d 個檔案？</string>
     <string name="trash_selected_count">已選取 %d 項</string>
+    <string name="media_share_limit">一次最多可分享 %1$d 項，請減少選取數量。</string>
+    <string name="media_share_preparing">正在核對選取項目…</string>
+    <string name="media_share_too_large">分享資料過大，請減少選取數量。</string>
+    <string name="media_share_failed">無法分享全部選取項目，請確認權限並重新整理相簿。</string>
     <string name="media_select">選取項目</string>
     <string name="media_selection_loading">請等全部結果載入後再選取。</string>
     <string name="media_selection_stale">結果已變更，請重新選取。</string>

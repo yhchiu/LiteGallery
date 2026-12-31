@@ -57,6 +57,7 @@ class MediaSelectionFlowTest {
         check(toolbar.title == context.getString(R.string.media_selection_fraction, selected, total))
         check(toolbar.contentDescription == context.getString(R.string.media_selection_count, selected, total))
         check(toolbar.menu.findItem(R.id.action_select_all).isEnabled == (selected < total))
+        check(toolbar.menu.findItem(R.id.action_share_selection).isEnabled == (selected > 0))
         check(toolbar.menu.findItem(R.id.action_clear_selection).isEnabled == (selected > 0))
     }
 
@@ -98,6 +99,8 @@ class MediaSelectionFlowTest {
                 check(button(1)!!.checked == true && button(2)!!.checked == false)
                 check(button(1)!!.createAccessibilityNodeInfo().isChecked)
                 action(R.id.action_select_all)
+                state(100_000, 100_000)
+                action(R.id.action_share_selection)
                 state(100_000, 100_000)
                 check(button(2)!!.performClick())
                 state(99_999, 100_000)
@@ -149,6 +152,39 @@ class MediaSelectionFlowTest {
             scenario.recreate()
             await("selection discarded with old list") { ready() && bar()?.isShown != true }
             main { check(button(0)?.checked == null) }
+        }
+    }
+
+    @Test fun preparesVerifiedShareWithoutLaunchingARecipient() = fixture("list", "none") {
+        ActivityScenario.launch<GlobalSearchResultsActivity>(search("IMG_0001*")).use {
+            await("filtered list") { ready() && grid()?.adapter is MediaAdapter }
+            val selection = main {
+                val items = (grid()!!.adapter as MediaAdapter).currentList
+                val stats = FolderDisplayStats(items.size, items.sumOf { it.size }, 0)
+                val scope = SelectionScope(items, stats, 0, LocalMediaAccess.scope(context),
+                    MediaIndexDatabase.getInstance(context).publishedRevision.get())
+                MediaSelection(scope).apply {
+                    toggle(0)
+                    toggle(1)
+                    toggle(2)
+                    toggle(1)
+                }
+            }
+            val chooser = runBlocking { checkNotNull(MediaShareRequestBuilder.prepare(context, selection)) }
+            val intent = checkNotNull(chooser.getParcelableExtra<Intent>(Intent.EXTRA_INTENT))
+            val clip = checkNotNull(intent.clipData)
+            check(intent.action == Intent.ACTION_SEND_MULTIPLE && clip.itemCount == 2)
+            check(intent.flags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION == 0)
+            for ((n, position) in listOf(0, 2).withIndex()) {
+                val uri = clip.getItemAt(n).uri
+                check(android.content.ContentUris.parseId(uri) == selection.scope.items[position].id)
+                context.contentResolver.openFileDescriptor(uri, "r")!!.use { fd -> check(fd.statSize > 0) }
+            }
+            val stale = selection.scope.items.first().copy(id = Long.MAX_VALUE)
+            val rejected = MediaSelection(SelectionScope(listOf(stale), FolderDisplayStats(1, stale.size, 0),
+                0, selection.scope.access, selection.scope.publishedRevision))
+            rejected.toggle(0)
+            check(runCatching { runBlocking { MediaShareRequestBuilder.prepare(context, rejected) } }.isFailure)
         }
     }
 

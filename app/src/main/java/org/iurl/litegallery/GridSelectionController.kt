@@ -8,6 +8,11 @@ import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.appbar.MaterialToolbar
 import org.iurl.litegallery.databinding.ActivityFolderViewBinding
@@ -26,6 +31,7 @@ internal class GridSelectionController(
     private var selection: MediaSelection? = null
     private var filterVisibility = View.GONE
     private var refreshEnabled = false
+    private var work: Job? = null
     private val back = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() = finish()
     }
@@ -34,8 +40,13 @@ internal class GridSelectionController(
         (binding.selectionToolbarStub.inflate() as MaterialToolbar).apply {
             setNavigationOnClickListener { finish() }
             setOnMenuItemClickListener { item ->
+                if (work?.isActive == true) return@setOnMenuItemClickListener true
                 val state = current() ?: return@setOnMenuItemClickListener true
                 when (item.itemId) {
+                    R.id.action_share_selection -> {
+                        share(state)
+                        return@setOnMenuItemClickListener true
+                    }
                     R.id.action_select_all -> state.selectAll(true)
                     R.id.action_clear_selection -> state.selectAll(false)
                     else -> return@setOnMenuItemClickListener false
@@ -125,6 +136,7 @@ internal class GridSelectionController(
     }
 
     private fun toggle(view: View, index: Int) {
+        if (work?.isActive == true) return
         val state = current() ?: return
         if (state.scope.items.getOrNull(index) != view.tag) return finish(stale = true)
         state.toggle(index)
@@ -143,8 +155,38 @@ internal class GridSelectionController(
             state.oversizedTotal != null -> owner.getString(R.string.media_selection_minimum, size)
             else -> size
         }
+        toolbar.menu.findItem(R.id.action_share_selection).isEnabled = state.count > 0
         toolbar.menu.findItem(R.id.action_select_all).isEnabled = !state.isAllSelected
         toolbar.menu.findItem(R.id.action_clear_selection).isEnabled = state.count > 0
+    }
+
+    private fun share(state: MediaSelection) {
+        if (state.count == 0) return
+        val limit = MediaShareRequestBuilder.MAX_ITEMS
+        if (state.count > limit) {
+            Toast.makeText(owner, owner.getString(R.string.media_share_limit, limit), Toast.LENGTH_LONG).show()
+            return
+        }
+        toolbar.subtitle = owner.getString(R.string.media_share_preparing)
+        toolbar.menu.setGroupEnabled(0, false)
+        work = owner.lifecycleScope.launch {
+            try {
+                val chooser = MediaShareRequestBuilder.prepare(owner.applicationContext, state)
+                if (!owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) || current() !== state) return@launch
+                if (chooser == null) {
+                    Toast.makeText(owner, R.string.media_share_too_large, Toast.LENGTH_LONG).show()
+                } else {
+                    owner.startActivity(chooser)
+                    finish()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                Toast.makeText(owner, R.string.media_share_failed, Toast.LENGTH_LONG).show()
+            } finally {
+                if (selection === state) updateSummary(state)
+            }
+        }
     }
 
     private fun render(view: View, index: Int, state: MediaSelection) {
@@ -182,6 +224,8 @@ internal class GridSelectionController(
 
     fun finish(stale: Boolean = false) {
         if (selection == null) return
+        work?.cancel()
+        work = null
         selection = null
         back.isEnabled = false
         list.removeOnChildAttachStateChangeListener(this)

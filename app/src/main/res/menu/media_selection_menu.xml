@@ -5,6 +5,11 @@
         android:icon="@drawable/ic_media_select_all"
         android:title="@string/select_all"
         app:showAsAction="ifRoom" />
+    <item android:id="@+id/action_share_selection"
+        android:icon="@drawable/ic_share"
+        android:title="@string/share"
+        app:iconTint="?attr/colorOnSurface"
+        app:showAsAction="ifRoom" />
     <item android:id="@+id/action_clear_selection"
         android:title="@string/clear_selection"
         app:showAsAction="never" />

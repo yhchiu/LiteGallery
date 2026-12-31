@@ -111,6 +111,10 @@
     <string name="delete_selected_permanently">Delete Selected Permanently</string>
     <string name="delete_selected_confirmation">Permanently delete %d selected files?</string>
     <string name="trash_selected_count">%d selected</string>
+    <string name="media_share_limit">Share up to %1$d items at a time. Reduce your selection and try again.</string>
+    <string name="media_share_preparing">Checking selected items…</string>
+    <string name="media_share_too_large">This selection is too large to share. Select fewer items.</string>
+    <string name="media_share_failed">Could not share all selected items. Check access and refresh the album.</string>
     <string name="media_select">Select items</string>
     <string name="media_selection_loading">Wait for all results to load, then select items.</string>
     <string name="media_selection_stale">Results changed. Select items again.</string>
