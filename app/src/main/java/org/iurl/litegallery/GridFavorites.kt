@@ -25,7 +25,8 @@ internal class GridFavorites(
     private val list: RecyclerView,
     private val itemAt: (Int) -> MediaItemSkeleton?,
     private val collectionCurrent: (() -> Boolean)?,
-    private val collectionChanged: (() -> Unit)?
+    private val collectionChanged: (() -> Unit)?,
+    private val removeMember: ((View) -> Unit)?
 ) : RecyclerView.OnScrollListener(), RecyclerView.OnChildAttachStateChangeListener, View.OnClickListener {
     private val db = MediaIndexDatabase.getInstance(owner)
     private val repository by lazy { FavoriteRepository.create(owner) }
@@ -238,8 +239,14 @@ internal class GridFavorites(
             }
             popup = PopupMenu(owner, button).apply {
                 menu.add(if (target.selected) R.string.favorite_remove else R.string.favorite_add)
+                if (removeMember != null) {
+                    menu.add(0, R.id.action_remove_album, 0, R.string.manual_album_remove)
+                }
                 setOnMenuItemClickListener {
-                    if (valid()) change(target, !target.selected)
+                    if (valid()) {
+                        if (it.itemId == R.id.action_remove_album) removeMember?.invoke(child)
+                        else change(target, !target.selected)
+                    }
                     true
                 }
                 setOnDismissListener { popup = null }

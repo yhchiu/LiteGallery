@@ -7,7 +7,6 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Update
 import androidx.room.withTransaction
-import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "saved_searches")
 data class SavedSearch(
@@ -28,13 +27,6 @@ data class SavedSearchLabel(val id: Long, val name: String)
 abstract class SavedSearchDao {
     @Query("SELECT id, name FROM saved_searches ORDER BY rank, updatedAt DESC, id DESC")
     abstract suspend fun labels(): List<SavedSearchLabel>
-
-    // Only the open library observes these rows. No join or count against media_items.
-    @Query("""
-        SELECT * FROM saved_searches WHERE showAsAlbum = 1
-        ORDER BY rank, updatedAt DESC, id DESC LIMIT :limit OFFSET :offset
-    """)
-    abstract fun albums(limit: Int, offset: Int): Flow<List<SavedSearch>>
 
     @Query("""
         UPDATE saved_searches SET showAsAlbum = :visible, updatedAt = :updated

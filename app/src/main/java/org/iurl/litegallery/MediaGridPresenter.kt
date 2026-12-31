@@ -34,9 +34,10 @@ internal class MediaGridPresenter(
         open: (MediaItemSkeleton, Int) -> Unit,
         snapshot: () -> SelectionScope?,
         collectionChanged: (() -> Unit)? = null,
-        afterTrash: (changed: Boolean) -> Unit
+        afterTrash: (changed: Boolean) -> Unit,
+        albumId: Long? = null
     ) {
-        selection = GridSelectionController(owner, binding, this, open, snapshot, collectionChanged, afterTrash)
+        selection = GridSelectionController(owner, binding, this, open, snapshot, collectionChanged, afterTrash, albumId)
         mediaAdapter.selection = selection
         groupedMediaAdapter.selection = selection
     }
@@ -65,10 +66,12 @@ internal class MediaGridPresenter(
     fun enableFavorites(
         owner: androidx.appcompat.app.AppCompatActivity,
         collectionCurrent: (() -> Boolean)? = null,
-        collectionChanged: (() -> Unit)? = null
+        collectionChanged: (() -> Unit)? = null,
+        manual: Boolean = false
     ) {
         if (android.os.Build.VERSION.SDK_INT < 30) return
-        favorites = GridFavorites(owner, binding.recyclerView, ::itemAt, collectionCurrent, collectionChanged)
+        favorites = GridFavorites(owner, binding.recyclerView, ::itemAt, collectionCurrent, collectionChanged,
+            if (manual && AlbumFeatures.MANUAL_EDITS) { child -> selection?.removeMember(child) } else null)
         mediaAdapter.favorites = favorites
         groupedMediaAdapter.favorites = favorites
     }

@@ -12,6 +12,17 @@ import kotlinx.coroutines.Job
 
 class FolderMediaRepositoryTest {
 
+    @Test fun manualAlbumGetsCollectionAccessChecksButDoesNotPruneUnstarredRows() {
+        val manual = FolderMediaRepository.newManualAlbumKey()
+        val starred = FolderMediaRepository.newFavoritesKey()
+        assertTrue(FolderMediaRepository.isSearchKey(manual))
+        assertTrue(FolderMediaRepository.isCollectionKey(manual))
+        assertFalse(FolderMediaRepository.isFavoritesKey(manual))
+        assertTrue(FolderMediaRepository.isCollectionKey(starred))
+        assertTrue(FolderMediaRepository.isFavoritesKey(starred))
+        assertFalse(FolderMediaRepository.isCollectionKey(FolderMediaRepository.newSearchKey()))
+    }
+
     @After
     fun tearDown() {
         FolderMediaRepository.clear()

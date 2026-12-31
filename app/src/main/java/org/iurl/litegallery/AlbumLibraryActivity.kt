@@ -29,8 +29,16 @@ import org.iurl.litegallery.theme.ThemeVariant
 class AlbumLibraryActivity : AppCompatActivity() {
     private lateinit var binding: ActivityAlbumLibraryBinding
     private val searches = SavedSearchUi(this)
+    private val manual by lazy { AlbumDialogs(this) }
     private val adapter = AlbumAdapter { album, direct ->
-        searches.preview(album.id, album.revision, direct, ::open)
+        if (!album.manual) searches.preview(album.id, album.revision, direct, ::open)
+        else manual.get(album.id, album.revision) { row ->
+            if (!direct) manual.manage(row)
+            else if (!opening) {
+                opening = true
+                results.launch(GlobalSearchResultsActivity.albumIntent(this, row))
+            }
+        }
     }
     private var offset = 0
     private var watch: Job? = null
@@ -65,15 +73,17 @@ class AlbumLibraryActivity : AppCompatActivity() {
         offset = savedInstanceState?.getInt(STATE_OFFSET) ?: 0
         if (savedInstanceState?.getBoolean(STATE_CHANGED) == true) reportChange()
         binding.toolbar.setNavigationOnClickListener { finish() }
-        binding.toolbar.menu.add(R.string.large_files).setOnMenuItemClickListener {
-            MediaCategories.largeFiles(this) { category(SearchFilterState(sizeRangeBytes = it)) }
-            true
+        if (AlbumFeatures.LARGE_FILE_ENTRY) {
+            binding.toolbar.menu.add(R.string.large_files).setOnMenuItemClickListener {
+                MediaCategories.largeFiles(this) { category(SearchFilterState(sizeRangeBytes = it)) }
+                true
+            }
         }
         binding.toolbar.menu.add(R.string.modified_timeline).setOnMenuItemClickListener {
             MediaCategories.month(this) { category(SearchFilterState(dateRange = it)) }
             true
         }
-        binding.addAlbum.setOnClickListener { searches.browse(::open) }
+        binding.addAlbum.setOnClickListener { manual.newAlbum { searches.browse(::open) } }
         binding.previousPage.setOnClickListener { load(offset - PAGE_SIZE) }
         binding.nextPage.setOnClickListener { load(offset + PAGE_SIZE) }
         binding.albumItems.layoutManager = LinearLayoutManager(this)
@@ -121,18 +131,20 @@ class AlbumLibraryActivity : AppCompatActivity() {
         if (moved || adapter.itemCount == 0) status(R.string.loading)
         watch = lifecycleScope.launch {
             try {
-                val dao = MediaIndexDatabase.getInstance(applicationContext).savedSearchDao()
+                val dao = MediaIndexDatabase.getInstance(applicationContext).albumDao()
                 val current = coroutineContext[Job]
-                dao.albums(PAGE_SIZE + 1, start).collectLatest { rows ->
+                dao.library(PAGE_SIZE + 1, start).collectLatest { rows ->
                     if (rows.isEmpty()) {
                         if (start > 0) load(start - PAGE_SIZE) else status(R.string.album_library_empty)
                         return@collectLatest
                     }
                     val page = withContext(Dispatchers.Default) {
                         rows.take(PAGE_SIZE).map { row ->
-                            val summary = row.decode()?.let { savedSearchSummary(it, separator = " · ") }
+                            val summary = if (row.manual) getString(R.string.manual_album)
+                            else SavedSearchCodec.decode(row.definitionVersion ?: -1, row.definitionJson.orEmpty())
+                                ?.let { savedSearchSummary(it, separator = " · ") }
                                 ?: getString(R.string.saved_search_invalid)
-                            AlbumRow(row.id, row.updatedAt, row.name, summary)
+                            AlbumRow(row.id, row.updatedAt, row.name, summary, row.manual)
                         }
                     }
                     val hasNext = rows.size > PAGE_SIZE
@@ -185,11 +197,11 @@ class AlbumLibraryActivity : AppCompatActivity() {
     }
 }
 
-private data class AlbumRow(val id: Long, val revision: Long, val name: String, val summary: String)
+private data class AlbumRow(val id: Long, val revision: Long, val name: String, val summary: String, val manual: Boolean)
 
 private class AlbumAdapter(private val onClick: (AlbumRow, Boolean) -> Unit) :
     ListAdapter<AlbumRow, AlbumAdapter.Holder>(object : DiffUtil.ItemCallback<AlbumRow>() {
-        override fun areItemsTheSame(old: AlbumRow, new: AlbumRow) = old.id == new.id
+        override fun areItemsTheSame(old: AlbumRow, new: AlbumRow) = old.id == new.id && old.manual == new.manual
         override fun areContentsTheSame(old: AlbumRow, new: AlbumRow) = old == new
     }) {
     init {
@@ -204,8 +216,10 @@ private class AlbumAdapter(private val onClick: (AlbumRow, Boolean) -> Unit) :
     override fun onBindViewHolder(holder: Holder, position: Int) {
         val row = getItem(position)
         with(holder.binding) {
+            albumKind.setImageResource(if (row.manual) R.drawable.ic_folder else R.drawable.ic_search)
             albumName.text = row.name
             albumSummary.text = row.summary
+            albumOptions.isVisible = !row.manual || AlbumFeatures.MANUAL_EDITS
             albumOptions.contentDescription = root.context.getString(R.string.album_library_options, row.name)
             albumOptions.setOnClickListener { onClick(row, false) }
             root.setOnClickListener { onClick(row, true) }

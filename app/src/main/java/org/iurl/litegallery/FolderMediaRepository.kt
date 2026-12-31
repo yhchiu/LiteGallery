@@ -36,6 +36,10 @@ object FolderMediaRepository {
     // obsolete result after a refresh. A virtual folder must never be scanned.
     private const val SEARCH_PREFIX = "search://"
     private const val FAVORITES_PREFIX = "search://favorites/"
+    private const val MANUAL_PREFIX = "search://manual/"
+    internal fun newManualAlbumKey() = MANUAL_PREFIX + java.util.UUID.randomUUID()
+    internal fun isCollectionKey(path: String?) =
+        isFavoritesKey(path) || path?.startsWith(MANUAL_PREFIX) == true
     internal fun newFavoritesKey() = FAVORITES_PREFIX + java.util.UUID.randomUUID()
     internal fun isFavoritesKey(path: String?) = path?.startsWith(FAVORITES_PREFIX) == true
     internal fun newSearchKey() = SEARCH_PREFIX + java.util.UUID.randomUUID()

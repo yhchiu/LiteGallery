@@ -97,7 +97,7 @@ class MediaViewerActivity : AppCompatActivity() {
     private var hasPromptedExternalFolderAccessForCurrentIntent = false
     private var favoriteRequest: String? = null
     private var favoriteControls: ViewerFavorites? = null
-    private var openingFavoritesPreview = false
+    private var openingCollectionPreview = false
     private var removedFavorites: MutableSet<String>? = null
     private var pendingDeleteUserAction: PendingDeleteUserAction? = null
 
@@ -195,15 +195,15 @@ class MediaViewerActivity : AppCompatActivity() {
         val source = sourceFolderPath
         if (source != null && !MediaSourceRegistry.isManaged(source)) {
             localAccess = LocalMediaAccess.scope(this)
-            val favoriteSource = FolderMediaRepository.isFavoritesKey(source)
-            if (favoriteSource && (localAccess?.mustRefresh != false ||
+            val collectionSource = FolderMediaRepository.isCollectionKey(source)
+            if (collectionSource && (localAccess?.mustRefresh != false ||
                     localAccess?.name != intent.getStringExtra(EXTRA_FAVORITE_SCOPE))) {
                 FolderMediaRepository.invalidate(source)
                 finish()
                 return
             }
             LocalVolumeChanges.observe(this) { root, mounted, _ ->
-                if (favoriteSource || !mounted && (FolderMediaRepository.isSearchKey(source) || LocalVolumeChanges.contains(root, source))) {
+                if (collectionSource || !mounted && (FolderMediaRepository.isSearchKey(source) || LocalVolumeChanges.contains(root, source))) {
                     binding.root.visibility = View.INVISIBLE
                     mediaViewerAdapter.setActivePosition(androidx.recyclerview.widget.RecyclerView.NO_POSITION)
                     finish()
@@ -275,7 +275,7 @@ class MediaViewerActivity : AppCompatActivity() {
     
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && FolderMediaRepository.isFavoritesKey(sourceFolderPath) &&
+        if (hasFocus && FolderMediaRepository.isCollectionKey(sourceFolderPath) &&
             localAccess != LocalMediaAccess.scope(this)) {
             binding.root.visibility = View.INVISIBLE
             mediaViewerAdapter.setActivePosition(androidx.recyclerview.widget.RecyclerView.NO_POSITION)
@@ -777,7 +777,7 @@ class MediaViewerActivity : AppCompatActivity() {
         }.also { favoriteControls = it }
 
     private fun refreshFavoriteControls() {
-        if (!isUIVisible || openingFavoritesPreview || binding.favoriteButton.parent == null ||
+        if (!isUIVisible || openingCollectionPreview || binding.favoriteButton.parent == null ||
             binding.viewPager.scrollState != androidx.viewpager2.widget.ViewPager2.SCROLL_STATE_IDLE) return
         favorites().bind(getCurrentMediaItem())
     }
@@ -1490,7 +1490,7 @@ class MediaViewerActivity : AppCompatActivity() {
                     val targetPath = mediaPath
                     val pending = FolderMediaRepository.takePendingViewer(path, targetPath)
                     if (pending != null) {
-                        openingFavoritesPreview = FolderMediaRepository.isFavoritesKey(path)
+                        openingCollectionPreview = FolderMediaRepository.isCollectionKey(path)
                         currentPosition = 0
                         previousPosition = 0
                         mediaItems = ViewerMediaList.fromSkeletons(listOf(pending.target))
@@ -1560,8 +1560,8 @@ class MediaViewerActivity : AppCompatActivity() {
                         previousPosition = resolvedIndex
                         mediaViewerAdapter.expandAroundTarget(loadedItems, resolvedIndex)
                         binding.viewPager.setCurrentItem(resolvedIndex, false)
-                        if (openingFavoritesPreview) {
-                            openingFavoritesPreview = false
+                        if (openingCollectionPreview) {
+                            openingCollectionPreview = false
                             updateFileName(resolvedIndex)
                         }
                         return@launch
@@ -3683,7 +3683,7 @@ class MediaViewerActivity : AppCompatActivity() {
         // Show reload option only for videos, QR code scan only for images
         val currentItem = if (currentPosition < mediaItems.size) mediaItems[currentPosition] else null
         val favorite = popup.menu.findItem(R.id.action_favorite)
-        if (!openingFavoritesPreview && binding.viewPager.scrollState == androidx.viewpager2.widget.ViewPager2.SCROLL_STATE_IDLE) {
+        if (!openingCollectionPreview && binding.viewPager.scrollState == androidx.viewpager2.widget.ViewPager2.SCROLL_STATE_IDLE) {
             favorites().menuItem(favorite)
             popup.setOnDismissListener { favoriteControls?.menuItem(null) }
         } else favorite.isVisible = false

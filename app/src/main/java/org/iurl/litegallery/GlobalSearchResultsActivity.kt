@@ -102,8 +102,13 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
     private var volumesChanged = false
     private var accessScope: LocalMediaAccess? = null
     private var snapshotKey = FolderMediaRepository.newSearchKey()
-    private var favorites: FavoriteResults? = null
-    private val eyebrow get() = if (favorites == null) R.string.global_search_eyebrow else R.string.favorites_eyebrow
+    private var collectionResults: FavoriteResults? = null
+    private var manualAlbumId: Long? = null
+    private val eyebrow get() = when {
+        manualAlbumId != null -> R.string.manual_album
+        collectionResults != null -> R.string.favorites_eyebrow
+        else -> R.string.global_search_eyebrow
+    }
     private var viewerRecovery: ViewerSearchRecovery? = null
     private var displayGeneration = 0
     private val metadataRequests by lazy(LazyThreadSafetyMode.NONE) {
@@ -128,7 +133,7 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
                 putExtra(MediaViewerActivity.RESULT_MEDIA_CHANGED, true)
             }
         )
-        if (favorites != null) loadSearchResults(null, showBlockingLoading = true)
+        if (collectionResults != null) loadSearchResults(null, showBlockingLoading = true)
         else appliedSearchQuery?.let { loadSearchResults(it, showBlockingLoading = false) }
     }
 
@@ -158,15 +163,16 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
         (savedInstanceState?.getString("group") ?: intent.getStringExtra(EXTRA_SAVED_GROUP))
             ?.let { currentGroupBy = FolderGroupBy.fromPreference(it) }
 
+        manualAlbumId = intent.getLongExtra(EXTRA_ALBUM_ID, 0).takeIf { it > 0 }
         val initial = when {
-            intent.getBooleanExtra(EXTRA_FAVORITES, false) -> {
-                val collection = FavoriteResults(applicationContext)
-                favorites = collection
+            manualAlbumId != null || intent.getBooleanExtra(EXTRA_FAVORITES, false) -> {
+                val collection = FavoriteResults(applicationContext, manualAlbumId)
+                collectionResults = collection
                 val scope = LocalMediaAccess.scope(this)
                 accessScope = scope
                 if (scope.mustRefresh || savedInstanceState?.getBoolean("awaiting_trash") == true) null else {
                     val startedAt = SystemClock.elapsedRealtime()
-                    val pages = favoritePages(collection).buffer(1).produceIn(lifecycleScope)
+                    val pages = collectionPages(collection).buffer(1).produceIn(lifecycleScope)
                     InitialSearch(null, scope, startedAt, pages)
                 }
             }
@@ -195,7 +201,7 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
         setupToolbar()
         setupRecyclerView()
         setupSwipeRefresh()
-        if (favorites == null) {
+        if (collectionResults == null) {
             SearchFilterUi.bindClearButton(binding.folderClearFiltersStub) { clearGlobalSearch() }
         } else {
             binding.folderClearFiltersStub.setOnInflateListener { _, view ->
@@ -220,15 +226,15 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
             clearDisplayedItems()
             indexedMediaTotalCount = 0
             volumesChanged = !resumed
-            if (resumed && (favorites != null || appliedSearchQuery != null)) {
+            if (resumed && (collectionResults != null || appliedSearchQuery != null)) {
                 loadSearchResults(appliedSearchQuery, true, true)
             }
         }
-        if (favorites != null && grid.trashBusy) {
+        if (collectionResults != null && grid.trashBusy) {
             // Do not recover a previous process's journal while Android still owns the request.
             initial?.pages?.cancel()
             binding.progressBar.visibility = View.VISIBLE
-        } else if (favorites != null) {
+        } else if (collectionResults != null) {
             loadSearchResults(null, true, true, initial)
         } else if (hasAnySearchInput()) {
             submitGlobalSearch(scrollToTop = true, initial = initial)
@@ -277,7 +283,7 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
         val scope = LocalMediaAccess.scope(this)
         accessScope = scope
         if (grid.trashBusy && !volumesChanged && previous == scope && !scope.mustRefresh) return
-        val collection = favorites
+        val collection = collectionResults
         if (collection != null) {
             if (volumesChanged || previous != null && previous != scope) {
                 volumesChanged = false
@@ -337,7 +343,7 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && favorites != null && accessScope != LocalMediaAccess.scope(this)) {
+        if (hasFocus && collectionResults != null && accessScope != LocalMediaAccess.scope(this)) {
             accessScope = LocalMediaAccess.scope(this)
             MediaMetadataCache.clear()
             clearDisplayedItems()
@@ -350,7 +356,7 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
         grid.addSelectionEntry(menu)
         sortMenuItem = menu.findItem(R.id.action_sort)
         searchMenuItem = menu.findItem(R.id.action_search)
-        if (favorites != null) {
+        if (collectionResults != null) {
             searchMenuItem?.isVisible = false
             updateSortIndicator()
             return true
@@ -454,10 +460,11 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
             initiallyGrouped = false,
             prefetch = { metadataRequests.prefetch(it, currentViewMode, displayedStats.takeUnless { isLoadingMediaItems }) }
         )
-        if (favorites != null) {
+        if (collectionResults != null) {
             val reload = { loadSearchResults(null, true) }
-            grid.enableFavorites(this, collectionCurrent = { favorites?.unchanged() == true }, collectionChanged = reload)
-            grid.enableSelection(this, ::openMediaViewer, ::selectionScope, reload, ::afterBatchTrash)
+            if (manualAlbumId != null) grid.enableFavorites(this, manual = true)
+            else grid.enableFavorites(this, collectionCurrent = { collectionResults?.unchanged() == true }, collectionChanged = reload)
+            grid.enableSelection(this, ::openMediaViewer, ::selectionScope, reload, ::afterBatchTrash, manualAlbumId)
         } else {
             grid.enableFavorites(this)
             grid.enableSelection(this, ::openMediaViewer, ::selectionScope, afterTrash = ::afterBatchTrash)
@@ -474,7 +481,7 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
             }
             lastSwipeRefreshAtMs = now
             val query = appliedSearchQuery
-            if (favorites != null) {
+            if (collectionResults != null) {
                 loadSearchResults(null, showBlockingLoading = false)
             } else if (query == null) {
                 binding.swipeRefresh.isRefreshing = false
@@ -584,7 +591,7 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
         val pages: ReceiveChannel<SearchPage>
     )
 
-    private fun favoritePages(collection: FavoriteResults) =
+    private fun collectionPages(collection: FavoriteResults) =
         collection.pages().prepareSearchPages(currentSortOrder, currentGroupBy, folderDisplayLabels()) {
             mediaScanner.publishedRevision
         }
@@ -644,7 +651,8 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
     }
 
     private fun bindSearchTitle() {
-        val title = if (favorites != null) getString(R.string.favorites_title)
+        val title = if (manualAlbumId != null) intent.getStringExtra(EXTRA_ALBUM_NAME)
+            else if (collectionResults != null) getString(R.string.favorites_title)
             else appliedSearchTitle.ifBlank { getString(R.string.global_search_title) }
         binding.folderTitleTextView.text = title
     }
@@ -668,7 +676,7 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
         if (changed) setResult(RESULT_OK, Intent().putExtra(MediaViewerActivity.RESULT_MEDIA_CHANGED, true))
         if (LocalMediaAccess.scope(this) != accessScope || accessScope?.mustRefresh != false) return
         indexedMediaTotalCount = 0
-        if (favorites != null || appliedSearchQuery != null) {
+        if (collectionResults != null || appliedSearchQuery != null) {
             loadSearchResults(appliedSearchQuery, showBlockingLoading = true, afterTrash = true)
         }
     }
@@ -685,8 +693,8 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
         // If the grant changed during inflation, discard the private page before any bind.
         val prepared = initial?.takeIf { it.scope == LocalMediaAccess.scope(this) }
         if (prepared == null) initial?.pages?.cancel() else accessScope = prepared.scope
-        val collection = favorites?.let {
-            if (prepared != null) it else FavoriteResults(applicationContext).also { source -> favorites = source }
+        val collection = collectionResults?.let {
+            if (prepared != null) it else FavoriteResults(applicationContext, manualAlbumId).also { source -> collectionResults = source }
         }
         val anchor = if ((collection != null || afterTrash) && !scrollToTop) FavoriteAnchor.capture(binding.recyclerView, grid) else null
         val startedAt = prepared?.startedAt ?: SystemClock.elapsedRealtime()
@@ -697,7 +705,11 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
             android.util.Log.i("SearchPerf", "run=$homeStart queryMs=${startedAt - homeStart}")
         }
         FolderMediaRepository.invalidate(snapshotKey)
-        snapshotKey = if (collection == null) FolderMediaRepository.newSearchKey() else FolderMediaRepository.newFavoritesKey()
+        snapshotKey = when {
+            collection == null -> FolderMediaRepository.newSearchKey()
+            manualAlbumId != null -> FolderMediaRepository.newManualAlbumKey()
+            else -> FolderMediaRepository.newFavoritesKey()
+        }
         viewerRecovery = null
         loadJob?.cancel()
         transformJob?.cancel()
@@ -725,7 +737,7 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
             }
             try {
                 val events = prepared?.pages?.consumeAsFlow()
-                    ?: collection?.let(::favoritePages)
+                    ?: collection?.let(::collectionPages)
                     ?: searchPages(checkNotNull(query), homeStart)
                 events
                     .collect { page ->
@@ -851,7 +863,7 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
         transformJob?.cancel()
         if (isLoadingMediaItems) return
         if (unfilteredMediaItems.isEmpty()) {
-            if (favorites != null) return
+            if (collectionResults != null) return
             mediaItems = emptyList()
             clearDisplayedItems()
             if (appliedSearchQuery == null) {
@@ -970,8 +982,12 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
 
     private fun showSearchEmptyState() {
         applyPromptEmptyLayout()
-        binding.folderEmptyTextView.setText(if (favorites != null) R.string.favorites_empty else R.string.search_no_media)
-        binding.folderClearFiltersStub.visibility = if (favorites != null) View.GONE else View.VISIBLE
+        binding.folderEmptyTextView.setText(when {
+            manualAlbumId != null -> R.string.manual_album_empty
+            collectionResults != null -> R.string.favorites_empty
+            else -> R.string.search_no_media
+        })
+        binding.folderClearFiltersStub.visibility = if (collectionResults != null) View.GONE else View.VISIBLE
         binding.emptyView.visibility = View.VISIBLE
         binding.progressBar.visibility = View.GONE
     }
@@ -979,7 +995,7 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
     private fun showSearchError() {
         clearDisplayedItems()
         applyPromptEmptyLayout()
-        binding.folderEmptyTextView.setText(favorites?.error ?: R.string.search_global_media_error)
+        binding.folderEmptyTextView.setText(collectionResults?.error ?: R.string.search_global_media_error)
         binding.folderClearFiltersStub.visibility = View.VISIBLE
         binding.emptyView.visibility = View.VISIBLE
         binding.recyclerView.visibility = View.GONE
@@ -1015,25 +1031,29 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
         val access = accessScope ?: return null
         if (!hasCompletedSearch || isLoadingMediaItems || transformJob?.isActive == true ||
             resumeCheck?.isActive == true || mediaItems.size != displayedStats.itemCount ||
-            loadedRevision != mediaScanner.publishedRevision || favorites?.unchanged() == false
+            loadedRevision != mediaScanner.publishedRevision || collectionResults?.unchanged() == false
         ) return null
-        if (favorites == null &&
+        if (collectionResults == null &&
             appliedSearchKey != SearchQueryKey(NameMatcher.normalizePattern(currentSearchName), currentSearchFilters)
         ) return null
         return SelectionScope(mediaItems, displayedStats, displayGeneration, access, loadedRevision,
-            favorites?.let { MediaIndexDatabase.getInstance(this).favoriteRevision.get() })
+            favoriteRevision = collectionResults?.takeIf { manualAlbumId == null }?.let {
+                MediaIndexDatabase.getInstance(this).favoriteRevision.get()
+            },
+            albumId = manualAlbumId,
+            albumRevision = manualAlbumId?.let { MediaIndexDatabase.getInstance(this).albumRevision.get() })
     }
 
     private fun openMediaViewer(skeleton: MediaItemSkeleton, position: Int) {
         if (accessScope != LocalMediaAccess.scope(this)) return
-        if (favorites?.unchanged() == false) {
+        if (collectionResults?.unchanged() == false) {
             loadSearchResults(null, true)
             return
         }
         if (isLoadingMediaItems) {
             if (!canOpenPartialResults) return
             val load = loadJob?.takeIf { it.isActive } ?: return
-            val recovery = if (favorites != null) null else ViewerSearchRecovery(appliedSearchQuery ?: return, currentSortOrder,
+            val recovery = if (collectionResults != null) null else ViewerSearchRecovery(appliedSearchQuery ?: return, currentSortOrder,
                 accessScope ?: return, mediaScanner.publishedRevision)
             viewerRecovery = recovery
             FolderMediaRepository.handOffWhileLoading(snapshotKey, skeleton, load, recovery)
@@ -1044,7 +1064,7 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
         val intent = Intent(this, MediaViewerActivity::class.java).apply {
             putExtra(MediaViewerActivity.EXTRA_MEDIA_PATH, skeleton.path)
             putExtra(MediaViewerActivity.EXTRA_FOLDER_PATH, snapshotKey)
-            if (favorites != null) putExtra(MediaViewerActivity.EXTRA_FAVORITE_SCOPE, accessScope?.name)
+            if (collectionResults != null) putExtra(MediaViewerActivity.EXTRA_FAVORITE_SCOPE, accessScope?.name)
             putExtra(MediaViewerActivity.EXTRA_CURRENT_POSITION, position)
         }
         mediaViewerLauncher.launch(intent)
@@ -1191,6 +1211,12 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
     companion object {
         private const val INITIAL_BUFFER_PAGES = 4
         internal const val DEBUG_HOME_START = "debug_home_query_start"
+        private const val EXTRA_ALBUM_ID = "extra_album_id"
+        private const val EXTRA_ALBUM_NAME = "extra_album_name"
+        internal fun albumIntent(context: Context, album: VirtualAlbum) =
+            Intent(context, GlobalSearchResultsActivity::class.java)
+                .putExtra(EXTRA_ALBUM_ID, album.id).putExtra(EXTRA_ALBUM_NAME, album.name)
+
         private const val EXTRA_FAVORITES = "extra_favorites"
         internal fun favoritesIntent(context: Context) =
             Intent(context, GlobalSearchResultsActivity::class.java).putExtra(EXTRA_FAVORITES, true)

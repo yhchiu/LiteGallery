@@ -30,7 +30,8 @@ internal class GridSelectionController(
     private val open: (MediaItemSkeleton, Int) -> Unit,
     private val snapshot: () -> SelectionScope?,
     private val collectionChanged: (() -> Unit)?,
-    afterTrash: (changed: Boolean) -> Unit
+    afterTrash: (changed: Boolean) -> Unit,
+    private val albumId: Long?
 ) : View.OnLongClickListener, View.OnClickListener, RecyclerView.OnChildAttachStateChangeListener,
     DefaultLifecycleObserver {
 
@@ -59,7 +60,11 @@ internal class GridSelectionController(
                 val state = current() ?: return@setOnMenuItemClickListener true
                 when (item.itemId) {
                     R.id.action_add_favorites, R.id.action_remove_favorites -> {
-                        confirmFavorites(state, item.itemId == R.id.action_add_favorites)
+                        confirmChange(state, item.itemId == R.id.action_add_favorites)
+                        return@setOnMenuItemClickListener true
+                    }
+                    R.id.action_add_album, R.id.action_remove_album -> {
+                        pickAlbum(state, item.itemId == R.id.action_add_album)
                         return@setOnMenuItemClickListener true
                     }
                     R.id.action_trash_selection -> {
@@ -191,11 +196,19 @@ internal class GridSelectionController(
         val canFavorite = Build.VERSION.SDK_INT >= 30 && !state.scope.access.mustRefresh &&
             MediaIndexDatabase.getInstance(owner).favoriteSource.value
         toolbar.menu.findItem(R.id.action_add_favorites).apply {
-            isVisible = canFavorite && collectionChanged == null
+            isVisible = canFavorite && (collectionChanged == null || albumId != null)
             isEnabled = state.count > 0
         }
         toolbar.menu.findItem(R.id.action_remove_favorites).apply {
             isVisible = canFavorite
+            isEnabled = state.count > 0
+        }
+        toolbar.menu.findItem(R.id.action_add_album).apply {
+            isVisible = AlbumFeatures.MANUAL_EDITS && canFavorite
+            isEnabled = state.count > 0
+        }
+        toolbar.menu.findItem(R.id.action_remove_album).apply {
+            isVisible = AlbumFeatures.MANUAL_EDITS && canFavorite && albumId != null
             isEnabled = state.count > 0
         }
         toolbar.menu.findItem(R.id.action_trash_selection).apply {
@@ -257,21 +270,42 @@ internal class GridSelectionController(
         }
     }
 
-    private fun confirmFavorites(state: MediaSelection, add: Boolean) {
+    fun removeMember(child: View) {
+        if (albumId == null || selection != null) return
+        val index = indexOf(child)
+        if (index < 0) return
+        start(index, child.tag)
+        selection?.let { pickAlbum(it, false) }
+    }
+
+    private fun pickAlbum(state: MediaSelection, add: Boolean) {
+        if (!AlbumFeatures.MANUAL_EDITS || state.count == 0 || confirmation != null) return
+        val dialogs = AlbumDialogs(owner)
+        val chosen = { album: VirtualAlbum ->
+            if (selection === state && current() === state) confirmChange(state, add, album)
+        }
+        if (add) dialogs.choose(selected = chosen) else albumId?.let { dialogs.get(it, action = chosen) }
+    }
+
+    private fun confirmChange(state: MediaSelection, add: Boolean, album: VirtualAlbum? = null) {
         if (state.count == 0 || confirmation != null) return
-        val action = if (add) R.string.favorite_add else R.string.favorite_remove
+        val action = when {
+            album != null -> if (add) R.string.manual_album_add else R.string.manual_album_remove
+            add -> R.string.favorite_add
+            else -> R.string.favorite_remove
+        }
         confirmation = MaterialAlertDialogBuilder(owner)
-            .setTitle(action)
+            .setTitle(if (album == null) owner.getString(action) else album.name)
             .setMessage(owner.getString(R.string.batch_favorites_confirm, state.count, BatchActionRunner.LIMIT))
             .setNegativeButton(R.string.cancel, null)
             .setPositiveButton(action) { _, _ ->
-                if (selection === state && current() === state) changeFavorites(state, add)
+                if (selection === state && current() === state) changeCollection(state, add, album)
             }
             .setOnDismissListener { confirmation = null }
             .show()
     }
 
-    private fun changeFavorites(state: MediaSelection, add: Boolean) {
+    private fun changeCollection(state: MediaSelection, add: Boolean, album: VirtualAlbum?) {
         val total = state.count
         val runner = BatchActionRunner.create(owner)
         toolbar.menu.setGroupEnabled(0, false)
@@ -279,7 +313,7 @@ internal class GridSelectionController(
         toolbar.subtitle = owner.getString(R.string.batch_favorites_progress, 0, total)
         work = owner.lifecycleScope.launch {
             try {
-                runner.favorites(state, add) { progress ->
+                runner.change(state, add, album) { progress ->
                     withContext(Dispatchers.Main.immediate) {
                         if (selection === state) {
                             toolbar.subtitle = owner.getString(R.string.batch_favorites_progress, progress.processed, total)
@@ -300,7 +334,7 @@ internal class GridSelectionController(
                     val message = owner.getString(R.string.batch_favorites_result, result.changed,
                         result.unchanged, result.skipped, total - result.processed)
                     Toast.makeText(owner, message, Toast.LENGTH_LONG).show()
-                    if (result.changed > 0) collectionChanged?.invoke()
+                    if (result.changed > 0 && (album == null) == (albumId == null)) collectionChanged?.invoke()
                 }
             }
         }

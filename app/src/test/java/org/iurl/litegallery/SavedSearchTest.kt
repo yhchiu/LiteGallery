@@ -139,25 +139,27 @@ class SavedSearchTest {
                 val dao = db.savedSearchDao()
                 val store = SavedSearchStore(db)
                 val original = (store.save("Trip", plain) as Result.Saved).row
-                check(dao.albums(2, 0).first().isEmpty())
+                check(db.albumDao().library(2, 0).first().isEmpty())
                 assertTrue(store.setAlbum(original, true))
-                val pinned = dao.albums(2, 0).first().single()
+                val listed = db.albumDao().library(2, 0).first().single()
+                val pinned = checkNotNull(dao.get(listed.id))
+                assertEquals(pinned.definitionJson, listed.definitionJson)
                 assertEquals(original.copy(showAsAlbum = true, updatedAt = pinned.updatedAt), pinned)
                 assertTrue(pinned.updatedAt > original.updatedAt)
                 assertEquals(Result.Stale, store.save("Trip", plain, original))
                 val renamed = (store.rename(pinned, "Mountain") as Result.Saved).row
                 check(!store.setAlbum(pinned, false))
                 val edited = (store.save("Mountain", plain.copy(nameQuery = "Lake"), renamed) as Result.Saved).row
-                assertEquals(edited, dao.albums(1, 0).first().single())
+                assertEquals(edited.definitionJson, db.albumDao().library(1, 0).first().single().definitionJson)
                 assertEquals("Lake", edited.decode()?.nameQuery)
                 assertTrue(store.setAlbum(edited, false))
-                check(dao.albums(2, 0).first().isEmpty())
+                check(db.albumDao().library(2, 0).first().isEmpty())
                 val hidden = checkNotNull(dao.get(original.id))
                 assertEquals(edited.definitionJson, hidden.definitionJson)
                 assertTrue(store.setAlbum(hidden, true))
-                val visible = dao.albums(1, 0).first().single()
+                val visible = db.albumDao().library(1, 0).first().single()
                 assertEquals(1, dao.delete(visible.id, visible.updatedAt))
-                check(dao.albums(2, 0).first().isEmpty() && dao.labels().isEmpty())
+                check(db.albumDao().library(2, 0).first().isEmpty() && dao.labels().isEmpty())
                 assertEquals(0L, db.publishedRevision.get())
                 assertEquals(0L, db.favoriteRevision.get())
             }
@@ -173,9 +175,17 @@ class SavedSearchTest {
                     dao.insert(SavedSearch(id, "album$id", 1, json, showAsAlbum = id != 2L,
                         rank = if (id == 1L) -1 else 0, updatedAt = 5))
                 }
-                val ids = (0..3).flatMap { page -> dao.albums(32, page * 32).first().map { it.id } }
+                val ids = (0..3).flatMap { page -> db.albumDao().library(32, page * 32).first().map { it.id } }
                 assertEquals(listOf(1L) + (101L downTo 3L), ids)
-                check(dao.albums(1, 100).first().isEmpty())
+                check(db.albumDao().library(1, 100).first().isEmpty())
+                // Equal IDs across the two independent tables must not collapse into one row.
+                db.albumDao().insert(VirtualAlbum(1, "album1", createdAt = 1, updatedAt = 5))
+                val both = db.albumDao().library(2, 0).first()
+                assertEquals(listOf(false, true), both.map { it.manual })
+                assertEquals(listOf(1L, 1L), both.map { it.id })
+                check(both.last().definitionJson == null && both.last().definitionVersion == null)
+                assertEquals(listOf(both.last()), db.albumDao().library(32, 0, shortcuts = false).first())
+                assertEquals(101, dao.labels().size)
             }
         }
     }

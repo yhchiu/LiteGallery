@@ -19,6 +19,12 @@
     <item android:id="@+id/action_remove_favorites"
         android:title="@string/favorite_remove"
         app:showAsAction="never" />
+    <item android:id="@+id/action_add_album"
+        android:title="@string/manual_album_add"
+        app:showAsAction="never" />
+    <item android:id="@+id/action_remove_album"
+        android:title="@string/manual_album_remove"
+        app:showAsAction="never" />
     <item android:id="@+id/action_trash_selection"
         android:title="@string/move_to_trash"
         app:showAsAction="never" />

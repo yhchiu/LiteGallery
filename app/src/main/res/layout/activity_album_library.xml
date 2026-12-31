@@ -22,7 +22,7 @@
             android:layout_height="48dp"
             android:layout_gravity="end"
             android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="@string/album_library_add"
+            android:contentDescription="@string/album_library_new"
             android:src="@drawable/ic_add"
             app:tint="?attr/colorOnSurface" />
     </com.google.android.material.appbar.MaterialToolbar>

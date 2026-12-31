@@ -97,7 +97,9 @@ internal class SavedSearchUi(private val owner: AppCompatActivity) {
                     else -> dialog.setPositiveButton(R.string.cancel, null)
                 }
             }
-            if (row.showAsAlbum || rule != null) showWithShortcut(dialog, row) else dialog.showThemed()
+            if (AlbumFeatures.SMART_SHORTCUTS && (row.showAsAlbum || rule != null)) {
+                showWithShortcut(dialog, row)
+            } else dialog.showThemed()
         }
     }
 

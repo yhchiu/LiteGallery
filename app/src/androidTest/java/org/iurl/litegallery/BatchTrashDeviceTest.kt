@@ -500,4 +500,52 @@ class BatchTrashDeviceTest {
         checkFiles(rows, emptySet())
         check(saved(rows).values.all { it.state == "active" })
     }
+
+    @Test fun trashFromManualAlbumRestoresAllLinksWithoutFavorites() = fixture(2) { rows ->
+        val store = VirtualAlbumRepository(db)
+        val albums = runBlocking {
+            check(!db.albumDao().hasAlbums())
+            val stats = FolderDisplayStats(rows.size, rows.sumOf { it.size }, 0)
+            val state = MediaSelection(SelectionScope(rows, stats, 0, LocalMediaAccess.MEDIA, index.publishedRevision))
+            state.selectAll(true)
+            BatchActionRunner.create(context).favorites(state, false) {}
+            check(!db.favoriteDao().hasEntries())
+            listOf("A", "B").map {
+                val album = checkNotNull(store.save("$token-$it"))
+                val runner = BatchActionRunner.create(context)
+                runner.change(state, true, album) {}
+                check(runner.progress.changed == rows.size)
+                album
+            }
+        }
+        val ids = rows.map { it.id }.toSet()
+        fun verify(expected: Set<Long>) = runBlocking {
+            val repository = FavoriteRepository.create(context)
+            for (album in albums) {
+                val page = checkNotNull(repository.page(albumId = album.id))
+                check(page.items.map { it.id }.toSet() == expected)
+            }
+            check(!db.favoriteDao().hasEntries())
+        }
+        val intent = GlobalSearchResultsActivity.albumIntent(context, albums.first())
+        ActivityScenario.launch<GlobalSearchResultsActivity>(intent).use { screen ->
+            select(screen, ids, false)
+            confirm(true)
+            consent(ids, MediaChangeAction.TRASH, false)
+            waitFor("rejected") { pending().isEmpty() }
+            expect(screen, ids)
+            verify(ids)
+            val moved = select(screen, ids, true).toSet()
+            confirm(true)
+            consent(moved, MediaChangeAction.TRASH, true)
+            waitFor("manual member trashed") { pending().isEmpty() }
+            expect(screen, ids - moved)
+            checkFiles(rows, moved)
+            verify(ids - moved)
+            restore(moved)
+        }
+        checkFiles(rows, emptySet())
+        verify(ids)
+        runBlocking { albums.forEach { store.delete(it) } }
+    }
 }

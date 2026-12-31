@@ -668,10 +668,10 @@
     <string name="saved_search_dates">固定修改日期 · %1$s（%2$s）</string>
 
     <string name="album_library_title">我的相簿</string>
-    <string name="album_library_empty">還沒有智慧相簿。選擇已儲存的搜尋條件，再點「顯示為智慧相簿」。</string>
+    <string name="album_library_empty">尚無相簿。按 ＋ 建立相簿，或選擇已儲存的搜尋。</string>
     <string name="album_library_add">選擇已儲存搜尋</string>
     <string name="album_library_error">無法載入相簿，請再試一次。</string>
-    <string name="album_library_options">管理智慧相簿「%1$s」</string>
+    <string name="album_library_options">管理相簿「%1$s」</string>
     <string name="smart_album_show">顯示為智慧相簿</string>
     <string name="smart_album_hide">移除相簿捷徑</string>
     <string name="smart_album_added">已加入「我的相簿」</string>
@@ -690,6 +690,17 @@
     <string name="modified_month_number">月份</string>
     <string name="modified_previous">上個月</string>
     <string name="modified_next">下個月</string>
+
+    <string name="album_library_new">新增相簿</string>
+    <string name="manual_album">手動相簿</string>
+    <string name="manual_album_create">建立手動相簿</string>
+    <string name="manual_album_name">相簿名稱</string>
+    <string name="manual_album_duplicate">已有同名手動相簿。</string>
+    <string name="manual_album_error">相簿無法使用或內容已變更，請重試。</string>
+    <string name="manual_album_delete">刪除「%1$s」？原始檔案、收藏及其他相簿都會保留。</string>
+    <string name="manual_album_add">加入相簿</string>
+    <string name="manual_album_remove">移出本相簿</string>
+    <string name="manual_album_empty">沒有可顯示的項目。請在資料夾或搜尋結果中選取照片或影片，再選「加入相簿」。</string>
     <string name="manual_album_permission">請允許存取相片或影片。手動相簿不支援僅授權選定的項目。</string>
     <string name="manual_album_unavailable">手動相簿需要 Android 11 以上且只有單一主要儲存區。</string>
 </resources>
