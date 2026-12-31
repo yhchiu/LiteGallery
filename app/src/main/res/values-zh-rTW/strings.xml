@@ -668,7 +668,7 @@
     <string name="saved_search_dates">固定修改日期 · %1$s（%2$s）</string>
 
     <string name="album_library_title">我的相簿</string>
-    <string name="album_library_empty">尚無相簿。按 ＋ 建立相簿，或選擇已儲存的搜尋。</string>
+    <string name="album_library_empty">尚無相簿。</string>
     <string name="album_library_add">選擇已儲存搜尋</string>
     <string name="album_library_error">無法載入相簿，請再試一次。</string>
     <string name="album_library_options">管理相簿「%1$s」</string>
@@ -700,6 +700,7 @@
     <string name="manual_album_delete">刪除「%1$s」？原始檔案、收藏及其他相簿都會保留。</string>
     <string name="manual_album_add">加入相簿</string>
     <string name="manual_album_remove">移出本相簿</string>
+    <string name="manual_album_read_only_empty">沒有可顯示的項目。</string>
     <string name="manual_album_empty">沒有可顯示的項目。請在資料夾或搜尋結果中選取照片或影片，再選「加入相簿」。</string>
     <string name="manual_album_permission">請允許存取相片或影片。手動相簿不支援僅授權選定的項目。</string>
     <string name="manual_album_unavailable">手動相簿需要 Android 11 以上且只有單一主要儲存區。</string>

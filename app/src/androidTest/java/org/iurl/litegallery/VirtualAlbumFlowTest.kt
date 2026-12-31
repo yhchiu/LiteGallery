@@ -101,6 +101,78 @@ class VirtualAlbumFlowTest {
         first?.findViewById<android.widget.TextView>(R.id.albumName)?.text == name
     }
 
+    /** Install successive v11 builds over the same disposable fixture, keeping their app data. */
+    @Test fun releaseSwitchesPreserveCollections() {
+        val step = InstrumentationRegistry.getArguments().getString("albumRollback")
+        assumeTrue(Build.PRODUCT.startsWith("sdk_") && Build.VERSION.SDK_INT >= 30 &&
+            step in listOf("seed", "smart", "large", "manual", "all", "restore"))
+        check(LocalMediaAccess.scope(context).fullLibrary)
+        val smart = step != "smart" && step != "all"
+        val edits = step != "manual" && step != "all"
+        val large = step != "large" && step != "all"
+        val name = "Rollback fixture"
+        val definition = SavedSearchDefinition("IMG_00010*.jpg", SearchFilterState(), "date_desc", FolderGroupBy.NONE)
+        val albums = VirtualAlbumRepository(db)
+        val rules = SavedSearchStore(db)
+        val (album, rule) = runBlocking {
+            MediaIndexRepository(context).synchronizeIndexIfNeeded()
+            val index = db.mediaIndexDao()
+            val source = index.getFolders().single()
+            check(source.path == folder && source.imageCount == 100_000 && source.itemCount == 100_000)
+            val row = index.skeletonPage(folder, Long.MAX_VALUE, 0, 1).single()
+            if (step == "seed") {
+                check(!db.albumDao().hasAlbums() && db.savedSearchDao().labels().isEmpty())
+                val saved = (rules.save(name, definition) as SavedSearchStore.Result.Saved).row
+                check(rules.setAlbum(saved, true))
+                val target = checkNotNull(albums.save(name))
+                val selection = MediaSelection(SelectionScope(listOf(row), FolderDisplayStats(1, row.size, 0),
+                    0, LocalMediaAccess.scope(context), db.publishedRevision.get()))
+                selection.selectAll(true)
+                BatchActionRunner.create(context).change(selection, true, target) {}
+            }
+            val target = checkNotNull(db.albumDao().named(name))
+            val saved = checkNotNull(db.savedSearchDao().named(name))
+            check(saved.showAsAlbum && saved.decode() == definition)
+            check(FavoriteRepository.create(context).page(albumId = target.id)?.items?.single()?.path == row.path)
+            target to saved
+        }
+        ActivityScenario.launch(MainActivity::class.java).use {
+            await("home") {
+                val total = screen()?.findViewById<android.widget.TextView>(R.id.overviewTotal)
+                total != null && total.text != "…" && screen()?.findViewById<View>(R.id.openLargeFiles)?.isEnabled == large
+            }
+        }
+        val library = AlbumLibraryActivity.createIntent(context, 100_000)
+        ActivityScenario.launch<AlbumLibraryActivity>(library).use {
+            await("album switches") {
+                val activity = screen() ?: return@await false
+                val list = activity.findViewById<RecyclerView>(R.id.albumItems)
+                val item = list.findViewHolderForAdapterPosition(0)?.itemView ?: return@await false
+                val menu = activity.findViewById<Toolbar>(R.id.toolbar).menu
+                list.adapter?.itemCount == (if (smart) 2 else 1) &&
+                    activity.findViewById<View>(R.id.addAlbum).isShown == (edits || smart) &&
+                    (0 until menu.size()).any { menu.getItem(it).title == context.getString(R.string.large_files) } == large &&
+                    item.findViewById<View>(R.id.albumOptions).isShown == edits
+            }
+        }
+        val manual = GlobalSearchResultsActivity.albumIntent(context, album)
+        ActivityScenario.launch<GlobalSearchResultsActivity>(manual).use {
+            loaded(1)
+            main {
+                check(row(0)!!.performLongClick())
+                for (id in listOf(R.id.action_add_album, R.id.action_remove_album)) {
+                    check(bar()!!.menu.findItem(id).isVisible == edits)
+                }
+            }
+        }
+        val saved = GlobalSearchResultsActivity.savedIntent(context, rule.name, checkNotNull(rule.decode()), 100_000)
+        ActivityScenario.launch<GlobalSearchResultsActivity>(saved).use { loaded(10) }
+        if (step == "restore") runBlocking {
+            albums.delete(album)
+            check(db.savedSearchDao().delete(rule.id, rule.updatedAt) == 1)
+        }
+    }
+
     @Test fun selectExceptOneOpenRemoveRenameAndDelete() = fixture("grid", "none") {
         val query = GlobalSearchResultsActivity.createIntent(
             context, "IMG_00010*.jpg", MediaTypeFilter.IMAGES, null, null, 100_000

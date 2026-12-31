@@ -13,6 +13,7 @@ import kotlinx.coroutines.launch
 
 /** Reads album metadata on demand. Never resolve a target by title or list position. */
 internal class AlbumDialogs(private val owner: AppCompatActivity) {
+    val canCreate get() = AlbumFeatures.MANUAL_EDITS && Build.VERSION.SDK_INT >= 30
     private val db by lazy { MediaIndexDatabase.getInstance(owner.applicationContext) }
     private val store by lazy { VirtualAlbumRepository(db) }
 
@@ -31,7 +32,10 @@ internal class AlbumDialogs(private val owner: AppCompatActivity) {
     }
 
     fun newAlbum(saved: () -> Unit) {
-        if (!AlbumFeatures.MANUAL_EDITS || Build.VERSION.SDK_INT < 30) return saved()
+        if (!canCreate) {
+            if (AlbumFeatures.SMART_SHORTCUTS) saved()
+            return
+        }
         if (!AlbumFeatures.SMART_SHORTCUTS) return edit(null) {}
         AlertDialog.Builder(owner).setTitle(R.string.album_library_new)
             .setItems(arrayOf(owner.getString(R.string.manual_album_create),

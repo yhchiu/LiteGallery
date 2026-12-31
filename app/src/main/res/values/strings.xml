@@ -668,7 +668,7 @@
     <string name="saved_search_dates">Fixed modification dates · %1$s (%2$s)</string>
 
     <string name="album_library_title">My albums</string>
-    <string name="album_library_empty">No albums yet. Use + to create an album or choose a saved search.</string>
+    <string name="album_library_empty">No albums yet.</string>
     <string name="album_library_add">Choose a saved search</string>
     <string name="album_library_error">Unable to load albums. Try again.</string>
     <string name="album_library_options">Manage album “%1$s”</string>
@@ -700,6 +700,7 @@
     <string name="manual_album_delete">Delete “%1$s”? Original files, favorites and other albums will be kept.</string>
     <string name="manual_album_add">Add to album</string>
     <string name="manual_album_remove">Remove from this album</string>
+    <string name="manual_album_read_only_empty">No items to show.</string>
     <string name="manual_album_empty">No items to show. Select photos or videos in a folder or search and choose “Add to album”.</string>
     <string name="manual_album_permission">Grant access to photos or videos to open manual albums. Selected items only is unsupported.</string>
     <string name="manual_album_unavailable">Manual albums need Android 11 or later and a single primary storage volume.</string>

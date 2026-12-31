@@ -983,7 +983,8 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
     private fun showSearchEmptyState() {
         applyPromptEmptyLayout()
         binding.folderEmptyTextView.setText(when {
-            manualAlbumId != null -> R.string.manual_album_empty
+            manualAlbumId != null && AlbumFeatures.MANUAL_EDITS -> R.string.manual_album_empty
+            manualAlbumId != null -> R.string.manual_album_read_only_empty
             collectionResults != null -> R.string.favorites_empty
             else -> R.string.search_no_media
         })

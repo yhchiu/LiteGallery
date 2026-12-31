@@ -99,7 +99,9 @@ class HomeOverviewAdapter(
             totalView.text = snapshot?.let { numberFormat.format(it.totalItems) } ?: "…"
             sizeView.text = snapshot?.let { Formatter.formatShortFileSize(itemView.context, it.totalSizeBytes) } ?: "…"
             largeFiles.isEnabled = AlbumFeatures.LARGE_FILE_ENTRY && snapshot != null
-            largeFiles.contentDescription = itemView.context.getString(R.string.large_files_label, sizeView.text)
+            largeFiles.contentDescription = if (AlbumFeatures.LARGE_FILE_ENTRY) {
+                itemView.context.getString(R.string.large_files_label, sizeView.text)
+            } else sizeView.text
             largeFiles.setOnClickListener {
                 if (AlbumFeatures.LARGE_FILE_ENTRY && snapshot != null && snapshot === stats) onLargeFiles()
             }

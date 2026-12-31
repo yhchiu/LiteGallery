@@ -83,6 +83,7 @@ class AlbumLibraryActivity : AppCompatActivity() {
             MediaCategories.month(this) { category(SearchFilterState(dateRange = it)) }
             true
         }
+        binding.addAlbum.isVisible = manual.canCreate || AlbumFeatures.SMART_SHORTCUTS
         binding.addAlbum.setOnClickListener { manual.newAlbum { searches.browse(::open) } }
         binding.previousPage.setOnClickListener { load(offset - PAGE_SIZE) }
         binding.nextPage.setOnClickListener { load(offset + PAGE_SIZE) }
@@ -178,8 +179,14 @@ class AlbumLibraryActivity : AppCompatActivity() {
         binding.statusAction.isVisible = message != R.string.loading
         if (message == R.string.album_library_empty) {
             adapter.submitList(null)
-            binding.statusAction.setText(R.string.album_library_add)
-            binding.statusAction.setOnClickListener { searches.browse(::open) }
+            binding.statusAction.isVisible = binding.addAlbum.isVisible
+            if (AlbumFeatures.SMART_SHORTCUTS) {
+                binding.statusAction.setText(R.string.album_library_add)
+                binding.statusAction.setOnClickListener { searches.browse(::open) }
+            } else {
+                binding.statusAction.setText(R.string.manual_album_create)
+                binding.statusAction.setOnClickListener { binding.addAlbum.performClick() }
+            }
         } else {
             binding.statusAction.setText(R.string.refresh)
             binding.statusAction.setOnClickListener { load(offset) }
