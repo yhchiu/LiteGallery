@@ -301,10 +301,19 @@ class FolderViewActivity : AppCompatActivity() {
                 return
             }
         }
-        synchronizeMediaIndexInBackground()
+        if (!grid.trashBusy) synchronizeMediaIndexInBackground()
     }
 
-    private fun discardSource() {
+    private fun afterBatchTrash(changed: Boolean) {
+        if (changed) setResult(RESULT_OK, Intent().putExtra(MediaViewerActivity.RESULT_MEDIA_CHANGED, true)
+            .putExtra(MediaViewerActivity.RESULT_FOLDER_PATH, folderPath))
+        if (LocalMediaAccess.scope(this) != localAccess || localAccess?.mustRefresh != false) return
+        val anchor = FavoriteAnchor.capture(binding.recyclerView, grid)
+        discardSource(clearMetadata = false)
+        loadMediaItems(afterTrash = true, anchor = anchor)
+    }
+
+    private fun discardSource(clearMetadata: Boolean = true) {
         positions?.changingDisplay(invalidateSource = true)
         binding.recyclerView.visibility = View.GONE
         ++displayGeneration
@@ -318,7 +327,7 @@ class FolderViewActivity : AppCompatActivity() {
         mediaItems = emptyList()
         unfilteredMediaItems = emptyList()
         FolderMediaRepository.invalidate(folderPath)
-        MediaMetadataCache.clear()
+        if (clearMetadata) MediaMetadataCache.clear()
         clearDisplayedItems()
     }
 
@@ -461,7 +470,7 @@ class FolderViewActivity : AppCompatActivity() {
         )
         if (!MediaSourceRegistry.isManaged(folderPath)) {
             if (folderPath.startsWith('/')) grid.enableFavorites(this)
-            grid.enableSelection(this, ::openMediaViewer, ::selectionScope)
+            grid.enableSelection(this, ::openMediaViewer, ::selectionScope, afterTrash = ::afterBatchTrash)
         }
         grid.updateLayoutManager(currentViewMode)
     }
@@ -1118,7 +1127,9 @@ class FolderViewActivity : AppCompatActivity() {
 
     private fun loadMediaItems(
         showBlockingLoading: Boolean = true,
-        fromSwipeRefresh: Boolean = false
+        fromSwipeRefresh: Boolean = false,
+        afterTrash: Boolean = false,
+        anchor: FavoriteAnchor? = null
     ) {
         if (isLoadingMediaItems) {
             if (fromSwipeRefresh) {
@@ -1159,7 +1170,7 @@ class FolderViewActivity : AppCompatActivity() {
 
                 metadataRequests.clear()
 
-                if (fromSwipeRefresh && !MediaSourceRegistry.isManaged(folderPath)) {
+                if ((fromSwipeRefresh || afterTrash) && !MediaSourceRegistry.isManaged(folderPath)) {
                     mediaScanner.synchronizeMediaIndexIfNeeded()
                 }
                 
@@ -1226,6 +1237,7 @@ class FolderViewActivity : AppCompatActivity() {
                                         unfilteredMediaItems = loadedSkeletons
                                         mediaItems = displayResult.sortedMediaItems
                                         submitDisplayResult(displayResult, bypassDiff = true)
+                                        anchor?.restore(binding.recyclerView, grid)
                                     }
                                     cacheCurrentFolderMedia(mediaItems, isComplete = currentSearchQuery == null,
                                         stamp = event.stamp)

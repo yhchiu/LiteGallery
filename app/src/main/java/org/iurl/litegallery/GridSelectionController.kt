@@ -29,7 +29,8 @@ internal class GridSelectionController(
     private val grid: MediaGridPresenter,
     private val open: (MediaItemSkeleton, Int) -> Unit,
     private val snapshot: () -> SelectionScope?,
-    private val collectionChanged: (() -> Unit)?
+    private val collectionChanged: (() -> Unit)?,
+    afterTrash: (changed: Boolean) -> Unit
 ) : View.OnLongClickListener, View.OnClickListener, RecyclerView.OnChildAttachStateChangeListener,
     DefaultLifecycleObserver {
 
@@ -39,6 +40,13 @@ internal class GridSelectionController(
     private var refreshEnabled = false
     private var work: Job? = null
     private var confirmation: AlertDialog? = null
+    private val trash = if (Build.VERSION.SDK_INT >= 30) GridTrashController(owner) {
+        work = null
+        finish()
+        afterTrash(it)
+    } else null
+    val trashBusy get() = trash?.busy == true
+
     private val back = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() = finish()
     }
@@ -52,6 +60,10 @@ internal class GridSelectionController(
                 when (item.itemId) {
                     R.id.action_add_favorites, R.id.action_remove_favorites -> {
                         confirmFavorites(state, item.itemId == R.id.action_add_favorites)
+                        return@setOnMenuItemClickListener true
+                    }
+                    R.id.action_trash_selection -> {
+                        inspectTrash(state)
                         return@setOnMenuItemClickListener true
                     }
                     R.id.action_share_selection -> {
@@ -116,7 +128,7 @@ internal class GridSelectionController(
             scope.publishedRevision == MediaIndexDatabase.getInstance(owner).publishedRevision.get()
 
     private fun start(index: Int?, bound: Any? = null) {
-        val scope = if (grid.canSelect && list.isShown && !list.hasPendingAdapterUpdates()) snapshot() else null
+        val scope = if (!trashBusy && grid.canSelect && list.isShown && !list.hasPendingAdapterUpdates()) snapshot() else null
         if (scope == null || scope.items.isEmpty()) {
             Toast.makeText(owner, R.string.media_selection_loading, Toast.LENGTH_SHORT).show()
             return
@@ -186,9 +198,63 @@ internal class GridSelectionController(
             isVisible = canFavorite
             isEnabled = state.count > 0
         }
+        toolbar.menu.findItem(R.id.action_trash_selection).apply {
+            isVisible = canFavorite && trash != null
+            isEnabled = state.count > 0
+        }
         toolbar.menu.findItem(R.id.action_share_selection).isEnabled = state.count > 0
         toolbar.menu.findItem(R.id.action_select_all).isEnabled = !state.isAllSelected
         toolbar.menu.findItem(R.id.action_clear_selection).isEnabled = state.count > 0
+    }
+
+    private fun inspectTrash(state: MediaSelection) {
+        val controller = trash ?: return
+        if (state.count == 0 || confirmation != null || controller.busy) return
+        val total = state.count
+        val rounds = (total - 1) / MediaTrashExecutor.LIMIT + 1
+        toolbar.menu.setGroupEnabled(0, false)
+        toolbar.navigationContentDescription = owner.getString(R.string.cancel)
+        toolbar.subtitle = owner.getString(R.string.batch_favorites_progress, 0, total)
+        work = owner.lifecycleScope.launch {
+            try {
+                val source = controller.inspect(state) { checked ->
+                    withContext(Dispatchers.Main.immediate) {
+                        if (selection === state) {
+                            toolbar.subtitle = owner.getString(R.string.batch_favorites_progress, checked, total)
+                        }
+                    }
+                }
+                if (selection !== state || current() !== state ||
+                    !owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@launch
+                confirmation = MaterialAlertDialogBuilder(owner)
+                    .setTitle(R.string.move_to_trash)
+                    .setMessage(owner.getString(R.string.batch_trash_confirm, total, rounds))
+                    .setNegativeButton(R.string.cancel, null)
+                    .setPositiveButton(R.string.move_to_trash) { _, _ ->
+                        if (selection === state && current() === state && !controller.busy) {
+                            toolbar.menu.setGroupEnabled(0, false)
+                            toolbar.navigationContentDescription = owner.getString(R.string.cancel)
+                            work = owner.lifecycleScope.launch {
+                                controller.execute(state, source) { moved ->
+                                    toolbar.subtitle = owner.getString(R.string.batch_trash_progress,
+                                        moved / MediaTrashExecutor.LIMIT + 1, rounds)
+                                }
+                            }
+                        }
+                    }
+                    .setOnDismissListener { confirmation = null }
+                    .show()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                Toast.makeText(owner, R.string.batch_trash_unavailable, Toast.LENGTH_LONG).show()
+            } finally {
+                if (selection === state && !controller.busy) {
+                    toolbar.navigationContentDescription = owner.getString(R.string.close)
+                    updateSummary(state)
+                }
+            }
+        }
     }
 
     private fun confirmFavorites(state: MediaSelection, add: Boolean) {

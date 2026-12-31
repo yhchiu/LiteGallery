@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.provider.MediaStore
 import android.provider.MediaStore.MediaColumns
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.withLock
 import java.util.UUID
@@ -61,8 +62,9 @@ internal class MediaTrashExecutor(context: Context) {
     private suspend fun checkCurrent(session: Session) {
         val stamp = session.original
         val stored = checkNotNull(db.mediaIndexDao().getSyncState(stamp.volumeName))
+        val current = index.readMediaStoreCheckpoint()
         check(stored.version == stamp.version && stored.generation == stamp.generation)
-        check(index.readMediaStoreCheckpoint() == stamp.copy(generation = session.generation))
+        check(current == stamp.copy(generation = session.generation))
         check(session.published == index.publishedRevision && session.favorites == db.favoriteRevision.get())
     }
 
@@ -111,20 +113,70 @@ internal class MediaTrashExecutor(context: Context) {
     }
 
     /** Even RESULT_OK is only a signal to query. A denied second batch must never issue a third. */
-    suspend fun settle(batch: TrashBatch, approved: Boolean, session: Session?): Outcome =
+    suspend fun settle(batch: TrashBatch, approved: Boolean, session: Session?): Outcome {
+        val stamp = index.readMediaStoreCheckpoint()
+        check(stamp.reusable && stamp.version == batch.source)
+        val more = approved && session != null && batch.previous + batch.keys.size < batch.total
+        val stable = more && awaitStableGeneration(stamp)
+        val observed = readBack(batch)
+        val after = index.readMediaStoreCheckpoint()
+        check(after.reusable && after.version == batch.source)
         FavoriteEdits.writer.withLock {
-            val stamp = index.readMediaStoreCheckpoint()
-            check(stamp.reusable && stamp.version == batch.source)
-            val observed = readBack(batch)
-            val after = index.readMediaStoreCheckpoint()
-            check(after.reusable && after.version == batch.source)
             if (journal.settleTrashBatch(batch.request, observed.mapValues { it.value.trashed })) {
                 if (session != null) session.favorites++
             }
-            val outcome = summarize(batch, approved, observed, after.generation)
-            if (outcome.nextGeneration != null && session != null) session.generation = outcome.nextGeneration
-            outcome
         }
+        // A provider that cannot return a delta must not prevent settlement of this batch.
+        val verified = stable && observed.size == batch.keys.size && observed.values.all { it.trashed } &&
+            try {
+                onlyRequestedChanges(batch) && index.readMediaStoreCheckpoint() == after
+            } catch (_: RuntimeException) {
+                false
+            }
+        val outcome = summarize(batch, approved, observed, after.generation, verified)
+        if (BuildConfig.DEBUG) android.util.Log.d("BatchTrash", "approved=$approved result=$outcome " +
+            "delta=${after.generation - batch.generation}")
+        if (outcome.nextGeneration != null && session != null) session.generation = outcome.nextGeneration
+        return outcome
+    }
+
+    // MediaProvider may commit the move, return RESULT_OK and then publish several more
+    // generations while it rescans the same files. Only wait between confirmed batches.
+    private suspend fun awaitStableGeneration(start: MediaIndexRepository.MediaStoreCheckpoint): Boolean {
+        var previous = start
+        var quiet = 0
+        repeat(12) {
+            delay(150)
+            val next = index.readMediaStoreCheckpoint()
+            if (!next.reusable || next.version != start.version) return false
+            quiet = if (next == previous) quiet + 1 else 0
+            if (quiet >= 2) return true
+            previous = next
+        }
+        return false
+    }
+
+    /** Check the provider delta, including pending and trashed files. Never enumerate the library. */
+    private fun onlyRequestedChanges(batch: TrashBatch): Boolean {
+        val remaining = batch.keys.associateBy { it.mediaStoreId }.toMutableMap()
+        val args = Bundle().apply {
+            putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE)
+            putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE)
+            putString(ContentResolver.QUERY_ARG_SQL_SELECTION, MediaColumns.GENERATION_MODIFIED + " > ?")
+            putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, arrayOf(batch.generation.toString()))
+            putInt(ContentResolver.QUERY_ARG_LIMIT, batch.keys.size + 1)
+        }
+        val columns = arrayOf(MediaColumns._ID, MediaColumns.GENERATION_ADDED, MediaColumns.IS_TRASHED)
+        val files = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val cursor = app.contentResolver.query(files, columns, args, null) ?: return false
+        cursor.use {
+            while (it.moveToNext()) {
+                val key = remaining.remove(it.getLong(0)) ?: return false
+                if (it.getLong(1) != key.generationAdded || it.getInt(2) != 1) return false
+            }
+        }
+        return remaining.isEmpty()
+    }
 
     data class Observed(val trashed: Boolean, val modified: Long)
 
@@ -163,17 +215,16 @@ internal class MediaTrashExecutor(context: Context) {
         } else MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
 
         fun summarize(
-            batch: TrashBatch, approved: Boolean, observed: Map<FavoriteIdentity, Observed>, generation: Long
+            batch: TrashBatch, approved: Boolean, observed: Map<FavoriteIdentity, Observed>,
+            generation: Long, onlyRequestedChanges: Boolean
         ): Outcome {
             val rows = batch.keys.mapNotNull(observed::get)
             val moved = rows.count { it.trashed }
             val remaining = batch.total - batch.previous - batch.keys.size
-            // Never authorize another request across an unexplained generation gap.
-            val delta = generation - batch.generation
-            val attributed = delta in 1..rows.size.toLong() &&
-                rows.all { it.modified > batch.generation && it.modified <= generation } &&
-                rows.map { it.modified }.distinct().size.toLong() == delta
-            val next = generation.takeIf { approved && moved == batch.keys.size && attributed }
+            val attributed = onlyRequestedChanges && rows.all {
+                it.modified > batch.generation && it.modified <= generation
+            }
+            val next = generation.takeIf { approved && remaining > 0 && moved == batch.keys.size && attributed }
             return Outcome(batch.previous + moved, rows.size - moved, batch.keys.size - rows.size, remaining, next)
         }
     }

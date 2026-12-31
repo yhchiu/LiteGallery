@@ -115,6 +115,10 @@
     <string name="media_share_preparing">正在核对所选项目…</string>
     <string name="media_share_too_large">分享数据过大，请减少选择数量。</string>
     <string name="media_share_failed">无法分享全部所选项目，请检查权限并刷新相册。</string>
+    <string name="batch_trash_confirm">将选择的 %1$d 项移至系统垃圾桶？Android 最多会要求确认 %2$d 次。到期前可以从垃圾桶还原。中途停止时，已移入的项目仍会留在垃圾桶。</string>
+    <string name="batch_trash_progress">第 %1$d／%2$d 批</string>
+    <string name="batch_trash_result">在垃圾桶 %1$d 项，未移入 %2$d 项，待核对 %3$d 项，未开始 %4$d 项</string>
+    <string name="batch_trash_unavailable">无法核对全部项目。请确认权限，刷新后再选择。</string>
     <string name="batch_favorites_confirm">要处理已选的 %1$d 项吗？每批最多 %2$d 项。无法核对的项目会跳过，取消时保留已完成的批次。</string>
     <string name="batch_favorites_progress">已核对 %1$d／%2$d 项</string>
     <string name="batch_favorites_result">已更改 %1$d 项，已符合 %2$d 项，跳过 %3$d 项，未处理 %4$d 项</string>

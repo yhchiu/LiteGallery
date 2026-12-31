@@ -162,7 +162,7 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
                 favorites = collection
                 val scope = LocalMediaAccess.scope(this)
                 accessScope = scope
-                if (scope.mustRefresh) null else {
+                if (scope.mustRefresh || savedInstanceState?.getBoolean("awaiting_trash") == true) null else {
                     val startedAt = SystemClock.elapsedRealtime()
                     val pages = favoritePages(collection).buffer(1).produceIn(lifecycleScope)
                     InitialSearch(null, scope, startedAt, pages)
@@ -222,7 +222,11 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
                 loadSearchResults(appliedSearchQuery, true, true)
             }
         }
-        if (favorites != null) {
+        if (favorites != null && grid.trashBusy) {
+            // Do not recover a previous process's journal while Android still owns the request.
+            initial?.pages?.cancel()
+            binding.progressBar.visibility = View.VISIBLE
+        } else if (favorites != null) {
             loadSearchResults(null, true, true, initial)
         } else if (hasAnySearchInput()) {
             submitGlobalSearch(scrollToTop = true, initial = initial)
@@ -234,6 +238,7 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
+        if (grid.trashBusy) outState.putBoolean("awaiting_trash", true)
         outState.putString("sort", currentSortOrder)
         outState.putString("group", currentGroupBy.preferenceValue)
         outState.putString(EXTRA_NAME_QUERY, currentSearchName)
@@ -269,6 +274,7 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
         val previous = accessScope
         val scope = LocalMediaAccess.scope(this)
         accessScope = scope
+        if (grid.trashBusy && !volumesChanged && previous == scope && !scope.mustRefresh) return
         val collection = favorites
         if (collection != null) {
             if (volumesChanged || previous != null && previous != scope) {
@@ -443,10 +449,10 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
         if (favorites != null) {
             val reload = { loadSearchResults(null, true) }
             grid.enableFavorites(this, collectionCurrent = { favorites?.unchanged() == true }, collectionChanged = reload)
-            grid.enableSelection(this, ::openMediaViewer, ::selectionScope, reload)
+            grid.enableSelection(this, ::openMediaViewer, ::selectionScope, reload, ::afterBatchTrash)
         } else {
             grid.enableFavorites(this)
-            grid.enableSelection(this, ::openMediaViewer, ::selectionScope)
+            grid.enableSelection(this, ::openMediaViewer, ::selectionScope, afterTrash = ::afterBatchTrash)
         }
         grid.updateLayoutManager(currentViewMode)
     }
@@ -650,11 +656,21 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
     private fun hasAnySearchInput(): Boolean =
         currentSearchName.isNotBlank() || currentSearchFilters.hasFilters
 
+    private fun afterBatchTrash(changed: Boolean) {
+        if (changed) setResult(RESULT_OK, Intent().putExtra(MediaViewerActivity.RESULT_MEDIA_CHANGED, true))
+        if (LocalMediaAccess.scope(this) != accessScope || accessScope?.mustRefresh != false) return
+        indexedMediaTotalCount = 0
+        if (favorites != null || appliedSearchQuery != null) {
+            loadSearchResults(appliedSearchQuery, showBlockingLoading = true, afterTrash = true)
+        }
+    }
+
     private fun loadSearchResults(
         query: MediaSearchQuery?,
         showBlockingLoading: Boolean,
         scrollToTop: Boolean = false,
-        initial: InitialSearch? = null
+        initial: InitialSearch? = null,
+        afterTrash: Boolean = false
     ) {
         resumeCheck?.cancel()
         val generation = ++displayGeneration
@@ -664,7 +680,7 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
         val collection = favorites?.let {
             if (prepared != null) it else FavoriteResults(applicationContext).also { source -> favorites = source }
         }
-        val anchor = if (collection != null && !scrollToTop) FavoriteAnchor.capture(binding.recyclerView, grid) else null
+        val anchor = if ((collection != null || afterTrash) && !scrollToTop) FavoriteAnchor.capture(binding.recyclerView, grid) else null
         val startedAt = prepared?.startedAt ?: SystemClock.elapsedRealtime()
         // One monotonic timestamp also identifies the run. Never reuse it on edits or retries.
         val homeStart = if (BuildConfig.DEBUG) intent.getLongExtra(DEBUG_HOME_START, 0L) else 0L

@@ -115,6 +115,10 @@
     <string name="media_share_preparing">正在核對選取項目…</string>
     <string name="media_share_too_large">分享資料過大，請減少選取數量。</string>
     <string name="media_share_failed">無法分享全部選取項目，請確認權限並重新整理相簿。</string>
+    <string name="batch_trash_confirm">將選取的 %1$d 項移至系統垃圾桶？Android 最多會要求確認 %2$d 次。到期前可從垃圾桶還原。中途停止時，已移入的項目仍會留在垃圾桶。</string>
+    <string name="batch_trash_progress">第 %1$d／%2$d 批</string>
+    <string name="batch_trash_result">在垃圾桶 %1$d 項，未移入 %2$d 項，待核對 %3$d 項，未開始 %4$d 項</string>
+    <string name="batch_trash_unavailable">無法核對全部項目。請確認權限，重新整理後再選取。</string>
     <string name="batch_favorites_confirm">要處理已選的 %1$d 項嗎？每批最多 %2$d 項。無法核對的項目會略過，取消時保留已完成的批次。</string>
     <string name="batch_favorites_progress">已核對 %1$d／%2$d 項</string>
     <string name="batch_favorites_result">已變更 %1$d 項，原已符合 %2$d 項，略過 %3$d 項，未處理 %4$d 項</string>

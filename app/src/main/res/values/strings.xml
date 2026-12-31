@@ -115,6 +115,10 @@
     <string name="media_share_preparing">Checking selected items…</string>
     <string name="media_share_too_large">This selection is too large to share. Select fewer items.</string>
     <string name="media_share_failed">Could not share all selected items. Check access and refresh the album.</string>
+    <string name="batch_trash_confirm">Move %1$d selected items to the system trash? Android may ask for confirmation up to %2$d times. You can restore items from Trash before they expire. Stopping keeps completed batches in Trash.</string>
+    <string name="batch_trash_progress">Batch %1$d of %2$d</string>
+    <string name="batch_trash_result">In Trash %1$d · Unchanged %2$d · Unverified %3$d · Not started %4$d</string>
+    <string name="batch_trash_unavailable">Could not verify all items. Check access, refresh, then select again.</string>
     <string name="batch_favorites_confirm">Apply to %1$d selected items in batches of up to %2$d? Unverified items will be skipped. Cancelling keeps completed batches.</string>
     <string name="batch_favorites_progress">Checked %1$d of %2$d</string>
     <string name="batch_favorites_result">Changed %1$d · Already set %2$d · Skipped %3$d · Unprocessed %4$d</string>

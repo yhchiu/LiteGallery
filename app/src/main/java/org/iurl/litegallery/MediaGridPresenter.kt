@@ -26,15 +26,17 @@ internal class MediaGridPresenter(
     private var favorites: GridFavorites? = null
     private var selection: GridSelectionController? = null
     private var committed = false
+    val trashBusy get() = selection?.trashBusy == true
     internal val canSelect get() = committed && !deferFastScrollerUntilFinalLoad && dragRange == 0
 
     fun enableSelection(
         owner: androidx.appcompat.app.AppCompatActivity,
         open: (MediaItemSkeleton, Int) -> Unit,
         snapshot: () -> SelectionScope?,
-        collectionChanged: (() -> Unit)? = null
+        collectionChanged: (() -> Unit)? = null,
+        afterTrash: (changed: Boolean) -> Unit
     ) {
-        selection = GridSelectionController(owner, binding, this, open, snapshot, collectionChanged)
+        selection = GridSelectionController(owner, binding, this, open, snapshot, collectionChanged, afterTrash)
         mediaAdapter.selection = selection
         groupedMediaAdapter.selection = selection
     }

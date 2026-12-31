@@ -84,15 +84,16 @@ class MediaChangeCoordinatorTest {
         assertEquals(100, restored.previous)
         val observed = mapOf(photo to MediaTrashExecutor.Observed(true, 451),
             video to MediaTrashExecutor.Observed(true, 452))
-        val ok = MediaTrashExecutor.summarize(restored, true, observed, 452)
+        val ok = MediaTrashExecutor.summarize(restored, true, observed, 452, true)
         assertEquals(MediaTrashExecutor.Outcome(102, 0, 0, 2, 452), ok)
-        assertNull(MediaTrashExecutor.summarize(restored, true, observed, 453).nextGeneration)
-        assertNull(MediaTrashExecutor.summarize(restored, true, observed, 450).nextGeneration)
-        assertNull(MediaTrashExecutor.summarize(restored, false, observed, 452).nextGeneration)
+        assertEquals(653L, MediaTrashExecutor.summarize(restored, true, observed, 653, true).nextGeneration)
+        assertNull(MediaTrashExecutor.summarize(restored, true, observed, 453, false).nextGeneration)
+        assertNull(MediaTrashExecutor.summarize(restored, true, observed, 450, true).nextGeneration)
+        assertNull(MediaTrashExecutor.summarize(restored, false, observed, 452, true).nextGeneration)
         assertEquals(MediaTrashExecutor.Outcome(101, 0, 1, 2),
-            MediaTrashExecutor.summarize(restored, true, observed - photo, 452))
+            MediaTrashExecutor.summarize(restored, true, observed - photo, 452, true))
         assertEquals(MediaTrashExecutor.Outcome(101, 1, 0, 2),
-            MediaTrashExecutor.summarize(restored, true, observed + (photo to MediaTrashExecutor.Observed(false, 451)), 452))
+            MediaTrashExecutor.summarize(restored, true, observed + (photo to MediaTrashExecutor.Observed(false, 451)), 452, true))
         assertThrows(IllegalArgumentException::class.java) {
             TrashBatch("token", listOf(photo, photo), LocalMediaAccess.MEDIA, 450, 2, 0)
         }
