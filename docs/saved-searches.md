@@ -2,7 +2,7 @@
 
 2026-12-31 ・ [階段計畫](plans/2026-12-28-05-smart-and-virtual-albums.md) ・ [版本對照](plans/performance-validation-backlog.md) ・ [原搜尋驗收](search-performance.md)
 
-[05B2 智慧相簿](smart-albums.md)已接上原有規則。下方建置及測試數字保留 05B1 交付時的版本。
+[05B2 智慧相簿](smart-albums.md)已接上原有規則。[05D 手動相簿](manual-albums.md)採用 Room v11，請依[05E 報告](phase05-performance.md)查看最新量測。下方建置及測試數字保留 05B1 交付時的版本。
 
 ## 如何使用
 
@@ -61,4 +61,4 @@ adb shell pm grant "$pkg" android.permission.READ_MEDIA_VIDEO
 ## 未結項目與回退
 
 - 這批功能測試與編譯共用主機。冷啟動、首次索引、捲動 P95、十萬筆常見搜尋首批 200 ms、0／10／100 筆規則的閒置與開啟成本，仍按[版本矩陣](plans/performance-validation-backlog.md)驗收。實體抽卡、同名資料夾重建、多儲存區與十萬筆 v9 原地升級另驗。
-- 僅在手動相簿 05D 實作時增加成員表。若須停用已儲存搜尋，保留 Room v10、遷移與規則列，關閉三處選單入口及後續新增的「我的相簿」入口。**不要用 v9 APK 覆蓋 v10 資料庫，也不要清空使用者資料。** 版本對照還原獨立的升級前映像。
+- 手動相簿已在 05D 增加成員表。停用捷徑時保留 Room v11、遷移、規則列及成員，仍可執行已儲存搜尋。**不要將舊 APK 覆蓋在新版資料庫上，也不要清空使用者資料。** 版本對照還原獨立的升級前映像。
