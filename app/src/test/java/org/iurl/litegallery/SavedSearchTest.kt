@@ -4,6 +4,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.iurl.litegallery.SavedSearchStore.Result
 import org.junit.Assert.assertEquals
@@ -128,6 +129,69 @@ class SavedSearchTest {
                 assertEquals(Result.Stale, store.save(row.name, plain, row))
                 assertEquals(row, dao.get(1))
                 assertEquals(1, dao.delete(1, 1))
+            }
+        }
+    }
+
+    @Test fun albumIsOneRuleAndStaleChangesCannotDetachOrReplaceIt() {
+        withDb { db ->
+            runBlocking {
+                val dao = db.savedSearchDao()
+                val store = SavedSearchStore(db)
+                val original = (store.save("Trip", plain) as Result.Saved).row
+                check(dao.albums(2, 0).first().isEmpty())
+                assertTrue(store.setAlbum(original, true))
+                val pinned = dao.albums(2, 0).first().single()
+                assertEquals(original.copy(showAsAlbum = true, updatedAt = pinned.updatedAt), pinned)
+                assertTrue(pinned.updatedAt > original.updatedAt)
+                assertEquals(Result.Stale, store.save("Trip", plain, original))
+                val renamed = (store.rename(pinned, "Mountain") as Result.Saved).row
+                check(!store.setAlbum(pinned, false))
+                val edited = (store.save("Mountain", plain.copy(nameQuery = "Lake"), renamed) as Result.Saved).row
+                assertEquals(edited, dao.albums(1, 0).first().single())
+                assertEquals("Lake", edited.decode()?.nameQuery)
+                assertTrue(store.setAlbum(edited, false))
+                check(dao.albums(2, 0).first().isEmpty())
+                val hidden = checkNotNull(dao.get(original.id))
+                assertEquals(edited.definitionJson, hidden.definitionJson)
+                assertTrue(store.setAlbum(hidden, true))
+                val visible = dao.albums(1, 0).first().single()
+                assertEquals(1, dao.delete(visible.id, visible.updatedAt))
+                check(dao.albums(2, 0).first().isEmpty() && dao.labels().isEmpty())
+                assertEquals(0L, db.publishedRevision.get())
+                assertEquals(0L, db.favoriteRevision.get())
+            }
+        }
+    }
+
+    @Test fun albumPagesAreStableOnTiesAndDoNotIncludeOtherSearches() {
+        withDb { db ->
+            runBlocking {
+                val dao = db.savedSearchDao()
+                val json = SavedSearchCodec.encode(plain)
+                for (id in 1L..101L) {
+                    dao.insert(SavedSearch(id, "album$id", 1, json, showAsAlbum = id != 2L,
+                        rank = if (id == 1L) -1 else 0, updatedAt = 5))
+                }
+                val ids = (0..3).flatMap { page -> dao.albums(32, page * 32).first().map { it.id } }
+                assertEquals(listOf(1L) + (101L downTo 3L), ids)
+                check(dao.albums(1, 100).first().isEmpty())
+            }
+        }
+    }
+
+    @Test fun unpinUnsupportedRuleWithoutChangingItsRawData() {
+        withDb { db ->
+            runBlocking {
+                val dao = db.savedSearchDao()
+                val store = SavedSearchStore(db)
+                val row = SavedSearch(1, "future", 99, "unknown", showAsAlbum = true, updatedAt = 1)
+                dao.insert(row)
+                assertTrue(store.setAlbum(row, false))
+                val hidden = checkNotNull(dao.get(row.id))
+                assertEquals(row.copy(showAsAlbum = false, updatedAt = hidden.updatedAt), hidden)
+                check(!store.setAlbum(hidden, true))
+                assertEquals(hidden, dao.get(row.id))
             }
         }
     }
