@@ -153,8 +153,10 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
         loadViewModePreference()
         loadSortOrderPreference()
         loadGroupByPreference()
-        savedInstanceState?.getString("sort")?.let { currentSortOrder = parseSortOrderPreference(it) }
-        savedInstanceState?.getString("group")?.let { currentGroupBy = FolderGroupBy.fromPreference(it) }
+        (savedInstanceState?.getString("sort") ?: intent.getStringExtra(EXTRA_SAVED_SORT))
+            ?.let { currentSortOrder = parseSortOrderPreference(it) }
+        (savedInstanceState?.getString("group") ?: intent.getStringExtra(EXTRA_SAVED_GROUP))
+            ?.let { currentGroupBy = FolderGroupBy.fromPreference(it) }
 
         val initial = when {
             intent.getBooleanExtra(EXTRA_FAVORITES, false) -> {
@@ -353,6 +355,12 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
             updateSortIndicator()
             return true
         }
+        menu.add(Menu.NONE, R.id.action_save_search, Menu.NONE, R.string.save_search)
+            .setOnMenuItemClickListener {
+                SavedSearchUi(this).save(currentSearchName, currentSearchFilters, appliedSearchKey,
+                    currentSortOrder, currentGroupBy, suggestedName = intent.getStringExtra(EXTRA_SAVED_TITLE))
+                true
+            }
         setupSearchMenuItem(searchMenuItem)
         updateSortIndicator()
         if (hasAnySearchInput()) {
@@ -1102,38 +1110,16 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
         }
     }
 
-    private fun sortOrderLabel(sortOrder: String = currentSortOrder): String {
-        return when (sortOrder) {
-            "date_desc" -> getString(R.string.folder_sort_chip_date_desc)
-            "date_asc" -> getString(R.string.folder_sort_chip_date_asc)
-            "name_asc" -> getString(R.string.folder_sort_chip_name_asc)
-            "name_desc" -> getString(R.string.folder_sort_chip_name_desc)
-            "size_desc" -> getString(R.string.folder_sort_chip_size_desc)
-            "size_asc" -> getString(R.string.folder_sort_chip_size_asc)
-            else -> getString(R.string.folder_sort_chip_date_desc)
-        }
-    }
-
     private fun updateSortIndicator() {
-        val label = sortOrderLabel()
+        val label = sortOrderLabel(currentSortOrder)
         val description = getString(R.string.folder_sort_content_description, label)
         binding.sortStatusChip.text = label
         binding.sortStatusChip.contentDescription = description
         sortMenuItem?.title = description
     }
 
-    private fun groupByLabel(groupBy: FolderGroupBy = currentGroupBy): String {
-        return when (groupBy) {
-            FolderGroupBy.NONE -> getString(R.string.group_none)
-            FolderGroupBy.DATE -> getString(R.string.group_date)
-            FolderGroupBy.NAME -> getString(R.string.group_name)
-            FolderGroupBy.SIZE -> getString(R.string.group_size)
-            FolderGroupBy.TYPE -> getString(R.string.group_type)
-        }
-    }
-
     private fun updateGroupIndicator() {
-        val label = groupByLabel()
+        val label = groupByLabel(currentGroupBy)
         binding.groupStatusChip.text = getString(R.string.folder_group_chip_format, label)
         binding.groupStatusChip.contentDescription = getString(R.string.folder_group_content_description, label)
     }
@@ -1231,6 +1217,17 @@ class GlobalSearchResultsActivity : AppCompatActivity() {
             context, nameQuery, SearchFilterState(typeFilter, dateRange, sizeRangeBytes, details),
             indexedMediaTotalCount
         )
+
+        private const val EXTRA_SAVED_SORT = "saved_sort"
+        private const val EXTRA_SAVED_GROUP = "saved_group"
+        private const val EXTRA_SAVED_TITLE = "saved_title"
+
+        internal fun savedIntent(
+            context: Context, title: String, rule: SavedSearchDefinition, total: Int
+        ): Intent = createIntent(context, rule.nameQuery, rule.filters, total)
+            .putExtra(EXTRA_SAVED_SORT, rule.sort)
+            .putExtra(EXTRA_SAVED_GROUP, rule.group.preferenceValue)
+            .putExtra(EXTRA_SAVED_TITLE, title)
 
         internal fun createIntent(
             context: Context,

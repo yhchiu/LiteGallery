@@ -643,4 +643,27 @@
     <string name="favorites_unavailable">Favorites need Android 11 or later and a single primary storage volume.</string>
     <string name="favorites_permission">Allow access to photos or videos to use favorites. Selected items only is not supported.</string>
     <string name="favorites_retry">The library changed or is still loading. Try again.</string>
+
+    <string name="save_search">Save search</string>
+    <string name="saved_searches">Saved searches</string>
+    <string name="saved_search_empty">To save a search, open search results and choose Save search from the menu.</string>
+    <string name="saved_search_submit">Submit a name or apply a filter before saving.</string>
+    <string name="saved_search_title">Search name</string>
+    <string name="saved_search_invalid_name">Enter a name of 1 to %1$d characters on one line.</string>
+    <string name="saved_search_save">Save</string>
+    <string name="saved_search_open">Open</string>
+    <string name="saved_search_done">Search saved</string>
+    <string name="saved_search_deleted">Saved search deleted</string>
+    <string name="saved_search_error">Could not update or load this search. Try again.</string>
+    <string name="saved_search_stale">This search changed. Reopen it and try again.</string>
+    <string name="saved_search_exists">This name is already in use. Try a different name.</string>
+    <string name="saved_search_overwrite">Replace “%1$s” with these search conditions? Use a different name to keep both.</string>
+    <string name="saved_search_delete">Delete “%1$s”? Your photos, videos and favorites will be kept.</string>
+    <string name="saved_search_invalid">These conditions are damaged or unsupported. They have been kept without running the search.</string>
+    <string name="saved_search_unsupported">These conditions cannot be saved. Check the filters or shorten the file name pattern.</string>
+    <string name="saved_search_folder_missing">Folder unavailable</string>
+    <string name="saved_search_reassign">Choose folder</string>
+    <string name="saved_search_folder_help">Check media permissions and storage, or choose another indexed folder.</string>
+    <string name="saved_search_change_folder">Use this folder for “%1$s”?\n%2$s</string>
+    <string name="saved_search_dates">Fixed modification dates · %1$s (%2$s)</string>
 </resources>

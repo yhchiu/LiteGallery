@@ -269,6 +269,14 @@ class MainActivity : AppCompatActivity() {
                 startActivity(Intent(this, SettingsActivity::class.java))
                 true
             }
+            R.id.action_saved_searches -> {
+                SavedSearchUi(this).browse { row, rule ->
+                    folderViewLauncher.launch(GlobalSearchResultsActivity.savedIntent(
+                        this, row.name, rule, currentHomeIndexedMediaTotalCount
+                    ))
+                }
+                true
+            }
             R.id.action_favorites -> {
                 folderViewLauncher.launch(GlobalSearchResultsActivity.favoritesIntent(this))
                 true

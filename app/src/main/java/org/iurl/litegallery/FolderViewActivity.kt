@@ -337,6 +337,14 @@ class FolderViewActivity : AppCompatActivity() {
         sortMenuItem = menu.findItem(R.id.action_sort)
         searchMenuItem = menu.findItem(R.id.action_search)
         setupSearchMenuItem(searchMenuItem)
+        if (!MediaSourceRegistry.isManaged(folderPath)) {
+            menu.add(Menu.NONE, R.id.action_save_search, Menu.NONE, R.string.save_search)
+                .setOnMenuItemClickListener {
+                    SavedSearchUi(this).save(currentSearchName, currentSearchFilters, lastAppliedSearchKey,
+                        currentSortOrder, currentGroupBy, folder = folderPath)
+                    true
+                }
+        }
         if (positions != null) {
             menu.add(R.string.folder_position_clear).setOnMenuItemClickListener {
                 positions?.cancelRestore()
@@ -860,38 +868,16 @@ class FolderViewActivity : AppCompatActivity() {
         }
     }
 
-    private fun sortOrderLabel(sortOrder: String = currentSortOrder): String {
-        return when (sortOrder) {
-            "date_desc" -> getString(R.string.folder_sort_chip_date_desc)
-            "date_asc" -> getString(R.string.folder_sort_chip_date_asc)
-            "name_asc" -> getString(R.string.folder_sort_chip_name_asc)
-            "name_desc" -> getString(R.string.folder_sort_chip_name_desc)
-            "size_desc" -> getString(R.string.folder_sort_chip_size_desc)
-            "size_asc" -> getString(R.string.folder_sort_chip_size_asc)
-            else -> getString(R.string.folder_sort_chip_date_desc)
-        }
-    }
-
     private fun updateSortIndicator() {
-        val label = sortOrderLabel()
+        val label = sortOrderLabel(currentSortOrder)
         val description = getString(R.string.folder_sort_content_description, label)
         binding.sortStatusChip.text = label
         binding.sortStatusChip.contentDescription = description
         sortMenuItem?.title = description
     }
 
-    private fun groupByLabel(groupBy: FolderGroupBy = currentGroupBy): String {
-        return when (groupBy) {
-            FolderGroupBy.NONE -> getString(R.string.group_none)
-            FolderGroupBy.DATE -> getString(R.string.group_date)
-            FolderGroupBy.NAME -> getString(R.string.group_name)
-            FolderGroupBy.SIZE -> getString(R.string.group_size)
-            FolderGroupBy.TYPE -> getString(R.string.group_type)
-        }
-    }
-
     private fun updateGroupIndicator() {
-        val label = groupByLabel()
+        val label = groupByLabel(currentGroupBy)
         val chipText = getString(R.string.folder_group_chip_format, label)
         binding.groupStatusChip.text = chipText
         binding.groupStatusChip.contentDescription =

@@ -62,7 +62,7 @@ object SearchFilterUi {
             change(filters.withType(next))
         }
         chips.searchDateChip.setOnClickListener {
-            showDateRangeDialog(activity, current().dateRange) { range ->
+            showDateRangeDialog(activity, current().dateRange, current().dateZoneId) { range ->
                 change(current().copy(dateRange = range, dateZoneId = range?.let { ZoneId.systemDefault().id }))
             }
         }
@@ -132,10 +132,15 @@ object SearchFilterUi {
                 container.addView(this)
             }
         }
+        // Preserve a detached or inaccessible scope when editing another filter.
         val paths = folders?.map { it.path }.orEmpty()
-        val folder = if (paths.isNotEmpty()) choices(R.string.search_folder_scope,
-            listOf(activity.getString(R.string.search_all_folders)) + paths,
-            paths.indexOf(current.folderPath) + 1) else null
+        val unavailable = current.folderPath != null && current.folderPath !in paths
+        val folder = if (paths.isNotEmpty() || (folders != null && unavailable)) {
+            val labels = listOf(activity.getString(R.string.search_all_folders)) + paths
+            choices(R.string.search_folder_scope,
+                if (unavailable) labels + activity.getString(R.string.saved_search_folder_missing) else labels,
+                if (unavailable) labels.size else paths.indexOf(current.folderPath) + 1)
+        } else null
         val caption = label(R.string.search_extension)
         val extension = EditText(activity).apply {
             id = View.generateViewId()
@@ -173,7 +178,11 @@ object SearchFilterUi {
                 return@setOnClickListener
             }
             onApply(SearchDetails(
-                folderPath = if (folder == null) current.folderPath else paths.getOrNull(folder.selectedItemPosition - 1),
+                folderPath = when (val position = folder?.selectedItemPosition) {
+                    null -> current.folderPath
+                    0 -> null
+                    else -> paths.getOrNull(position - 1) ?: current.folderPath
+                },
                 extension = ext,
                 length = VideoLength.entries[length?.selectedItemPosition ?: 0],
                 minimumMegapixels = megapixels[pixels?.selectedItemPosition ?: 0],
@@ -210,6 +219,7 @@ object SearchFilterUi {
     fun showDateRangeDialog(
         activity: AppCompatActivity,
         currentRange: TimeRange?,
+        currentZoneId: String?,
         onRangeSelected: (TimeRange?) -> Unit
     ) {
         val zoneId = ZoneId.systemDefault()
@@ -245,7 +255,7 @@ object SearchFilterUi {
                     dialog.dismiss()
                 } else {
                     dialog.dismiss()
-                    showCustomDateRangePicker(activity, currentRange, onRangeSelected)
+                    showCustomDateRangePicker(activity, currentRange, currentZoneId, onRangeSelected)
                 }
             }
             .setNegativeButton(R.string.cancel, null)
@@ -311,6 +321,7 @@ object SearchFilterUi {
     private fun showCustomDateRangePicker(
         activity: AppCompatActivity,
         currentRange: TimeRange?,
+        currentZoneId: String?,
         onRangeSelected: (TimeRange?) -> Unit
     ) {
         val zoneId = ZoneId.systemDefault()
@@ -328,8 +339,9 @@ object SearchFilterUi {
         }
 
         currentRange?.let { range ->
-            startEditText.setText(SearchDateRangeConverter.localMsToInputDateText(range.startMsInclusive, zoneId))
-            endEditText.setText(SearchDateRangeConverter.localMsToInputDateText(range.endMsExclusive - 1L, zoneId))
+            val displayZone = currentZoneId?.let(ZoneId::of) ?: zoneId
+            startEditText.setText(SearchDateRangeConverter.localMsToInputDateText(range.startMsInclusive, displayZone))
+            endEditText.setText(SearchDateRangeConverter.localMsToInputDateText(range.endMsExclusive - 1L, displayZone))
         }
 
         val content = LinearLayout(activity).apply {

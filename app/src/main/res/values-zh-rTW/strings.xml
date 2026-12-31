@@ -643,4 +643,27 @@
     <string name="favorites_unavailable">收藏功能需要 Android 11 以上，且只能掛載單一主儲存區。</string>
     <string name="favorites_permission">請授予照片或影片的完整讀取權限。收藏暫不支援僅授權所選項目。</string>
     <string name="favorites_retry">媒體庫已變更或仍在載入，請重試。</string>
+
+    <string name="save_search">儲存搜尋條件</string>
+    <string name="saved_searches">已儲存搜尋</string>
+    <string name="saved_search_empty">在搜尋結果的選單選擇「儲存搜尋條件」，即可在這裡重新開啟。</string>
+    <string name="saved_search_submit">請先送出檔名搜尋或套用篩選條件。</string>
+    <string name="saved_search_title">搜尋名稱</string>
+    <string name="saved_search_invalid_name">請輸入 1 到 %1$d 個字元的單行名稱。</string>
+    <string name="saved_search_save">儲存</string>
+    <string name="saved_search_open">開啟</string>
+    <string name="saved_search_done">已儲存搜尋條件</string>
+    <string name="saved_search_deleted">已刪除搜尋條件</string>
+    <string name="saved_search_error">無法更新或讀取搜尋條件，請再試一次。</string>
+    <string name="saved_search_stale">搜尋條件已變更，請重新開啟後再試。</string>
+    <string name="saved_search_exists">此名稱已使用，請換個名稱。</string>
+    <string name="saved_search_overwrite">要覆寫「%1$s」的搜尋條件嗎？使用其他名稱即可保留兩份。</string>
+    <string name="saved_search_delete">要刪除「%1$s」嗎？照片、影片與最愛都會保留。</string>
+    <string name="saved_search_invalid">條件已損毀或版本不支援，已保留資料並停止套用。</string>
+    <string name="saved_search_unsupported">無法儲存這組條件，請檢查篩選條件或縮短檔名搜尋文字。</string>
+    <string name="saved_search_folder_missing">資料夾無法使用</string>
+    <string name="saved_search_reassign">重新指定資料夾</string>
+    <string name="saved_search_folder_help">請檢查媒體權限和儲存裝置，或重新指定已索引的資料夾。</string>
+    <string name="saved_search_change_folder">將「%1$s」的搜尋範圍改為這個資料夾嗎？\n%2$s</string>
+    <string name="saved_search_dates">固定修改日期 · %1$s（%2$s）</string>
 </resources>
