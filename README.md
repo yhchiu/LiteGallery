@@ -58,6 +58,8 @@ Share up to 100 verified items at once. If Android cannot verify every item or t
 
 On Android 11 and later, choose **Move to Trash** in the selection menu to move verified items on the primary volume to the system trash. Review the item count and the number of possible Android prompts. Each request covers at most 100 items. Declining a prompt stops the remaining requests. Earlier batches stay in **Trash Bin**, where you can restore them before they expire. If the library changes, refresh and select the remaining items again. See the [batch trash checks and limits](docs/media-trash.md).
 
+For a single local file handled by **App Trash**, LiteGallery saves the restore information before renaming the file in its original folder. Open Trash Bin to check an interrupted move. Automatic cleanup applies only to verified local files. Entries from older versions and documents need manual removal. If a storage device is unavailable, reconnect it before opening Trash Bin again. The [App Trash recovery notes](docs/private-trash.md) cover storage limits and database upgrades.
+
 ### Remember where you stopped
 On Android 11 or later, open **Settings → Display Settings → Remember position in each folder**. This is off by default. It works in indexed local folders on a single primary storage volume with full access to photos or videos. After you scroll and let the view settle, the app saves the first visible item when you leave. Touching the grid cancels a pending jump.
 

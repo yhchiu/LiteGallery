@@ -2,7 +2,7 @@
 
 2026-12-31, Asia/Taipei. Continue in Traditional Chinese with the user. This document is in English by request.
 
-**Follow-up after the original handoff.** The user chose to proceed with implementation and schedule longer validation by Git revision. Read the [revision matrix](performance-validation-backlog.md), [selection report](../media-selection.md) and [system trash report](../media-trash.md) first. Phase 04 includes selection, bounded sharing, batch favorites and system trash (04D1). The app-private trash path (04D2) still needs failure and recovery tests before any batch UI is enabled. Keep it separate from the Android consent flow. Use disposable media for all mutation tests. Run the exact 100,000-item regressions **before** adding trash fixtures, then discard the emulator overlay. Phase 03 and 04 performance acceptance remains open. An earlier bundle, APK or remote tracking branch can predate these commits. Check the latest code hash in the matrix before resuming.
+**Follow-up after the original handoff.** The user chose to proceed with implementation and schedule longer validation by Git revision. Read the [revision matrix](performance-validation-backlog.md), [selection report](../media-selection.md) and [system trash report](../media-trash.md) first. Phase 04 includes selection, bounded sharing, batch favorites and system trash (04D1). The [local App Trash report](../private-trash.md) covers single-file recovery (04D2a). Private batch actions remain off. Test real storage and interrupted moves before considering expansion. Keep this path separate from Android consent. **Never install the older app over a v3 trash database.** The old helper would drop the table on downgrade. Restore independent pre-upgrade snapshots, even though Room is still v9. Use disposable media for all mutation tests. Run the exact 100,000-item regressions **before** adding trash fixtures, then discard the emulator overlay. Phase 03 and 04 performance acceptance remains open. An earlier bundle, APK or remote tracking branch can predate these commits. Check the latest code hash in the matrix before resuming.
 
 ## Recover the correct checkout first
 
@@ -24,6 +24,7 @@ git log -4 --oneline
 git merge-base --is-ancestor 0de76e5 HEAD
 git merge-base --is-ancestor 8ac73c2 HEAD
 git merge-base --is-ancestor dc4bb73 HEAD
+git merge-base --is-ancestor f2f542c HEAD
 test -f docs/favorite-grid-performance.csv
 ```
 
@@ -38,6 +39,8 @@ If any ancestry check fails, locate the transferred checkout before changing cod
 | `4541429` | Phase 04 selection, verified sharing and batch favorites including follow-up safeguards |
 | `dc4bb73` | Phase 04D1 batch trash, including the MediaStore generation and activity recreation fixes. Compare against `4541429`. The intermediate commit `c1029ce` has no UI |
 | `d4453f3` | Same app as `dc4bb73`. Use this revision to rerun the device suite with the Favorites dialog matcher fix |
+| `f2f542c` | Phase 04D2a local App Trash journal, v1/v2 migration, restore and expiry safeguards. Compare with `d4453f3` on independent snapshots |
+| `69e0bed` | Same app as `f2f542c`. Use the updated MediaStore stability check for system trash device tests |
 
 ## Deferred Phase 03 acceptance, item 4C
 
