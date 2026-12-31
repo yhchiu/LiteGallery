@@ -4,7 +4,7 @@
 
 **Follow-up after the original handoff.** The user chose to proceed with implementation and schedule longer validation by Git revision. Read the [revision matrix](performance-validation-backlog.md), [selection report](../media-selection.md) and [system trash report](../media-trash.md) first. Phase 04 includes selection, bounded sharing, batch favorites and system trash (04D1). The [local App Trash report](../private-trash.md) covers single-file recovery (04D2a). Private batch actions remain off. Test real storage and interrupted moves before considering expansion. Keep this path separate from Android consent. **Never install the older app over a v3 trash database.** The old helper would drop the table on downgrade. Restore independent pre-upgrade snapshots. Room stayed at v9 through Phase 04. Use disposable media for all mutation tests. Run the exact 100,000-item regressions **before** adding trash fixtures, then discard the emulator overlay. Phase 03 and 04 performance acceptance remains open. An earlier bundle, APK or remote tracking branch can predate these commits. Check the latest code hash in the matrix before resuming.
 
-**Phase 05 update.** [Saved searches](../saved-searches.md) now use Room v10. The app can save and reopen local filters from the results screen or a folder. A date preset keeps its original interval and time zone. Do not install a v9 build over a v10 database. Recreate an independent pre-upgrade fixture for comparisons. The next implementation step is 05B2. Expose smart albums through a single on-demand library entry and the existing `showAsAlbum` flag. Keep the saved rule when removing a shortcut. Leave membership tables to 05D. Run the saved-search device cases on the 100,000-photo fixture with the permission change last. No performance gate was closed by these functional tests.
+**Phase 05 update.** [Saved searches](../saved-searches.md) now use Room v10. The app can save and reopen local filters from the results screen or a folder. A date preset keeps its original interval and time zone. Do not install a v9 build over a v10 database. Recreate an independent pre-upgrade fixture for comparisons. [Smart albums](../smart-albums.md) use the same row and the existing `showAsAlbum` flag. Observe a bounded page only while My albums is in the foreground. Removing a shortcut keeps the rule. Next implement 05C1, a large-file filter from the home storage tile. The current “> 100 MB” filter actually includes 100 MiB. Keep the inclusive byte boundary and fix its label when adding presets. Leave membership tables to 05D. Run the saved-search device cases on the 100,000-photo fixture with the permission change last. No performance gate was closed by these functional tests.
 
 ## Recover the correct checkout first
 
@@ -45,6 +45,8 @@ If any ancestry check fails, locate the transferred checkout before changing cod
 | `69e0bed` | Same app as `f2f542c`. Use the updated MediaStore stability check for system trash device tests |
 | `2859ae2` | Phase 05A, Room v10 and versioned search rules. Compare with `69e0bed` |
 | `b887450` | Phase 05B1, save, preview, reopen, edit, rename, delete and manage unavailable scopes. Compare with `2859ae2` |
+| `f6db4b3` | Phase 05B2, paged shortcut query and guarded visibility updates. Room remains v10 |
+| `9e116a2` | Phase 05B2, smart album library and device tests. Compare with `b887450` for the complete feature |
 
 ## Deferred Phase 03 acceptance, item 4C
 

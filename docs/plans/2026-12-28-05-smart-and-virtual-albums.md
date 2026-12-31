@@ -4,7 +4,7 @@
 
 **儲存條件與智慧相簿共用一份規則，手動虛擬相簿才記錄成員。** 先交付儲存搜尋、首頁捷徑、大檔和修改日期時間軸。手動相簿接在多選與檔案事件穩定後，不依賴批次改名。首版只支援已有本機索引的媒體，不新增背景更新、AI、全文引擎、遠端查詢、跨裝置同步、任意 SQL 或無限巢狀條件。
 
-**2026-12-31 進度**　[05A、05B1 已儲存搜尋](../saved-searches.md)已接入本機搜尋。下一步做 05B2 智慧相簿入口。手動相簿的資料表隨 05D 交付，先避免空表遷移及未使用的程式碼。
+**2026-12-31 進度**　[05A、05B1 已儲存搜尋](../saved-searches.md)已接入本機搜尋。[05B2 智慧相簿](../smart-albums.md)已支援按需列出捷徑。下一步先做 05C1 大型檔案，再做 05C2 修改日期時間軸。手動相簿的資料表隨 05D 交付，先避免空表遷移及未使用的程式碼。
 
 ## 原始架構與技術取捨
 
@@ -49,7 +49,8 @@
 
 - [x] **A　格式與 DAO**。新增 `SavedSearchDefinition.kt`、`SavedSearchCodec.kt`、`SavedSearchDao.kt`，遷移至 Room v10。測新裝、跨版升級、遷移中斷、未知版本、損毀、重複編輯、索引替換及 02、03 個人資料保留。
 - [x] **B1　儲存與管理**。`SavedSearchUi.kt` 連接首頁、結果與本機資料夾選單，三語資源完成。`SavedSearchFlowTest.kt` 比對重開規則的身分、次序、統計及 Viewer，覆蓋固定資料夾、失效重指定與部分授權。第一版日期固定，按開啟時重算的條件保留後續評估。
-- [ ] **B2　智慧相簿**。在已儲存搜尋管理頁提供顯示及移除捷徑。新增 `AlbumLibraryActivity.kt`、`activity_album_library.xml`、三語資源與 Manifest 註冊，首頁「我的相簿」按需列出 `showAsAlbum` 規則。共用 B1 預覽與一般搜尋，取消捷徑不刪原規則。
-- [ ] **C　大檔與時間軸**。修改 `HomeOverviewAdapter.kt`、`SearchDateRangeConverter.kt`、`FolderDisplayBuilder.kt` 和快捲入口。測界線前後一單位、未知大小、閏日、夏令時間、跨月年、時區變更、中文、大小寫、星號、百分號、底線及反斜線。
+- [x] **B2　智慧相簿**。`AlbumLibraryActivity.kt`、`activity_album_library.xml`、`item_smart_album.xml`、三語資源與非公開 Manifest 註冊。使用 Room v10 的 `showAsAlbum`，在「我的相簿」按頁顯示摘要，單筆開啟和管理重用 B1。測重新指定、部分授權、結果回傳、改名覆寫、分頁重建、移除捷徑及刪除規則。
+- [ ] **C1　大型檔案**。首頁容量卡由 `HomeOverviewAdapter.kt` 接到 `MainActivity.kt` 與現有搜尋。沿用 `SearchFilterUi.kt` 和 `MediaIndexSearchSql.kt` 已有的含下界範圍。原「> 100 MB」實際為 ≥ 100 MiB，須對齊文案和單位。補 1 GiB、可編輯門檻、前後一位元組、未知值和預設日期降冪測試。核對透過智慧相簿重開的結果與順序。
+- [ ] **C2　修改日期時間軸**。修改 `SearchDateRangeConverter.kt`、`FolderDisplayBuilder.kt` 和快捲入口。測閏日、夏令時間、跨月年、時區變更與日期上下界。用中文、大小寫、星號、百分號、底線及反斜線作複合條件回歸。
 - [ ] **D　手動相簿**。新增 `AlbumDao.kt`、`AlbumEntities.kt`、`VirtualAlbumRepository.kt`、`VirtualAlbumFlowTest.kt`。修改 03 的變更協調器及 04 的動作選單，測跨相簿重複加入、同檔多本、移出全部、刪相簿、檔案還原及中途中止。原檔不得因移出或刪相簿而被改動。
 - [ ] **E　效能與回退**。十萬筆下比較 0、10、100 條規則及小／大手動相簿，未開啟時規則執行與成員查詢均為 0。開一本只跑該本，對照直接搜尋首批、完成、取消、PSS 與 SQL 次數。跑[共用門檻](2026-12-28-roadmap.md)及[原搜尋案例](../search-performance.md)。失敗可獨立停用捷徑、大檔排序或成員異動，保留定義和成員，退回一般搜尋。

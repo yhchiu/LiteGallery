@@ -72,6 +72,7 @@ While the feature is on, use the folder's overflow menu to clear its saved posit
 - Open a photo as soon as it appears. When the rest of the results are ready, swipe through the matches. In a folder, clear search to return to the full album.
 - Folder searches update after a short pause for up to 5,000 items. Submit the query manually in larger albums. Resolution, orientation and video length filters in a folder require a verified local index.
 - Choose **Save search** from the menu in local search results or a filtered local folder. From the home menu, open **Saved searches** to preview, run, rename or delete a rule. Edit the results and save again under a new name to keep both. Date presets keep their original dates and time zone. A folder rule requires full media access.
+- To make a [smart album](docs/smart-albums.md), select a saved search and tap **Show as smart album**. Open **My albums** from the home menu and tap an album to run it. Use the menu beside its name to remove the shortcut and keep the saved search.
 - In Plus, submit a name to filter the current SMB or NFS listing. Search uses the entries already loaded and does not scan subfolders.
 
 ### Media Viewing
