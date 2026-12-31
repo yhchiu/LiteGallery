@@ -63,7 +63,7 @@ object SearchFilterUi {
         }
         chips.searchDateChip.setOnClickListener {
             showDateRangeDialog(activity, current().dateRange) { range ->
-                change(current().copy(dateRange = range))
+                change(current().copy(dateRange = range, dateZoneId = range?.let { ZoneId.systemDefault().id }))
             }
         }
         chips.searchSizeChip.setOnClickListener {
@@ -82,7 +82,7 @@ object SearchFilterUi {
             MediaTypeFilter.IMAGES -> R.string.search_chip_type_images
             MediaTypeFilter.VIDEOS -> R.string.search_chip_type_videos
         })
-        chips.searchDateChip.text = formatDateRange(context, state.dateRange)
+        chips.searchDateChip.text = formatDateRange(context, state.dateRange, state.dateZoneId)
         chips.searchSizeChip.text = formatSizeRange(context, state.sizeRangeBytes)
         chips.searchClearChip.visibility = if (canClear) View.VISIBLE else View.GONE
     }
@@ -183,9 +183,10 @@ object SearchFilterUi {
         }
     }
 
-    fun formatDateRange(context: Context, range: TimeRange?): String {
+    fun formatDateRange(context: Context, range: TimeRange?, zoneId: String? = null): String {
         if (range == null) return context.getString(R.string.search_chip_date_any)
         val formatter = DateFormat.getDateInstance(DateFormat.SHORT)
+        if (zoneId != null) formatter.timeZone = java.util.TimeZone.getTimeZone(zoneId)
         val start = formatter.format(Date(range.startMsInclusive))
         val end = formatter.format(Date(range.endMsExclusive - 1L))
         return context.getString(R.string.search_chip_date_format, start, end)

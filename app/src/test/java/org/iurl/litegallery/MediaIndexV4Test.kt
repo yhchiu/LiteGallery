@@ -99,10 +99,11 @@ class MediaIndexV4Test {
         positions: Migration = MediaIndexDatabase.MIGRATION_5_6,
         playback: Migration = MediaIndexDatabase.MIGRATION_6_7,
         favorites: Migration = MediaIndexDatabase.MIGRATION_7_8,
-        changes: Migration = MediaIndexDatabase.MIGRATION_8_9
+        changes: Migration = MediaIndexDatabase.MIGRATION_8_9,
+        searches: Migration = MediaIndexDatabase.MIGRATION_9_10
     ) =
         Room.databaseBuilder(context, MediaIndexDatabase::class.java, name)
-            .addMigrations(migration, positions, playback, favorites, changes)
+            .addMigrations(migration, positions, playback, favorites, changes, searches)
             .allowMainThreadQueries()
             .build()
 
@@ -155,7 +156,7 @@ class MediaIndexV4Test {
                     val db = open()
                     try {
                         val raw = db.openHelper.writableDatabase
-                        assertEquals(9, raw.version)
+                        assertEquals(10, raw.version)
                         raw.query("SELECT count(*) FROM folder_positions").use { rows ->
                             assertTrue(rows.moveToFirst())
                             assertEquals(0, rows.getInt(0))
@@ -200,7 +201,7 @@ class MediaIndexV4Test {
                 repeat(2) {
                     val db = open()
                     try {
-                        assertEquals(9, db.openHelper.writableDatabase.version)
+                        assertEquals(10, db.openHelper.writableDatabase.version)
                         runBlocking {
                             val folder = "/storage/emulated/0/DCIM/Camera"
                             if (populated) assertSnapshots(db.mediaIndexDao())
@@ -245,7 +246,7 @@ class MediaIndexV4Test {
                 repeat(2) { attempt ->
                     val db = open()
                     try {
-                        assertEquals(9, db.openHelper.writableDatabase.version)
+                        assertEquals(10, db.openHelper.writableDatabase.version)
                         runBlocking {
                             val folder = "/storage/emulated/0/DCIM/Camera"
                             if (populated) assertSnapshots(db.mediaIndexDao())
@@ -289,7 +290,7 @@ class MediaIndexV4Test {
                 repeat(2) { attempt ->
                     val db = open()
                     try {
-                        assertEquals(9, db.openHelper.writableDatabase.version)
+                        assertEquals(10, db.openHelper.writableDatabase.version)
                         runBlocking {
                             val dao = db.mediaChangeDao()
                             val coordinator = MediaChangeCoordinator(db)
@@ -319,6 +320,57 @@ class MediaIndexV4Test {
             } finally {
                 context.deleteDatabase(name)
             }
+        }
+    }
+
+    @Test fun v9UpgradePreservesPersonalDataAndRulesSurviveIndexReplacement() {
+        context.deleteDatabase(name)
+        try {
+            createFixture(version = 9)
+            val failed = open(searches = object : Migration(9, 10) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    MediaIndexDatabase.MIGRATION_9_10.migrate(db)
+                    error("Interrupted rule migration")
+                }
+            })
+            try {
+                assertThrows(IllegalStateException::class.java) { failed.openHelper.writableDatabase }
+            } finally {
+                failed.close()
+            }
+            val folder = "/storage/emulated/0/DCIM/Camera"
+            val rule = SavedSearchDefinition("old*", SearchFilterState(), "name_asc", FolderGroupBy.SIZE)
+                .inFolder(folder)
+            repeat(2) { attempt ->
+                val db = open()
+                try {
+                    assertEquals(10, db.openHelper.writableDatabase.version)
+                    runBlocking {
+                        val dao = db.savedSearchDao()
+                        if (attempt == 0) {
+                            assertSnapshots(db.mediaIndexDao())
+                            assertTrue(dao.labels().isEmpty())
+                            assertTrue(SavedSearchStore(db).save("reopen", rule) is SavedSearchStore.Result.Saved)
+                            db.mediaIndexDao().apply {
+                                clearMedia()
+                                clearFolderIndex()
+                                publishPending()
+                            }
+                        }
+                        assertEquals(rule, dao.named("reopen")?.decode())
+                        assertEquals(1, db.mediaIndexDao().getMediaCount())
+                        assertEquals(-13, db.folderPositionDao().position(folder)?.offsetPx)
+                        assertEquals(true, db.folderPreferenceDao().preference(folder)?.hidden)
+                        assertEquals(6000L, db.playbackHistoryDao().entry(12)?.positionMs)
+                        assertTrue(db.favoriteDao().hasEntries())
+                        assertEquals("pending-1", db.mediaChangeDao().awaiting("request-1", "").single().operationId)
+                    }
+                } finally {
+                    db.close()
+                }
+            }
+        } finally {
+            context.deleteDatabase(name)
         }
     }
 

@@ -1,6 +1,7 @@
 package org.iurl.litegallery
 
 import android.os.Bundle
+import java.time.ZoneId
 
 enum class MediaOrientation { ANY, LANDSCAPE, PORTRAIT, SQUARE }
 
@@ -43,7 +44,8 @@ internal data class SearchFilterState(
     val typeFilter: MediaTypeFilter = MediaTypeFilter.ALL,
     val dateRange: TimeRange? = null,
     val sizeRangeBytes: LongRange? = null,
-    val details: SearchDetails = SearchDetails()
+    val details: SearchDetails = SearchDetails(),
+    val dateZoneId: String? = dateRange?.let { ZoneId.systemDefault().id }
 ) {
     val hasFilters: Boolean
         get() = typeFilter != MediaTypeFilter.ALL || dateRange != null ||
@@ -62,6 +64,7 @@ internal data class SearchFilterState(
     fun save() = Bundle().apply {
         putString("type", typeFilter.name)
         dateRange?.let {
+            putString("dateZone", dateZoneId)
             putLong("from", it.startMsInclusive)
             putLong("until", it.endMsExclusive)
         }
@@ -94,7 +97,8 @@ internal data class SearchFilterState(
                     minimumMegapixels = data.getInt("mp"),
                     orientation = MediaOrientation.entries.find { it.name == data.getString("orientation") }
                         ?: MediaOrientation.ANY
-                )
+                ),
+                dateZoneId = if (from < until) data.getString("dateZone") ?: ZoneId.systemDefault().id else null
             )
         }
     }

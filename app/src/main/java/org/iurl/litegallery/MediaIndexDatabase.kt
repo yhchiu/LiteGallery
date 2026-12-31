@@ -19,9 +19,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
         FolderPosition::class,
         PlaybackHistoryEntry::class,
         FavoriteEntity::class,
-        PendingMediaChange::class
+        PendingMediaChange::class,
+        SavedSearch::class
     ],
-    version = 9,
+    version = 10,
     exportSchema = false
 )
 abstract class MediaIndexDatabase : RoomDatabase() {
@@ -34,6 +35,7 @@ abstract class MediaIndexDatabase : RoomDatabase() {
     abstract fun playbackHistoryDao(): PlaybackHistoryDao
 
     abstract fun favoriteDao(): FavoriteDao
+    abstract fun savedSearchDao(): SavedSearchDao
     abstract fun mediaChangeDao(): MediaChangeDao
 
     // Invalidate playback sessions across screens after a committed clear. Room serializes writes.
@@ -90,7 +92,7 @@ abstract class MediaIndexDatabase : RoomDatabase() {
                     DATABASE_NAME
                 )
                     .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5,
-                        MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
+                        MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
                     .addCallback(object : Callback() {
                         override fun onOpen(db: SupportSQLiteDatabase) {
                             db.query(FAVORITE_PRESENT_SQL).use {
@@ -103,6 +105,19 @@ abstract class MediaIndexDatabase : RoomDatabase() {
                     .build()
                 INSTANCE = instance
                 instance
+            }
+        }
+
+        internal val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE saved_searches (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        name TEXT NOT NULL, definitionVersion INTEGER NOT NULL,
+                        definitionJson TEXT NOT NULL, showAsAlbum INTEGER NOT NULL,
+                        rank INTEGER NOT NULL, updatedAt INTEGER NOT NULL
+                    )
+                """.trimIndent())
             }
         }
 
