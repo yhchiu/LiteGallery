@@ -4,7 +4,9 @@
 
 **儲存條件與智慧相簿共用一份規則，手動虛擬相簿才記錄成員。** 先交付儲存搜尋、首頁捷徑、大檔和修改日期時間軸。手動相簿接在多選與檔案事件穩定後，不依賴批次改名。首版只支援已有本機索引的媒體，不新增背景更新、AI、全文引擎、遠端查詢、跨裝置同步、任意 SQL 或無限巢狀條件。
 
-## 現況與技術取捨
+**2026-12-31 進度**　[05A、05B1 已儲存搜尋](../saved-searches.md)已接入本機搜尋。下一步做 05B2 智慧相簿入口。手動相簿的資料表隨 05D 交付，先避免空表遷移及未使用的程式碼。
+
+## 原始架構與技術取捨
 
 [SearchFilters](../../app/src/main/java/org/iurl/litegallery/SearchFilters.kt) 已把類型、日期、容量、資料夾、格式、影片長度、畫素及方向存到 Bundle，檔名另處理。這套狀態適合畫面重建，但缺少長期格式版本、顯示名稱及範圍失效規則。[MediaIndexSearchSql](../../app/src/main/java/org/iurl/litegallery/MediaIndexSearchSql.kt) 可直接篩選這些欄位。[FolderDisplayBuilder](../../app/src/main/java/org/iurl/litegallery/FolderDisplayBuilder.kt) 亦已有日期分組與快速捲動區段。
 
@@ -16,7 +18,7 @@
 
 ## UI 與操作流程
 
-1. **已儲存搜尋**。全域結果頁選「儲存條件」，預覽檔名、篩選籤、資料夾範圍及排序，命名後可重新套用、編輯、另存、刪除。資料夾內儲存時須把該資料夾固定為範圍。空白且無條件不可存，名稱空白拒絕，同名提示改名或明確覆寫。
+1. **已儲存搜尋**。全域結果頁選「儲存搜尋條件」，預覽檔名、篩選籤、資料夾範圍及排序，命名後可重新套用、編輯、另存、刪除。資料夾內儲存時須把該資料夾固定為範圍。空白且無條件不可存，名稱空白拒絕，同名提示改名或明確覆寫。
 2. **智慧相簿**。允許把已儲存搜尋「顯示為智慧相簿」。首頁一個「我的相簿」入口，進入才列出規則與手動相簿，列表顯示名稱和條件摘要。移除捷徑保留搜尋，刪除規則連同捷徑移除。臨時調整不改原規則，另按儲存才覆寫。自動命中項無「移出」動作，提供修改條件。
 3. **大型檔案**。由 02 的容量卡及分類頁進入，提供可編輯門檻，初始候選為 ≥ 100 MiB 和 ≥ 1 GiB，確認單位與既有輸入一致。顯示「大小未知未列入」。預設依修改時間降冪，手動選「最大優先」才付出額外排序成本。禁止自動清理。
 4. **日期時間軸**。年／月選擇器產生日期條件，月內沿用日期分組，已完成資料可快捲到日。明示依「修改日期」，不讀 EXIF 推算拍攝日。無結果可回上月或修改範圍。未知日期排除於有界時間查詢之外。一般分組若有這類項目，標示為「未提供日期」，避免錯列在 1970 年。先不做全庫每日張數與封面牆。
@@ -24,7 +26,7 @@
 
 ## 儲存與一致性
 
-02C 已使用 Room v6。待收藏及批次作業的資料表確定後，從 04 完成時的版本往上遞增。三表起初為空，不把歷史搜尋或資料夾自動轉入。
+04 結束時 Room 為 v9。05A 的 v10 只新增空白的 `saved_searches`，不匯入歷史搜尋、不修改既有索引。後兩表在 05D 才設計遷移。
 
 | 資料表 | 欄位及操作 |
 | --- | --- |
@@ -45,8 +47,9 @@
 
 ## 順序、檔案與驗收
 
-- [ ] **A　格式與 DAO**。新增 `SavedSearchDefinition.kt`、`SavedSearchCodec.kt`、`SavedSearchDao.kt`、`AlbumDao.kt`、`AlbumEntities.kt`。調整 `MediaIndexDatabase.kt`。測新裝、跨版升級、未知版本、損毀、重複編輯及索引重建。驗證 02、03 個人資料完整。
-- [ ] **B　儲存與智慧相簿**。新增 `AlbumLibraryActivity.kt`、`activity_album_library.xml`、管理對話框及三語資源，修改 `AndroidManifest.xml`、`MainActivity.kt`、`GlobalSearchResultsActivity.kt`、`SearchFilterUi.kt` 和 03 的 `MediaResultSource.kt`。以 `SavedSearchRoundTripTest.kt` 對照即時搜尋與重開規則的身分、次序、統計及 Viewer。
+- [x] **A　格式與 DAO**。新增 `SavedSearchDefinition.kt`、`SavedSearchCodec.kt`、`SavedSearchDao.kt`，遷移至 Room v10。測新裝、跨版升級、遷移中斷、未知版本、損毀、重複編輯、索引替換及 02、03 個人資料保留。
+- [x] **B1　儲存與管理**。`SavedSearchUi.kt` 連接首頁、結果與本機資料夾選單，三語資源完成。`SavedSearchFlowTest.kt` 比對重開規則的身分、次序、統計及 Viewer，覆蓋固定資料夾、失效重指定與部分授權。第一版日期固定，按開啟時重算的條件保留後續評估。
+- [ ] **B2　智慧相簿**。在已儲存搜尋管理頁提供顯示及移除捷徑。新增 `AlbumLibraryActivity.kt`、`activity_album_library.xml`、三語資源與 Manifest 註冊，首頁「我的相簿」按需列出 `showAsAlbum` 規則。共用 B1 預覽與一般搜尋，取消捷徑不刪原規則。
 - [ ] **C　大檔與時間軸**。修改 `HomeOverviewAdapter.kt`、`SearchDateRangeConverter.kt`、`FolderDisplayBuilder.kt` 和快捲入口。測界線前後一單位、未知大小、閏日、夏令時間、跨月年、時區變更、中文、大小寫、星號、百分號、底線及反斜線。
-- [ ] **D　手動相簿**。新增 `VirtualAlbumRepository.kt`、`VirtualAlbumFlowTest.kt`。修改 03 的變更協調器及 04 的動作選單，測跨相簿重複加入、同檔多本、移出全部、刪相簿、檔案還原及中途中止。原檔不得因移出或刪相簿而被改動。
+- [ ] **D　手動相簿**。新增 `AlbumDao.kt`、`AlbumEntities.kt`、`VirtualAlbumRepository.kt`、`VirtualAlbumFlowTest.kt`。修改 03 的變更協調器及 04 的動作選單，測跨相簿重複加入、同檔多本、移出全部、刪相簿、檔案還原及中途中止。原檔不得因移出或刪相簿而被改動。
 - [ ] **E　效能與回退**。十萬筆下比較 0、10、100 條規則及小／大手動相簿，未開啟時規則執行與成員查詢均為 0。開一本只跑該本，對照直接搜尋首批、完成、取消、PSS 與 SQL 次數。跑[共用門檻](2026-12-28-roadmap.md)及[原搜尋案例](../search-performance.md)。失敗可獨立停用捷徑、大檔排序或成員異動，保留定義和成員，退回一般搜尋。
