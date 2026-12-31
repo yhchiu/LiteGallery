@@ -51,10 +51,12 @@ When you choose **Share**, Android grants the receiving app temporary read acces
 - **Flexible sorting** - Sort by date or name, in ascending or descending order
 - **Fast media scanning** - Quickly scan and display all your media files
 
-### Select, share and favorite local media
+### Select and manage local media
 Long-press a photo or video, or choose **Select items** in a local album, search results or Favorites. Once all results load, **Select all** covers the current filtered list. Tap individual items to exclude them. The toolbar shows the count and size. Leaving the screen or rotating clears the selection.
 
 Share up to 100 verified items at once. If Android cannot verify every item or the request is too large, refresh the list or choose fewer items. On Android 11 and later, you can also add or remove favorites in batches on a single primary storage volume with verified access. Cancelling keeps completed batches. Removing favorites leaves the files in place.
+
+On Android 11 and later, choose **Move to Trash** in the selection menu to move verified items on the primary volume to the system trash. Review the item count and the number of possible Android prompts. Each request covers at most 100 items. Declining a prompt stops the remaining requests. Earlier batches stay in **Trash Bin**, where you can restore them before they expire. If the library changes, refresh and select the remaining items again. See the [batch trash checks and limits](docs/media-trash.md).
 
 ### Remember where you stopped
 On Android 11 or later, open **Settings → Display Settings → Remember position in each folder**. This is off by default. It works in indexed local folders on a single primary storage volume with full access to photos or videos. After you scroll and let the view settle, the app saves the first visible item when you leave. Touching the grid cancels a pending jump.

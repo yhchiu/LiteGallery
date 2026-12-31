@@ -6,7 +6,7 @@
 
 ## 2026-12-31 進度
 
-已接入 [本機多選、分享與批次收藏](../media-selection.md)。對照版本與量測方法見[集中效能驗收待辦](performance-validation-backlog.md)。04D 批次垃圾桶尚未開放。
+已接入[本機多選、分享與批次收藏](../media-selection.md)及 [04D1 批次移至系統垃圾桶](../media-trash.md)。04D2 的 App 私有垃圾桶仍未開放。對照版本與量測方法見[集中效能驗收待辦](performance-validation-backlog.md)。
 
 目前沿用 MediaGridPresenter 的快速捲動和 FavoriteOptionsView，三種項目版面已有 48 dp 入口。模式內停用排序、分組和搜尋，旋轉重建時清除選取。收藏沿用 03 已驗證的單一主要儲存區，執行前只顯示件數與批次限制，逐批核對項目。範圍不明時先重新整理。分享要求可查證的 MediaStore URI，無法核對任一筆即整次停止。
 
@@ -45,7 +45,7 @@
 | --- | --- | --- |
 | 分享 | 抽用 [Viewer](../../app/src/main/java/org/iurl/litegallery/MediaViewerActivity.kt) 的 `shareCurrent` 與 `buildSecureUriForItem`。單項沿用原流程，多項用 [ACTION_SEND_MULTIPLE](https://developer.android.com/develop/ui/compose/sharing/send)，依內容選 MIME、帶 ClipData 和[臨時讀權](https://developer.android.com/training/secure-file-sharing/share-file)。現有 [file_paths.xml](../../app/src/main/res/xml/file_paths.xml) 涵蓋整個外部儲存、應用檔案及快取根目錄，分享前要驗證每個 URI 屬於已選且有權讀取的媒體，不能接受任意傳入路徑 | 以件數與序列化後大小雙限，按最長 URI、[Binder 限制](https://developer.android.com/reference/android/os/TransactionTooLargeException)及接收端實測保留餘裕。過大時請縮小或逐批明確選擇分享，不靜默截斷或自動連發。開啟分享面板不能算送達 |
 | 收藏 | 使用 03 DAO 明確指定「加入」或「移出」，已符合者略過。每批短交易，成功後局部更新。從收藏頁移出時等操作結束才重排 | 禁用逐筆 toggle，重試不反轉已成功項。取消保留已提交批次 |
-| 移至垃圾桶 | 先確認數量、不可處理項及還原方式。依來源分為系統 MediaStore 與有權限的本機可還原操作。沿用 `performDelete` 中可還原分支及 `deleteUserActionLauncher`，每次只等一個系統回傳，逐批核實後交給 03 | [createTrashRequest](https://developer.android.com/reference/android/provider/MediaStore) 適用 API 30 起。[目前 targetSdk 為 36](../../app/build.gradle)，Android 16 上每次至多 2,000 個 URI，實際依較小安全批次。大量提示需先讓使用者縮小範圍或確認繼續。拒絕即停止，無還原能力者略過，禁止改為永久刪除 |
+| 移至垃圾桶 | 先核對整次選取，再顯示數量、還原方式及最多確認次數。系統路徑交給獨立的 GridTrashController。每次只等一個系統回傳，核實後交給 03。Viewer 的單張刪除流程另有永久刪除分支，避免直接共用 | [createTrashRequest](https://developer.android.com/reference/android/provider/MediaStore) 適用 API 30 起。每次至多 100 個 URI。預檢無法確認任一項就整次停止。拒絕後不再送出下一批，禁止改為永久刪除 |
 
 **首版無新增 Room 表或索引。** 操作 ID、目前批次及須核對的檔案結果沿用 03。避免把海量路徑塞進 `Bundle`、Intent 或 `applyViewerResultDeltas`。小批用精簡差異，大批結束僅失效受影響來源、合併一次重載，恢復到最近仍存在的錨點。取消只停止未發出的操作。程序中斷後先核對在途批次，不自動重送確認。失敗詳情分頁或限量並保留總數，只有能確認原目標的失敗項可重試，其他請重新選取。
 
@@ -57,15 +57,26 @@
 - [x] **C1　分享請求**。抽出 MediaShareRequestBuilder，驗證混合 MIME、唯讀權限、URI 身分、件數與序列化上限。測試不發送給第三方。
 - [x] **C2　批次收藏**。接入 BatchActionRunner。測確認與取消、搜尋加入、全選排除後跨批移出、重試、部分項目不可處理和交易失敗。
 - [ ] **C 補驗**。單張 Viewer 分享、混合影片實際接收、無接收端、分享取消、裝置上收藏執行中取消及低空間。
-- [ ] **D　垃圾桶最後接入**。抽 `MediaTrashExecutor.kt`，串接 `TrashBinStore.kt`、03 變更流程及授權。新增 `BatchActionsTest.kt`。在可拋棄資料測額外插入、改名、撤權、部分成功、第二批拒絕、程序中斷及還原。核對每項身分與磁碟，誤刪和重複動作均為 0。
+- [x] **D1　系統垃圾桶**。接入 MediaTrashExecutor、GridTrashController、TrashBatch 與 03 變更日誌。用 MediaChangeCoordinatorTest 和 BatchTrashDeviceTest 驗證異動、拒絕、部分完成、撤權、中斷與還原。詳細環境及限制見[功能報告](../media-trash.md)。
+- [ ] **D1 補驗**。真機與不同系統版本、混合影片、同名替換、低空間、選取中切換授權、多儲存區及系統介面停留時程序被回收。驗證未送出的項目不受影響。
+- [ ] **D2　App 私有垃圾桶**。先驗證 TrashBinStore 的來源權限、同名衝突、搬移後寫入紀錄失敗、反向搬回失敗及重新啟動後復原。無法保證可還原前維持關閉，不能作為 D1 失敗後的替代路徑。
 - [ ] **E　容量與回退**。對 1k 至 100k 記錄全選至首個正確畫面時間、主執行緒分配、PSS、GC、每批耗時與峰值 URI 數。固定可見列時全選不新增隨 N 線性成長的物件，未用功能符合[共用門檻](2026-12-28-roadmap.md)。異常可分別停用批次動作或整個模式，保留單張入口和已成功紀錄。
 
-### 04D 接入前要處理的差異
+### 04D1 已採用的限制
 
-- [ ] **系統確認的生命週期**　目前 `GridSelectionController.onStop` 會退出多選並取消工作。系統確認可能觸發同一事件。新增獨立的在途請求狀態，由 Activity 接回結果。停止時取消未發出的批次，已發出的那一批仍須核對。重建時只接回請求識別和必要的有限狀態，勿重建全選或重發請求。
-- [ ] **可還原範圍**　先接 API 30 起已驗證的 MediaStore 路徑，使用 `createTrashRequest(..., true)`。Viewer 的 `performDelete` 包含永久刪除分支，批次入口只能走可還原流程。App 私有垃圾桶另驗同名衝突、記錄寫入失敗與移回原處，通過後再接。
-- [ ] **每批獨立核對**　現有 `FavoriteMediaChanges.prepare` 搭配 `MediaChangeAction.TRASH` 處理在庫收藏。`prepareTrash` 處理已在垃圾桶的項目，適用於還原或清除。用 `attach` 和 `finishRequest` 連結該批。無收藏的媒體沒有這筆日誌，也要查詢含垃圾桶的 MediaStore 結果，按完整身分及 `IS_TRASHED` 核實。只有系統回傳成功仍不足以計數。
-- [ ] **來源變動**　每一批都可能改變 MediaStore 世代及收藏版本。區分已確認的自有異動與外部變更。第二批送出前再核對原選取身分、授權和來源，無法歸因時停止並更新清單。以 101 項、第二次拒絕、插入同名新檔及還原驗證，保留拒絕項且新增項全程不受影響。
+- [x] **系統確認的生命週期**　畫面停止會清除原選取。獨立保存當批有限身分和請求狀態，重建只接回在途結果。只有收到回傳或明確記錄已收到回傳才能核對，不能用 onResume 推測拒絕。
+- [x] **可還原範圍**　API 30 起可核對的單一主要儲存區，只用 `createTrashRequest(..., true)`。沒有直接寫檔或永久刪除分支。
+- [x] **每批獨立核對**　以 `prepareTrashBatch` 在短交易中標記當批符合的收藏，回傳後連未收藏項目都查含垃圾桶的媒體結果，再以 `settleTrashBatch` 按請求及完整身分結案。未能判定的收藏保留日誌。
+- [x] **來源變動**　逐批比對原始選取、授權及索引版本，檢查可見的 MediaStore 異動是否全為當批已移入項目。驗證 101 項第二次拒絕，以及第一批期間新增其他檔案就停止後續請求。不同供應者及同名替換仍需補驗。
+
+### 04D2 私有垃圾桶的先決條件
+
+[Viewer](../../app/src/main/java/org/iurl/litegallery/MediaViewerActivity.kt) 的 `moveLocalFileToAppTrash` 目前先在原目錄更名，再透過 [TrashBinStore](../../app/src/main/java/org/iurl/litegallery/TrashBinStore.kt) 記錄還原資訊。兩步之間若程序終止，隱藏檔可能沒有對應紀錄。文件 URI 的改名還可能產生另一個 URI。[TrashBinDatabase](../../app/src/main/java/org/iurl/litegallery/TrashBinDatabase.kt) 是獨立的 SQLite v2，現有 upsert 使用 REPLACE、未檢查插入回傳值，升降版會刪表。直接逐筆呼叫會把單次失敗擴大成一整批，先保留現有單張入口。
+
+- [ ] 先確認哪些無法使用系統垃圾桶的本機來源能穩定識別及安全還原。只對這些來源評估獨立入口。無法驗證的文件 URI 先排除。
+- [ ] 用暫存檔和可注入失敗的記錄層測原名、異名、目標遭搶先建立、寫入失敗與回復原名失敗。不能覆寫現有檔案或舊還原紀錄。每次操作後核對原檔內容、隱藏檔、還原紀錄及收藏。
+- [ ] 驗證程序中斷時能辨別尚未改名、已改名未登記及已登記狀態。無法核對的項目不能參與到期清理。若須升版先補保留 v2 既有紀錄的遷移測試，絕不能直接套用現有刪表路徑。
+- [ ] 在上述測試通過前維持批次入口關閉。不得把 Android 的拒絕、撤權或預檢失敗當作改用私有垃圾桶的條件。
 
 ## 後續交付　複製、移動與重新命名
 
