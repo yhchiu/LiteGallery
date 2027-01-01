@@ -217,6 +217,27 @@ class ReleaseJourney {
                 find(By.text("Sort by Date (Newest First)"))
                 find(By.res("android", "button2")).click()
                 gone(By.res("android", "button2"))
+
+                choose("Theme")
+                find(id("pack_list"))
+                find(By.text("First Light"))
+                scrollToText("Custom", down = true).click()
+                scrollToText("Customize Theme…", down = true).click()
+                find(By.text("Custom Theme"))
+                device.pressBack()
+                find(id("pack_list"))
+                scrollToText("First Light", down = false).click()
+                gone(By.text("Customize Theme…"))
+                find(id("pack_list"))
+                find(By.text("First Light"))
+                device.pressBack()
+                find(By.text("Default Sort Order"))
+            }
+            if (category == "Video Settings") {
+                choose("Playback history")
+                find(id("status").text("Playback history is off. Choose a resume mode in Video Settings to start recording."))
+                device.pressBack()
+                find(By.text("Single Tap Action"))
             }
             device.pressBack()
             find(By.text("Offline forever"))
