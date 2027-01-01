@@ -40,6 +40,7 @@ for edition in core plus; do
     case_ui playback
     case_ui manualAlbum
     case_ui trashAndRestore
+    case_ui settings
     for media in LGProbe.jpg LGMove.mp4; do
         [[ $(adb shell sha256sum "$dest/$media" | cut -d' ' -f1) == $(sha256sum "$tmp/$media" | cut -d' ' -f1) ]]
     done

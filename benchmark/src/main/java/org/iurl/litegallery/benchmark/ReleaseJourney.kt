@@ -193,6 +193,38 @@ class ReleaseJourney {
         ui.find(ui.id("overviewTotal").text("1"))
     }
 
+    @Test fun settings() = with(ui) {
+        if (device.hasObject(id("action_settings"))) tap("action_settings") else menu("Settings")
+        find(By.text("Offline forever"))
+
+        val editionLabel = if (args.getString("edition") == "plus") "Plus" else "Core"
+        val screens = listOf(
+            "Display Settings" to listOf("Theme", "Default Sort Order"),
+            "Video Settings" to listOf("Video resume and history", "Single Tap Action"),
+            "Quick Rename Settings" to listOf("History Count"),
+            "Storage & Privacy Settings" to listOf("Show Folder Access Prompt", "Trash Retention"),
+            "Settings Backup" to listOf("Export Settings", "Import Settings"),
+            "Advanced Settings" to listOf("Enable Playback Diagnostics"),
+            "About" to listOf("Edition", "Version", editionLabel)
+        )
+
+        screens.forEach { (category, expectedLabels) ->
+            choose(category)
+            gone(By.text("Offline forever"))
+            expectedLabels.forEach { label -> find(By.text(label)) }
+            if (category == "Display Settings") {
+                choose("Default Sort Order")
+                find(By.text("Sort by Date (Newest First)"))
+                find(By.res("android", "button2")).click()
+                gone(By.res("android", "button2"))
+            }
+            device.pressBack()
+            find(By.text("Offline forever"))
+        }
+
+        backHome()
+    }
+
     @Test fun networkPlayback() = with(ui) {
         check(args.getString("edition") == "plus")
         val host = requireNotNull(args.getString("fixtureHost"))
