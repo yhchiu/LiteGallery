@@ -8,4 +8,10 @@
     public static int i(...);
 }
 
+# Preference sub-screens referenced by android:fragment in res/xml/pref_*.xml
+# are instantiated by class name via FragmentFactory at runtime.
+-keep public class * extends androidx.preference.PreferenceFragmentCompat {
+    public <init>();
+}
+
 # SMB-specific keep rules live in proguard-smb.pro, applied only to the `plus` flavor.

@@ -90,11 +90,13 @@ class SettingsActivity : AppCompatActivity(), PreferenceFragmentCompat.OnPrefere
         caller: PreferenceFragmentCompat,
         pref: androidx.preference.Preference
     ): Boolean {
-        val args = pref.extras
-        args.putString(PreferenceFragmentCompat.ARG_PREFERENCE_ROOT, pref.key)
+        val fragmentName = pref.fragment ?: return false
+        val args = Bundle(pref.extras).apply {
+            putString(PreferenceFragmentCompat.ARG_PREFERENCE_ROOT, pref.key)
+        }
         val fragment = supportFragmentManager.fragmentFactory.instantiate(
             classLoader,
-            pref.fragment!!
+            fragmentName
         ).apply {
             arguments = args
             setTargetFragment(caller, 0)
