@@ -1,0 +1,113 @@
+name: Verify release builds
+
+on:
+  push:
+    branches: ['**']
+    # Version tags run the full signed release pipeline in release.yml.
+    tags-ignore: ['v[0-9]+.[0-9]+.[0-9]+']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      run_smoke:
+        description: 'Run Android 14 emulator black-box smoke tests on test-signed release APKs'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-release-builds-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Build and verify optimized Core and Plus APKs
+        run: |
+          free -h
+          cat /proc/swaps
+          bash gradlew --max-workers=2 -Dorg.gradle.jvmargs=-Xmx3072m \
+            :app:assembleCoreRelease :app:assemblePlusRelease \
+            :app:assembleCoreBenchmark :app:assemblePlusBenchmark :benchmark:assembleBenchmark
+          bash scripts/check-optimized-apks.sh
+          bash scripts/test-05f-run.sh
+          python3 scripts/test_metrics_05f.py
+
+      - name: Upload driver and unsigned APKs for optional smoke run
+        if: github.event_name == 'workflow_dispatch' && inputs.run_smoke
+        uses: actions/upload-artifact@v7
+        with:
+          name: verify-release-candidates-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            benchmark/build/outputs/apk/benchmark/benchmark-benchmark.apk
+            app/build/outputs/apk/core/release/app-core-release-unsigned.apk
+            app/build/outputs/apk/plus/release/app-plus-release-unsigned.apk
+          retention-days: 1
+          if-no-files-found: error
+
+  smoke:
+    needs: verify
+    if: github.event_name == 'workflow_dispatch' && inputs.run_smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Prepare Android 14 and synthetic media tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y acl ffmpeg
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            emulator 'system-images;android-34;default;x86_64'
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: verify-release-candidates-${{ github.run_id }}-${{ github.run_attempt }}
+          path: candidates
+
+      - name: Test-sign release APKs and run black-box emulator smoke tests
+        run: |
+          set -euo pipefail
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          test -x "$tools/zipalign"
+          test -x "$tools/apksigner"
+          sign_dir=$(mktemp -d "$RUNNER_TEMP/smoke-sign.XXXXXXXX")
+          trap 'rm -rf "$sign_dir"' EXIT
+          keystore="$sign_dir/smoke.p12"
+          keytool -genkeypair -storetype PKCS12 -keystore "$keystore" \
+            -storepass smoke-pass -keypass smoke-pass \
+            -alias smoke -keyalg RSA -keysize 2048 -validity 1 -dname "CN=SmokeTest"
+
+          for flavor in core plus; do
+            input="candidates/app/build/outputs/apk/$flavor/release/app-$flavor-release-unsigned.apk"
+            "$tools/zipalign" -P 16 4 "$input" "$sign_dir/$flavor-aligned.apk"
+            "$tools/apksigner" sign --ks "$keystore" --ks-key-alias smoke \
+              --ks-pass pass:smoke-pass --key-pass pass:smoke-pass \
+              --out "$sign_dir/$flavor-signed.apk" "$sign_dir/$flavor-aligned.apk"
+            "$tools/apksigner" verify "$sign_dir/$flavor-signed.apk"
+          done
+
+          bash scripts/release-emulator.sh \
+            candidates/benchmark/build/outputs/apk/benchmark/benchmark-benchmark.apk \
+            "$sign_dir/core-signed.apk" "$sign_dir/plus-signed.apk"
